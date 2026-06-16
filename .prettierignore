@@ -1,0 +1,9 @@
+dist
+node_modules
+coverage
+data
+pnpm-lock.yaml
+
+# Authoritative project specs — keep verbatim, never reformat.
+CLAUDE.md
+BUILD_PLAN.md

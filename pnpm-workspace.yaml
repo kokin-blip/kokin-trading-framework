@@ -1,0 +1,4 @@
+# pnpm settings live here (pnpm 10+ no longer reads the "pnpm" field in package.json).
+# Allow only this trusted native dependency to run its build script.
+allowBuilds:
+  better-sqlite3: true

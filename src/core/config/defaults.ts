@@ -1,0 +1,27 @@
+import type { Config } from './schema';
+
+/**
+ * Conservative, safe-by-default configuration (CLAUDE.md §6). Trade limits are
+ * deliberately tiny and paper trading is on.
+ *
+ * The default RPC is the public mainnet endpoint — fine for local experiments
+ * but INSUFFICIENT for production latency/reliability. Supply a low-latency
+ * provider via PUMPDECK_RPC_URL (§3); the loader warns when this default is used.
+ */
+export const DEFAULT_RPC_URL = 'https://api.mainnet-beta.solana.com';
+
+export const defaultConfig: Config = {
+  rpcUrl: DEFAULT_RPC_URL,
+  paperTradingDefault: true,
+  databasePath: './data/pumpdeck.db',
+  tradeLimits: {
+    maxSolPerTrade: 0.1,
+    maxSolPerDay: 1,
+    maxTotalAtRisk: 2,
+  },
+  thresholds: {
+    holderConcentrationHighPct: 35,
+    minLiquiditySol: 5,
+    riskScoreAvoidAtOrAbove: 70,
+  },
+};
