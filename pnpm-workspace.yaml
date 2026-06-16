@@ -2,3 +2,9 @@
 # Allow only this trusted native dependency to run its build script.
 allowBuilds:
   better-sqlite3: true
+  # Optional native speedups — declined; their libraries fall back to pure JS,
+  # which is fine for our reads (revisit bufferutil/utf-8-validate if the live
+  # websocket in Phase 2 needs the throughput).
+  bigint-buffer: false
+  bufferutil: false
+  utf-8-validate: false
