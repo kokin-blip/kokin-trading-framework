@@ -33,9 +33,11 @@ export const migrations: Migration[] = [
           price_sol       REAL,
           market_cap_sol  REAL,
           liquidity_sol   REAL,
-          total_supply    TEXT NOT NULL,
-          deployer_wallet TEXT,
-          source          TEXT NOT NULL
+          total_supply     TEXT NOT NULL,
+          deployer_wallet  TEXT,
+          mint_authority   TEXT,
+          freeze_authority TEXT,
+          source           TEXT NOT NULL
         );
 
         CREATE TABLE IF NOT EXISTS deployers (

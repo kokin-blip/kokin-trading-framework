@@ -27,6 +27,10 @@ export interface TokenSnapshot {
   totalSupply: string;
   /** Deployer / creator wallet, or `null` if unresolved. */
   deployerWallet: string | null;
+  /** Active mint authority (base58), or `null` if revoked — a critical risk input (BUILD_PLAN 1.3). */
+  mintAuthority: string | null;
+  /** Active freeze authority (base58), or `null` if revoked — honeypot vector (BUILD_PLAN 1.3). */
+  freezeAuthority: string | null;
   /** Which feed produced this snapshot. */
   source: TokenSource;
 }

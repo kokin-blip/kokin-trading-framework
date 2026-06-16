@@ -28,6 +28,8 @@ describe('core data model', () => {
       liquiditySol: null,
       totalSupply: '1000000000',
       deployerWallet: null,
+      mintAuthority: null,
+      freezeAuthority: null,
       source: 'rpc',
     };
 
