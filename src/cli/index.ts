@@ -1,6 +1,42 @@
-/**
- * CLI entry point — Phases 1–2 render core structures to the terminal. The
- * `analyze <mint>` command arrives in BUILD_PLAN 1.6. A thin renderer only: it
- * shows nothing that isn't a field on a core type.
- */
-export {};
+import { analyze } from './analyze';
+import { renderAnalysis } from './render';
+
+const USAGE = 'Usage: pumpdeck analyze <mint> [--no-color]';
+
+async function main(argv: string[]): Promise<number> {
+  const [command, ...rest] = argv;
+
+  if (command !== 'analyze') {
+    process.stdout.write(`${USAGE}\n`);
+    return command === undefined ? 0 : 1;
+  }
+
+  const mint = rest.find((arg) => !arg.startsWith('-'));
+  if (mint === undefined) {
+    process.stderr.write(`error: missing <mint>\n${USAGE}\n`);
+    return 1;
+  }
+
+  const color =
+    Boolean(process.stdout.isTTY) &&
+    !rest.includes('--no-color') &&
+    process.env.NO_COLOR === undefined;
+
+  try {
+    const { snapshot, report, warnings } = await analyze(mint);
+    for (const warning of warnings) process.stderr.write(`warning: ${warning}\n`);
+    process.stdout.write(`${renderAnalysis(snapshot, report, { color })}\n`);
+    return 0;
+  } catch (error) {
+    process.stderr.write(`error: ${error instanceof Error ? error.message : String(error)}\n`);
+    return 1;
+  }
+}
+
+void main(process.argv.slice(2)).then(
+  (code) => process.exit(code),
+  (error: unknown) => {
+    process.stderr.write(`fatal: ${error instanceof Error ? error.message : String(error)}\n`);
+    process.exit(1);
+  },
+);
