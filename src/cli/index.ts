@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import { analyze } from './analyze';
 import { renderAnalysis } from './render';
 
