@@ -1,7 +1,7 @@
 import { loadConfig } from '../core/config';
 import { createRpcClient, type TokenHolder } from '../core/rpc';
 import { createDexScreenerEnricher, fetchTokenSnapshot } from '../core/ingestion';
-import { assessRisk } from '../core/risk';
+import { assessRisk, createRugCheckClient } from '../core/risk';
 import type { RiskReport, TokenSnapshot } from '../core/types';
 
 /** Inputs for {@link analyze} (overrides, mostly for tests). */
@@ -27,9 +27,11 @@ export async function analyze(mint: string, deps: AnalyzeDeps = {}): Promise<Ana
   const rpc = createRpcClient(deps.rpcUrl ?? config.rpcUrl);
   const enricher = createDexScreenerEnricher();
 
-  const [snapshot, holders] = await Promise.all([
+  const rugCheck = createRugCheckClient();
+  const [snapshot, holders, rugCheckReport] = await Promise.all([
     fetchTokenSnapshot(mint, { rpc, enricher }),
     rpc.getTokenHolders(mint).catch((): TokenHolder[] => []),
+    rugCheck.fetchReport(mint),
   ]);
 
   const report = assessRisk(snapshot, {
@@ -38,6 +40,7 @@ export async function analyze(mint: string, deps: AnalyzeDeps = {}): Promise<Ana
       holderConcentrationHighPct: config.thresholds.holderConcentrationHighPct,
       minLiquiditySol: config.thresholds.minLiquiditySol,
     },
+    rugCheck: rugCheckReport,
   });
 
   return { snapshot, report, warnings };

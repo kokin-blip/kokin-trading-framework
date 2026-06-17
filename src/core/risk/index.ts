@@ -10,9 +10,13 @@ import {
   type RiskThresholds,
 } from './checks';
 import { scoreChecks } from './score';
+import { rugCheckToChecks, type RugCheckReport } from './rugcheck';
 
 export * from './checks';
+export * from './rugcheck';
 export { scoreChecks, toTier } from './score';
+export { createRugCheckClient } from './providers/rugcheck';
+export type { RugCheckClient, RugCheckOptions } from './providers/rugcheck';
 
 /** Options for {@link assessRisk}. */
 export interface AssessRiskOptions {
@@ -24,6 +28,8 @@ export interface AssessRiskOptions {
   excludeAddresses?: string[];
   /** Clock, injectable for tests. Defaults to `Date.now`. */
   now?: () => number;
+  /** Optional RugCheck second opinion to merge (BUILD_PLAN 1.4). */
+  rugCheck?: RugCheckReport | null;
 }
 
 const DEFAULT_THRESHOLDS: RiskThresholds = { holderConcentrationHighPct: 35, minLiquiditySol: 5 };
@@ -47,6 +53,7 @@ export function assessRisk(snapshot: TokenSnapshot, options: AssessRiskOptions =
     checkHolderConcentration(input),
     checkToken2022Extensions(input),
     checkLiquidityDepth(input),
+    ...(options.rugCheck ? rugCheckToChecks(options.rugCheck) : []),
   ];
 
   const { score, tier } = scoreChecks(checks);
@@ -56,7 +63,7 @@ export function assessRisk(snapshot: TokenSnapshot, options: AssessRiskOptions =
     score,
     tier,
     checks,
-    sources: ['onchain'],
+    sources: options.rugCheck ? ['onchain', 'rugcheck'] : ['onchain'],
     computedAt: (options.now ?? Date.now)(),
   };
 }

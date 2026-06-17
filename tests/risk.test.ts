@@ -140,4 +140,26 @@ describe('assessRisk aggregation', () => {
     expect(report.score).toBe(50);
     expect(report.tier).toBe('high');
   });
+
+  it('merges a RugCheck second opinion into checks + sources', () => {
+    const report = assessRisk(snapshot({ mintAuthority: null, freezeAuthority: null }), {
+      holders: [holder('a', '10')],
+      rugCheck: {
+        mint: 'MintMint1111111111111111111111111111111111',
+        score: 30,
+        risks: [{ name: 'Low LP Providers', description: 'few', level: 'warn' }],
+      },
+    });
+
+    expect(report.sources).toEqual(['onchain', 'rugcheck']);
+    expect(report.checks).toHaveLength(6); // 5 on-chain + 1 from RugCheck
+    expect(report.checks.some((c) => c.id.startsWith('rugcheck_'))).toBe(true);
+    expect(report.score).toBeGreaterThan(0); // the warn nudges it above a clean 0
+  });
+
+  it('still scores from our own checks when RugCheck is absent (null)', () => {
+    const report = assessRisk(snapshot({ mintAuthority: null }), { rugCheck: null });
+    expect(report.sources).toEqual(['onchain']);
+    expect(report.checks).toHaveLength(5);
+  });
 });
