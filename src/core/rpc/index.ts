@@ -1,5 +1,14 @@
 import { Connection, PublicKey, type AccountInfo, type Commitment } from '@solana/web3.js';
-import { getMint } from '@solana/spl-token';
+import {
+  AccountState,
+  TOKEN_2022_PROGRAM_ID,
+  getDefaultAccountState,
+  getPermanentDelegate,
+  getTransferHook,
+  unpackMint,
+  type Mint,
+} from '@solana/spl-token';
+import type { TokenProgram } from '../types';
 
 /**
  * Thin, typed wrapper over the Solana JSON-RPC for exactly the reads the engine
@@ -23,6 +32,10 @@ export interface MintInfo {
   freezeAuthority: string | null;
   /** Whether the mint account is initialized. */
   isInitialized: boolean;
+  /** Which SPL token program owns the mint. */
+  tokenProgram: TokenProgram;
+  /** Risky Token-2022 extensions present (transfer_hook / permanent_delegate / default_frozen). */
+  riskyExtensions: string[];
 }
 
 /** One token holder, from the largest-accounts view. */
@@ -41,10 +54,19 @@ export interface RpcClient {
   readonly connection: Connection;
   /** Raw account fetch; `null` if the account does not exist. */
   getAccountInfo(address: string): Promise<AccountInfo<Buffer> | null>;
-  /** Mint metadata + authorities, normalized to strings/null. */
+  /** Mint metadata + authorities + Token-2022 extension flags, normalized. */
   getMintInfo(mint: string): Promise<MintInfo>;
   /** Largest token accounts (top holders), capped at `limit` (default 20). */
   getTokenHolders(mint: string, limit?: number): Promise<TokenHolder[]>;
+}
+
+/** Risky Token-2022 extensions on a mint that can trap or rug holders. */
+function detectRiskyExtensions(mint: Mint): string[] {
+  const found: string[] = [];
+  if (getTransferHook(mint) !== null) found.push('transfer_hook');
+  if (getPermanentDelegate(mint) !== null) found.push('permanent_delegate');
+  if (getDefaultAccountState(mint)?.state === AccountState.Frozen) found.push('default_frozen');
+  return found;
 }
 
 /**
@@ -61,7 +83,15 @@ export function createRpcClientFromConnection(connection: Connection): RpcClient
     },
 
     async getMintInfo(mint: string): Promise<MintInfo> {
-      const info = await getMint(connection, new PublicKey(mint));
+      const mintPk = new PublicKey(mint);
+      const account = await connection.getAccountInfo(mintPk);
+      if (account === null) {
+        throw new Error(`Mint account not found: ${mint}`);
+      }
+      const isToken2022 = account.owner.equals(TOKEN_2022_PROGRAM_ID);
+      // Parse from the already-fetched account (avoids a second round-trip) using
+      // the actual owning program, so Token-2022 mints decode correctly.
+      const info = unpackMint(mintPk, account, account.owner);
       return {
         mint,
         decimals: info.decimals,
@@ -69,6 +99,8 @@ export function createRpcClientFromConnection(connection: Connection): RpcClient
         mintAuthority: info.mintAuthority?.toBase58() ?? null,
         freezeAuthority: info.freezeAuthority?.toBase58() ?? null,
         isInitialized: info.isInitialized,
+        tokenProgram: isToken2022 ? 'token-2022' : 'token',
+        riskyExtensions: isToken2022 ? detectRiskyExtensions(info) : [],
       };
     },
 

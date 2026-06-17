@@ -89,6 +89,11 @@ export function renderAnalysis(
     row('Deployer', snapshot.deployerWallet ?? '—'),
     row('Mint authority', snapshot.mintAuthority ?? revoked),
     row('Freeze authority', snapshot.freezeAuthority ?? revoked),
+    row('Token program', snapshot.tokenProgram),
+    row(
+      'Extensions',
+      snapshot.riskyExtensions.length > 0 ? snapshot.riskyExtensions.join(', ') : 'none',
+    ),
     row('Source', snapshot.source),
     row('Created', time(snapshot.createdAt)),
     row('Observed', time(snapshot.observedAt)),

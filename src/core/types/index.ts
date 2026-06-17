@@ -5,7 +5,7 @@
  * engine reads/writes these same structures. If the UI needs to display
  * something, it becomes a field here first — there is no display-only data.
  */
-export type { TokenSnapshot, TokenSource } from './token';
+export type { TokenSnapshot, TokenSource, TokenProgram } from './token';
 export type { RiskTier, CheckStatus, Severity, RiskCheck, RiskReport } from './risk';
 export type { DeployerProfile } from './deployer';
 export type { SentimentScore } from './sentiment';

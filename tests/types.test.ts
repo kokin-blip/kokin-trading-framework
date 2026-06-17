@@ -30,6 +30,8 @@ describe('core data model', () => {
       deployerWallet: null,
       mintAuthority: null,
       freezeAuthority: null,
+      tokenProgram: 'token',
+      riskyExtensions: [],
       source: 'rpc',
     };
 

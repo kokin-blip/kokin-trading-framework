@@ -31,9 +31,16 @@ export interface TokenSnapshot {
   mintAuthority: string | null;
   /** Active freeze authority (base58), or `null` if revoked — honeypot vector (BUILD_PLAN 1.3). */
   freezeAuthority: string | null;
+  /** Which SPL token program owns the mint. */
+  tokenProgram: TokenProgram;
+  /** Risky Token-2022 extensions present (e.g. ['transfer_hook']); empty if none (BUILD_PLAN 1.3). */
+  riskyExtensions: string[];
   /** Which feed produced this snapshot. */
   source: TokenSource;
 }
 
 /** The feeds that can produce a {@link TokenSnapshot}. */
 export type TokenSource = 'websocket' | 'rpc' | 'rugcheck' | 'dexscreener' | 'birdeye';
+
+/** Which SPL token program owns a mint. */
+export type TokenProgram = 'token' | 'token-2022';

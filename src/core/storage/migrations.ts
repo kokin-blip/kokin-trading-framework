@@ -37,6 +37,8 @@ export const migrations: Migration[] = [
           deployer_wallet  TEXT,
           mint_authority   TEXT,
           freeze_authority TEXT,
+          token_program    TEXT,
+          risky_extensions TEXT,
           source           TEXT NOT NULL
         );
 

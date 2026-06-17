@@ -3,7 +3,7 @@ import type { TokenHolder } from '../rpc';
 import {
   checkFreezeAuthority,
   checkHolderConcentration,
-  checkLiquidityLockedOrBurned,
+  checkLiquidityDepth,
   checkMintAuthority,
   checkToken2022Extensions,
   type RiskInput,
@@ -26,7 +26,7 @@ export interface AssessRiskOptions {
   now?: () => number;
 }
 
-const DEFAULT_THRESHOLDS: RiskThresholds = { holderConcentrationHighPct: 35 };
+const DEFAULT_THRESHOLDS: RiskThresholds = { holderConcentrationHighPct: 35, minLiquiditySol: 5 };
 
 /**
  * Run every on-chain risk check over a snapshot and aggregate into a
@@ -45,8 +45,8 @@ export function assessRisk(snapshot: TokenSnapshot, options: AssessRiskOptions =
     checkMintAuthority(input),
     checkFreezeAuthority(input),
     checkHolderConcentration(input),
-    checkToken2022Extensions(),
-    checkLiquidityLockedOrBurned(),
+    checkToken2022Extensions(input),
+    checkLiquidityDepth(input),
   ];
 
   const { score, tier } = scoreChecks(checks);

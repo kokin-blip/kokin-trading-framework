@@ -5,6 +5,8 @@ import type { TokenHolder } from '../rpc';
 export interface RiskThresholds {
   /** Top-10 share (%) at/above which concentration fails (BUILD_PLAN 1.3). */
   holderConcentrationHighPct: number;
+  /** Liquidity (SOL) below which the pool is considered thin. */
+  minLiquiditySol: number;
 }
 
 /** Inputs every on-chain risk check reads. Pure data in, a single RiskCheck out. */
@@ -100,31 +102,74 @@ export function checkHolderConcentration(input: RiskInput): RiskCheck {
 }
 
 /**
- * Token-2022 risky extensions (transfer hook / permanent delegate /
- * default-frozen accounts). Reported as `unknown` until the RPC layer can detect
- * the Token-2022 program and parse extensions, so it contributes nothing to the
- * score in the meantime (BUILD_PLAN 1.3).
+ * Risky Token-2022 extensions — transfer hook (can block/redirect sells),
+ * permanent delegate (can move anyone's tokens), default-frozen accounts. Any
+ * present is a serious honeypot vector (BUILD_PLAN 1.3).
  */
-export function checkToken2022Extensions(): RiskCheck {
+export function checkToken2022Extensions(input: RiskInput): RiskCheck {
+  const id = 'token2022_extensions';
+  const label = 'Token-2022 risky extensions';
+  const present = input.snapshot.riskyExtensions;
+
+  if (present.length > 0) {
+    return {
+      id,
+      label,
+      status: 'fail',
+      severity: 'high',
+      detail: `Risky extensions present: ${present.join(', ')}.`,
+    };
+  }
   return {
-    id: 'token2022_extensions',
-    label: 'Token-2022 risky extensions',
-    status: 'unknown',
+    id,
+    label,
+    status: 'pass',
     severity: 'high',
-    detail: 'Not yet evaluated — requires Token-2022 program detection and extension parsing.',
+    detail:
+      input.snapshot.tokenProgram === 'token-2022'
+        ? 'Token-2022 mint with no risky extensions.'
+        : 'Standard SPL token (no Token-2022 extensions).',
   };
 }
 
 /**
- * Liquidity locked or burned. Reported as `unknown` until LP/pool identification
- * and lock/burn inspection are wired in (BUILD_PLAN 1.3).
+ * Liquidity depth — thin liquidity is itself a rug/exit risk (easy to pull or
+ * drain). Whether the LP is actually locked or burned is a harder, venue-specific
+ * question delegated to the RugCheck second opinion (BUILD_PLAN 1.4).
  */
-export function checkLiquidityLockedOrBurned(): RiskCheck {
-  return {
-    id: 'liquidity_locked_or_burned',
-    label: 'Liquidity locked or burned',
-    status: 'unknown',
-    severity: 'high',
-    detail: 'Not yet evaluated — requires LP/pool identification and lock/burn inspection.',
-  };
+export function checkLiquidityDepth(input: RiskInput): RiskCheck {
+  const id = 'liquidity_depth';
+  const label = 'Liquidity depth';
+  const severity = 'medium';
+  const liquidity = input.snapshot.liquiditySol;
+  const min = input.thresholds.minLiquiditySol;
+
+  if (liquidity === null) {
+    return {
+      id,
+      label,
+      status: 'unknown',
+      severity,
+      detail: 'Liquidity unavailable; lock/burn status via RugCheck.',
+    };
+  }
+  if (liquidity < min) {
+    return {
+      id,
+      label,
+      status: 'fail',
+      severity,
+      detail: `Thin liquidity: ${liquidity.toFixed(2)} SOL (min ${min}). Easy to pull or exit.`,
+    };
+  }
+  if (liquidity < min * 2) {
+    return {
+      id,
+      label,
+      status: 'warn',
+      severity,
+      detail: `Modest liquidity: ${liquidity.toFixed(2)} SOL.`,
+    };
+  }
+  return { id, label, status: 'pass', severity, detail: `Liquidity: ${liquidity.toFixed(2)} SOL.` };
 }

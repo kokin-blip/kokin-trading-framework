@@ -19,6 +19,8 @@ function rpcStub(mint: Partial<MintInfo> | Error): RpcClient {
         mintAuthority: null,
         freezeAuthority: null,
         isInitialized: true,
+        tokenProgram: 'token',
+        riskyExtensions: [],
         ...mint,
       };
     }),
@@ -56,6 +58,8 @@ describe('fetchTokenSnapshot', () => {
       deployerWallet: 'Dep111',
       mintAuthority: null,
       freezeAuthority: 'Frz999',
+      tokenProgram: 'token',
+      riskyExtensions: [],
       source: 'rpc',
     });
   });

@@ -17,6 +17,8 @@ const snapshot: TokenSnapshot = {
   deployerWallet: null,
   mintAuthority: 'MintAuth1111',
   freezeAuthority: null,
+  tokenProgram: 'token-2022',
+  riskyExtensions: ['transfer_hook'],
   source: 'rpc',
 };
 
@@ -54,6 +56,8 @@ describe('renderAnalysis', () => {
     expect(out).toContain('CRITICAL (100/100)');
     expect(out).toContain('Mint authority revoked');
     expect(out).toContain('Holder concentration (top 10)');
+    expect(out).toContain('Token program');
+    expect(out).toContain('transfer_hook');
     expect(out).toContain('Sources: onchain');
   });
 

@@ -34,7 +34,10 @@ export async function analyze(mint: string, deps: AnalyzeDeps = {}): Promise<Ana
 
   const report = assessRisk(snapshot, {
     holders,
-    thresholds: { holderConcentrationHighPct: config.thresholds.holderConcentrationHighPct },
+    thresholds: {
+      holderConcentrationHighPct: config.thresholds.holderConcentrationHighPct,
+      minLiquiditySol: config.thresholds.minLiquiditySol,
+    },
   });
 
   return { snapshot, report, warnings };

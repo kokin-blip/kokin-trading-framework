@@ -57,6 +57,8 @@ export async function fetchTokenSnapshot(
     deployerWallet: creation?.deployerWallet ?? null,
     mintAuthority: mintInfo?.mintAuthority ?? null,
     freezeAuthority: mintInfo?.freezeAuthority ?? null,
+    tokenProgram: mintInfo?.tokenProgram ?? 'token',
+    riskyExtensions: mintInfo?.riskyExtensions ?? [],
     source,
   };
 }

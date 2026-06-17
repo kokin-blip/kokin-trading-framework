@@ -3,7 +3,9 @@ import {
   assessRisk,
   checkFreezeAuthority,
   checkHolderConcentration,
+  checkLiquidityDepth,
   checkMintAuthority,
+  checkToken2022Extensions,
   type RiskInput,
 } from '../src/core/risk';
 import type { TokenSnapshot } from '../src/core/types';
@@ -23,6 +25,8 @@ function snapshot(overrides: Partial<TokenSnapshot> = {}): TokenSnapshot {
     deployerWallet: null,
     mintAuthority: null,
     freezeAuthority: null,
+    tokenProgram: 'token',
+    riskyExtensions: [],
     source: 'rpc',
     ...overrides,
   };
@@ -36,7 +40,7 @@ function input(overrides: Partial<RiskInput> = {}): RiskInput {
   return {
     snapshot: snapshot(),
     holders: [],
-    thresholds: { holderConcentrationHighPct: 35 },
+    thresholds: { holderConcentrationHighPct: 35, minLiquiditySol: 5 },
     excludeAddresses: [],
     ...overrides,
   };
@@ -63,36 +67,44 @@ describe('risk checks', () => {
 
   it('holder concentration: pass / warn / fail by threshold, with exclusions', () => {
     const supply = snapshot({ totalSupply: '1000' });
+    const conc = (i: RiskInput): string => checkHolderConcentration(i).status;
 
-    const fail = checkHolderConcentration(
-      input({ snapshot: supply, holders: [holder('whale', '900')] }),
-    );
-    expect(fail.status).toBe('fail');
-    expect(fail.detail).toContain('90.00%');
+    expect(conc(input({ snapshot: supply, holders: [holder('whale', '900')] }))).toBe('fail'); // 90%
+    expect(conc(input({ snapshot: supply, holders: [holder('w', '250')] }))).toBe('warn'); // 25% in [21,35)
+    expect(conc(input({ snapshot: supply, holders: [holder('w', '100')] }))).toBe('pass'); // 10%
+    expect(
+      conc(
+        input({
+          snapshot: supply,
+          holders: [holder('lp', '900'), holder('w', '50')],
+          excludeAddresses: ['lp'],
+        }),
+      ),
+    ).toBe('pass'); // LP excluded -> 5%
+    expect(
+      conc(input({ snapshot: snapshot({ totalSupply: '0' }), holders: [holder('w', '1')] })),
+    ).toBe('unknown');
+  });
 
-    const warn = checkHolderConcentration(
-      input({ snapshot: supply, holders: [holder('w', '250')] }),
-    );
-    expect(warn.status).toBe('warn'); // 25% is in [21, 35)
-
-    const pass = checkHolderConcentration(
-      input({ snapshot: supply, holders: [holder('w', '100')] }),
-    );
-    expect(pass.status).toBe('pass'); // 10%
-
-    const excluded = checkHolderConcentration(
+  it('token-2022 extensions: clean passes, risky fails', () => {
+    expect(checkToken2022Extensions(input()).status).toBe('pass');
+    const risky = checkToken2022Extensions(
       input({
-        snapshot: supply,
-        holders: [holder('lp', '900'), holder('w', '50')],
-        excludeAddresses: ['lp'],
+        snapshot: snapshot({ tokenProgram: 'token-2022', riskyExtensions: ['transfer_hook'] }),
       }),
     );
-    expect(excluded.status).toBe('pass'); // LP excluded -> 5%
+    expect(risky.status).toBe('fail');
+    expect(risky.detail).toContain('transfer_hook');
+  });
 
-    const unknown = checkHolderConcentration(
-      input({ snapshot: snapshot({ totalSupply: '0' }), holders: [holder('w', '1')] }),
-    );
-    expect(unknown.status).toBe('unknown');
+  it('liquidity depth: unknown / fail / warn / pass by threshold (min 5 SOL)', () => {
+    const depth = (liquiditySol: number | null): string =>
+      checkLiquidityDepth(input({ snapshot: snapshot({ liquiditySol }) })).status;
+
+    expect(depth(null)).toBe('unknown');
+    expect(depth(2)).toBe('fail'); // < 5
+    expect(depth(7)).toBe('warn'); // [5, 10)
+    expect(depth(50)).toBe('pass'); // >= 10
   });
 });
 
