@@ -14,11 +14,20 @@ import type { OrderRequest, Trade, TradeMode } from '../types/trade';
 
 export {
   computeFill,
+  marketStateFromSnapshot,
   DEFAULT_FILL_MODEL,
+  PUMP_FUN_DECIMALS,
   type MarketState,
   type FillStatus,
   type FillResult,
 } from './fill';
+
+export {
+  createPaperTradeAdapter,
+  type PaperTradeAdapter,
+  type PaperTradeAdapterOptions,
+  type MarketResolver,
+} from './paper';
 
 /**
  * One interface for every execution path. An adapter takes a sized

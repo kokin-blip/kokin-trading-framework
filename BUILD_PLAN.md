@@ -187,7 +187,13 @@ model (5.2) is the piece to get right.
   > *Borrowed (AI-Trader, MIT):* tag each paper run as a named **experiment** (id + label +
   > started/ended + strategy config snapshot) so live-paper (5.4) and backtest (5.5) runs are
   > comparable side by side — directly supports the "prove an edge before live" gate.
-- **5.4 `PaperTradeAdapter` — live forward paper-trading.** Runs the full decision pipeline
+- **5.4 `PaperTradeAdapter` — live forward paper-trading.** ✅ `createPaperTradeAdapter`
+  (`src/core/execution/paper.ts`) is a `TradeAdapter` that fills via `computeFill` (5.2) into a
+  `SimAccount` (5.3): `execute(order)`, plus `handleSignals(snapshot, signals)` (open on buy when
+  flat, close on avoid/sell when held — never opens under an avoid), `markToMarket(t)` (marks held
+  positions to live prices + appends an equity point), `getAccount()`. Market data via an injectable
+  `MarketResolver`; `marketStateFromSnapshot` builds one (pump.fun 6-decimal default). Optional `db`
+  persists after every change. No real funds touched. Runs the full decision pipeline
   against real-time data and executes simulated trades through the `FillModel` into a
   `SimAccount`: "what the bot would be doing on live markets, right now." Runs continuously.
   **AC:** with live data flowing, the bot opens and closes paper positions per its signals

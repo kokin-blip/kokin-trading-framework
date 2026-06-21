@@ -28,6 +28,7 @@
 
 import type { OrderRequest, TradeSide } from '../types/trade';
 import type { FillModel } from '../types/simulation';
+import type { TokenSnapshot } from '../types/token';
 
 /**
  * Live market state a fill is computed against. The caller derives this from a
@@ -47,6 +48,26 @@ export interface MarketState {
    * price here is how latency adversely shifts the fill.
    */
   fillPriceSol?: number;
+}
+
+/**
+ * Decimals for a pump.fun mint. Every pump.fun token uses 6, so this is the safe
+ * default when a snapshot does not carry its own decimals (TokenSnapshot has no
+ * decimals field yet — callers with on-chain mint info should pass it explicitly).
+ */
+export const PUMP_FUN_DECIMALS = 6;
+
+/**
+ * Build a {@link MarketState} from a live {@link TokenSnapshot}, or `null` when
+ * the snapshot lacks the price/liquidity a fill needs. `fillPriceSol` defaults to
+ * spot — callers modeling latency can override it.
+ */
+export function marketStateFromSnapshot(
+  snapshot: TokenSnapshot,
+  decimals = PUMP_FUN_DECIMALS,
+): MarketState | null {
+  if (snapshot.priceSol === null || snapshot.liquiditySol === null) return null;
+  return { spotPriceSol: snapshot.priceSol, liquiditySol: snapshot.liquiditySol, decimals };
 }
 
 /** Outcome of a simulated fill. */
