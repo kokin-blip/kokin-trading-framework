@@ -48,6 +48,8 @@ export const configSchema = z.object({
   tradeLimits: tradeLimitsSchema,
   /** Confirmation required before execution (§6). Safe-by-default: `semi_auto`. */
   approvalMode: approvalModeSchema,
+  /** Force private-relay-only submission for live trades (§6A, BUILD_PLAN 5.7). */
+  privateRelayOnly: z.boolean(),
   thresholds: thresholdsSchema,
 });
 

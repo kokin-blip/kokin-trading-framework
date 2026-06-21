@@ -44,6 +44,15 @@ export {
   type RejectReason,
 } from './guard';
 
+export {
+  createProtectedAdapter,
+  computeSlippageBps,
+  planSubmission,
+  DEFAULT_PROTECTION_POLICY,
+  type ProtectionPolicy,
+  type ProtectedAdapterOptions,
+} from './protection';
+
 /**
  * One interface for every execution path. An adapter takes a sized
  * {@link OrderRequest} and returns the resulting {@link Trade} record — paper

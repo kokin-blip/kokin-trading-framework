@@ -7,6 +7,25 @@ export type TradeSide = 'buy' | 'sell';
 /** Lifecycle state of a trade record. */
 export type TradeStatus = 'pending' | 'filled' | 'failed' | 'dry_run';
 
+/** Where a live transaction is submitted (BUILD_PLAN 5.7, CLAUDE.md §6A). */
+export type Relay = 'jito' | 'private' | 'public';
+
+/**
+ * How a live trade should be submitted defensively — computed per trade by the
+ * protective submission layer (5.7) and read by the live adapter (5.8). Never a
+ * static default: slippage is always derived from live market state.
+ */
+export interface SubmissionPlan {
+  /** Per-trade slippage tolerance, basis points (computed, never static). */
+  slippageBps: number;
+  /** Submission path. */
+  relay: Relay;
+  /** Use Jito `dontfront` — forbid front-running of our own transaction. */
+  dontFront: boolean;
+  /** Validator identities to avoid routing through (known-malicious leaders). */
+  avoidLeaders: string[];
+}
+
 /**
  * A normalized execution order — the input every `TradeAdapter` accepts.
  *
@@ -29,6 +48,8 @@ export interface OrderRequest {
   tokenAmount?: string;
   /** Id of the {@link Signal} that motivated this order, for the audit trail. */
   signalId?: string;
+  /** Defensive submission plan, attached by the protective layer (5.7) for live adapters. */
+  protection?: SubmissionPlan;
 }
 
 /**

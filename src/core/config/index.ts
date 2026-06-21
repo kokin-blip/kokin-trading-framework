@@ -102,6 +102,10 @@ export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
     approvalMode: (env.PUMPDECK_APPROVAL_MODE ??
       file.approvalMode ??
       defaultConfig.approvalMode) as ApprovalMode,
+    privateRelayOnly:
+      parseBoolean(env.PUMPDECK_PRIVATE_RELAY_ONLY) ??
+      file.privateRelayOnly ??
+      defaultConfig.privateRelayOnly,
     thresholds: {
       holderConcentrationHighPct:
         parseNumber(env.PUMPDECK_HOLDER_CONCENTRATION_HIGH_PCT) ??

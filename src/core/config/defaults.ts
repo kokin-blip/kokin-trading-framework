@@ -23,6 +23,8 @@ export const defaultConfig: Config = {
   },
   // Safe-by-default: entries need confirmation, exits are automatic (§6).
   approvalMode: 'semi_auto',
+  // Default to Jito dontfront (still private-ish); flip on to force private relay only.
+  privateRelayOnly: false,
   thresholds: {
     holderConcentrationHighPct: 35,
     minLiquiditySol: 5,

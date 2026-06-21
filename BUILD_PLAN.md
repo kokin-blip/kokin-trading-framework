@@ -222,7 +222,14 @@ model (5.2) is the piece to get right.
   > `auto` / `semi-auto` / `manual`. Semi-auto proposes a live trade and requires explicit
   > confirmation before it executes — an intermediate gate beyond hard caps + kill switch,
   > especially for the live path (5.8).
-- **5.7 Protective submission layer (anti-sandwich).** Wraps all live execution: dynamic
+- **5.7 Protective submission layer (anti-sandwich).** ✅ `createProtectedAdapter`
+  (`src/core/execution/protection.ts`) is a `TradeAdapter` decorator for the LIVE path:
+  `computeSlippageBps` sizes per-trade slippage from this order's price impact + buffer,
+  clamped to `[min,max]` (never static); `planSubmission` → `SubmissionPlan` (slippage,
+  `relay` jito/private, `dontFront` always true, `avoidLeaders`). It attaches the plan to the
+  order and delegates; unpriced mint → fails safe (refuses, no unprotected submit). Config
+  flag `privateRelayOnly` (default false) forces the private relay. Paper/backtest unaffected.
+  Wraps all live execution: dynamic
   per-trade slippage (no static default), Jito `dontfront` / private-relay submission, and
   leader-aware routing. See CLAUDE.md §6A.
   **AC:** live trades route through protection by default; slippage is computed per trade;
