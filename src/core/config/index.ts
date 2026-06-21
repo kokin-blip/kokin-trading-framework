@@ -1,10 +1,10 @@
 import { readFileSync } from 'node:fs';
-import { configSchema, type Config } from './schema';
+import { configSchema, type Config, type ApprovalMode } from './schema';
 import { defaultConfig, DEFAULT_RPC_URL } from './defaults';
 import { createKeytarStore, type SecretStore } from '../secrets';
 
-export { configSchema, tradeLimitsSchema, thresholdsSchema } from './schema';
-export type { Config, TradeLimits, Thresholds } from './schema';
+export { configSchema, tradeLimitsSchema, thresholdsSchema, approvalModeSchema } from './schema';
+export type { Config, TradeLimits, ApprovalMode, Thresholds } from './schema';
 export { defaultConfig, DEFAULT_RPC_URL } from './defaults';
 
 /** A deeply-optional view of a type — used for partial config from a file. */
@@ -98,6 +98,10 @@ export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
         file.tradeLimits?.maxTotalAtRisk ??
         defaultConfig.tradeLimits.maxTotalAtRisk,
     },
+    // Validated against the enum by configSchema.parse below; cast the raw env string.
+    approvalMode: (env.PUMPDECK_APPROVAL_MODE ??
+      file.approvalMode ??
+      defaultConfig.approvalMode) as ApprovalMode,
     thresholds: {
       holderConcentrationHighPct:
         parseNumber(env.PUMPDECK_HOLDER_CONCENTRATION_HIGH_PCT) ??

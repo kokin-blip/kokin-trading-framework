@@ -21,6 +21,8 @@ export const defaultConfig: Config = {
     maxSolPerDay: 1,
     maxTotalAtRisk: 2,
   },
+  // Safe-by-default: entries need confirmation, exits are automatic (§6).
+  approvalMode: 'semi_auto',
   thresholds: {
     holderConcentrationHighPct: 35,
     minLiquiditySol: 5,

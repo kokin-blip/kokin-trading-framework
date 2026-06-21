@@ -18,6 +18,14 @@ export const tradeLimitsSchema = z.object({
   maxTotalAtRisk: z.number().positive(),
 });
 
+/**
+ * How much human confirmation execution requires (BUILD_PLAN 5.6, design notes §6):
+ *  - `auto`      — everything executes immediately;
+ *  - `semi_auto` — entries (buys) are queued for approval, exits (sells) auto-execute;
+ *  - `manual`    — every order is queued for explicit approval.
+ */
+export const approvalModeSchema = z.enum(['auto', 'semi_auto', 'manual']);
+
 /** Tunable thresholds for the risk / decision layers. */
 export const thresholdsSchema = z.object({
   /** Top-10 holder share (%) at/above which concentration is "high" (BUILD_PLAN 1.3). */
@@ -38,9 +46,12 @@ export const configSchema = z.object({
   /** Filesystem path to the local SQLite database. */
   databasePath: z.string().min(1),
   tradeLimits: tradeLimitsSchema,
+  /** Confirmation required before execution (§6). Safe-by-default: `semi_auto`. */
+  approvalMode: approvalModeSchema,
   thresholds: thresholdsSchema,
 });
 
 export type TradeLimits = z.infer<typeof tradeLimitsSchema>;
+export type ApprovalMode = z.infer<typeof approvalModeSchema>;
 export type Thresholds = z.infer<typeof thresholdsSchema>;
 export type Config = z.infer<typeof configSchema>;

@@ -36,6 +36,14 @@ export {
   type BacktestOptions,
 } from './backtest';
 
+export {
+  createGuardedAdapter,
+  type GuardedTradeAdapter,
+  type GuardOptions,
+  type PendingOrder,
+  type RejectReason,
+} from './guard';
+
 /**
  * One interface for every execution path. An adapter takes a sized
  * {@link OrderRequest} and returns the resulting {@link Trade} record — paper
