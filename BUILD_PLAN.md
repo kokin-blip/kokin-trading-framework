@@ -79,7 +79,9 @@
   `p-limit`; injected into `FetchSnapshotDeps.semaphore`. Phase 2 pipeline must use
   `createSemaphore(5)` shared process-wide.
 
-## Phase 2 — Live feed & watchlist
+## Phase 2 — Live feed & watchlist ✅
+
+> Completed 2026-06-20. 2.1/2.2 done in the Phases 1.5–4 batch; 2.3 filters added here.
 
 - **2.1 WebSocket ingestion.** Subscribe to new launches / trades via the chosen
   provider; normalize each event into a `TokenSnapshot`. Reconnect + exponential backoff.
@@ -93,9 +95,13 @@
   normal load (≤5 tokens/min); ≤5s under burst (20+ tokens / 30s window) with no tokens
   dropped. Both timestamps persisted in SQLite — measurable post-hoc from the DB.
   L1 cache hit rate >80% for mints seen within the last 30s during a burst.
-- **2.3 CLI `watch` mode.** Stream scored launches with tier + top reasons; apply
+- **2.3 CLI `watch` mode.** ✅ Stream scored launches with tier + top reasons; apply
   config filters (min liquidity, max concentration, deployer-not-blacklisted).
   **AC:** filters change what's shown; tiers/reasons trace back to the stored structures.
+  *Done:* `passesWatchFilter` (pure, in `src/core/pipeline/filter.ts`) gates on
+  `snapshot.liquiditySol`, the `holder_concentration` check status, and
+  `deployer.knownRugs` — every gate reads a structured field, no recomputed values.
+  CLI flags `--min-liq`, `--no-conc-filter`, `--include-risky-deployers`, `--show-all`.
 
 ## Phase 3 — Desktop app shell (Electron)
 

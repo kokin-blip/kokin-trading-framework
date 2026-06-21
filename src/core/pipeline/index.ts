@@ -141,3 +141,9 @@ export function createPipeline(options: PipelineOptions): Pipeline {
 
   return { handleFeedEvent };
 }
+
+export {
+  passesWatchFilter,
+  type WatchFilterCriteria,
+  type WatchFilterResult,
+} from './filter';

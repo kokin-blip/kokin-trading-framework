@@ -5,7 +5,7 @@ import { createDexScreenerEnricher } from '../core/ingestion';
 import { createPumpPortalFeed, type FeedStatus } from '../core/ingestion/websocket';
 import { createTokenSnapshotCache, createRiskReportCache } from '../core/cache';
 import { createSemaphore } from '../core/concurrency';
-import { createPipeline } from '../core/pipeline';
+import { createPipeline, passesWatchFilter, type WatchFilterCriteria } from '../core/pipeline';
 import { renderWatchEvent } from './render';
 
 const STATUS_LABEL: Record<FeedStatus, string> = {
@@ -14,6 +14,24 @@ const STATUS_LABEL: Record<FeedStatus, string> = {
   stopping: 'Stopping...',
   disconnected: 'Disconnected. Reconnecting...',
 };
+
+/**
+ * Resolve the active {@link WatchFilterCriteria} from config thresholds plus
+ * CLI overrides (BUILD_PLAN 2.3). Flags:
+ *   --min-liq <sol>            override the minimum-liquidity gate (SOL)
+ *   --no-conc-filter           keep highly-concentrated launches
+ *   --include-risky-deployers  keep launches from deployers with prior rugs
+ *   --show-all                 print everything, marking what the filter dropped
+ */
+function resolveFilter(argv: string[], minLiquiditySol: number): WatchFilterCriteria {
+  const liqFlag = argv.indexOf('--min-liq');
+  const override = liqFlag !== -1 ? Number(argv[liqFlag + 1]) : NaN;
+  return {
+    minLiquiditySol: Number.isFinite(override) ? override : minLiquiditySol,
+    excludeHighConcentration: !argv.includes('--no-conc-filter'),
+    excludeRiskyDeployers: !argv.includes('--include-risky-deployers'),
+  };
+}
 
 /**
  * `pumpdeck watch` — connects to the PumpPortal live feed, scores every new
@@ -35,6 +53,15 @@ export async function watch(argv: string[]): Promise<number> {
   const riskCache = createRiskReportCache();
   const semaphore = createSemaphore(5);
 
+  const filter = resolveFilter(argv, config.thresholds.minLiquiditySol);
+  const showAll = argv.includes('--show-all');
+  process.stdout.write(
+    `Filters: min liquidity ${filter.minLiquiditySol} SOL` +
+      `${filter.excludeHighConcentration ? ', exclude high concentration' : ''}` +
+      `${filter.excludeRiskyDeployers ? ', exclude prior-rug deployers' : ''}` +
+      `${showAll ? ' (--show-all: nothing hidden)' : ''}\n`,
+  );
+
   const pipeline = createPipeline({
     rpc,
     db,
@@ -44,7 +71,14 @@ export async function watch(argv: string[]): Promise<number> {
     semaphore,
     thresholds: config.thresholds,
     onScore: (event) => {
-      process.stdout.write(`${renderWatchEvent(event, { color })}\n\n`);
+      const { passed, reasons } = passesWatchFilter(event, filter);
+      if (passed) {
+        process.stdout.write(`${renderWatchEvent(event, { color })}\n\n`);
+      } else if (showAll) {
+        process.stdout.write(
+          `${renderWatchEvent(event, { color })}\n           filtered: ${reasons.join('; ')}\n\n`,
+        );
+      }
     },
     onError: (err, mint) => {
       process.stderr.write(`error [${mint.slice(0, 8)}…]: ${err.message}\n`);
