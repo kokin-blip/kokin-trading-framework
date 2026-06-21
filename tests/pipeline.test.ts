@@ -196,7 +196,14 @@ describe('createPipeline — deployer tracking', () => {
       onScore: (e) => events.push(e),
     });
 
-    await pipeline.handleFeedEvent(makeFeedEvent());
+    // No traderPublicKey in the raw payload and no creation enricher → the
+    // snapshot's deployerWallet stays null, so the pipeline returns EMPTY_DEPLOYER.
+    const noDeployer: TokenFeedEvent = {
+      mint: MINT,
+      raw: { mint: MINT, name: 'TestToken', symbol: 'TT' },
+      receivedAt: Date.now(),
+    };
+    await pipeline.handleFeedEvent(noDeployer);
     expect(events[0]!.deployer.wallet).toBe('');
     expect(events[0]!.deployer.tokensLaunched).toBe(0);
   });

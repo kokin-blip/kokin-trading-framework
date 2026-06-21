@@ -1,37 +1,67 @@
 @import "tailwindcss";
 @import "@fontsource-variable/geist";
 
-/* ─── Design Tokens (Dark Emerald — stitch-design-taste / high-end-visual-design) ─── */
+/* ─────────────────────────────────────────────────────────────────────────
+   PumpDeck design system — "dark emerald terminal"
+   Engineered for haptic depth: layered surfaces, hairline borders, soft
+   diffused colored shadows, concentric double-bezel cards, spring motion.
+   (high-end-visual-design — Ethereal Glass, adapted for a desktop product.)
+   ───────────────────────────────────────────────────────────────────────── */
 :root {
-  --bg:           #060e07;
-  --surface:      #0b160d;
-  --surface-2:    #0f1d10;
-  --border:       rgba(16, 185, 129, 0.10);
-  --border-bright: rgba(16, 185, 129, 0.28);
-  --glow:         rgba(16, 185, 129, 0.06);
+  /* The ONE knob every colorway changes. Everything below derives from it. */
+  --accent-rgb: 25 230 160;
 
-  --text:         #d4edda;
-  --text-muted:   #5a8a62;
-  --text-dim:     #2a4d30;
+  /* Accent ramp */
+  --accent:     rgb(var(--accent-rgb));
+  --accent-2:   color-mix(in srgb, rgb(var(--accent-rgb)) 82%, #000);
+  --accent-dim: color-mix(in srgb, rgb(var(--accent-rgb)) 55%, #000);
 
-  --accent:       #10b981;
-  --accent-dim:   #059669;
+  /* Surfaces — near-black, faintly tinted by the accent so panels feel cohesive */
+  --bg:        color-mix(in srgb, rgb(var(--accent-rgb)) 3%, #04070a);
+  --surface:   color-mix(in srgb, rgb(var(--accent-rgb)) 5%, #06090b);
+  --surface-2: color-mix(in srgb, rgb(var(--accent-rgb)) 7%, #080c0e);
+  --surface-3: color-mix(in srgb, rgb(var(--accent-rgb)) 9%, #0b1013);
 
-  --tier-low:     #22c55e;
-  --tier-medium:  #f59e0b;
-  --tier-high:    #ef4444;
-  --tier-critical: #dc2626;
+  /* Hairlines & glows */
+  --border:        rgb(var(--accent-rgb) / 0.09);
+  --border-bright: rgb(var(--accent-rgb) / 0.26);
+  --glow:          rgb(var(--accent-rgb) / 0.10);
+  --accent-soft:   rgb(var(--accent-rgb) / 0.12);
+  --accent-glow:   rgb(var(--accent-rgb) / 0.55);
 
-  --radius-card:  1.25rem;
-  --radius-pill:  9999px;
+  /* Text — neutral near-white with a faint accent tint on muted tones */
+  --text:       #eaf1ef;
+  --text-muted: color-mix(in srgb, rgb(var(--accent-rgb)) 22%, #7c8a84);
+  --text-dim:   color-mix(in srgb, rgb(var(--accent-rgb)) 16%, #3a4742);
 
-  /* Spring-physics easing (high-end-visual-design) */
-  --ease-spring:  cubic-bezier(0.32, 0.72, 0, 1);
+  /* Risk tiers — semantic, never themed */
+  --tier-low:      #34d399;
+  --tier-medium:   #fbbf24;
+  --tier-high:     #fb7185;
+  --tier-critical: #f43f5e;
+
+  --radius-card:   1.25rem;
+  --radius-inner:  0.875rem;
+  --radius-pill:   9999px;
+
+  --ease-spring:   cubic-bezier(0.32, 0.72, 0, 1);
+
+  /* Soft, diffused ambient shadow — never harsh black */
+  --shadow-card:
+    0 1px 0 0 rgba(255, 255, 255, 0.03) inset,
+    0 0.5px 0 0 rgba(255, 255, 255, 0.05) inset,
+    0 12px 40px -12px rgba(0, 0, 0, 0.55),
+    0 2px 12px -6px rgba(0, 0, 0, 0.4);
 }
+
+/* ─── Colorways — each only overrides the accent triple ─── */
+[data-theme="amethyst"] { --accent-rgb: 167 139 250; }
+[data-theme="azure"]    { --accent-rgb: 56 189 248; }
+[data-theme="magenta"]  { --accent-rgb: 236 72 153; }
+[data-theme="amber"]    { --accent-rgb: 251 191 36; }
 
 /* ─── Base ─── */
 *, *::before, *::after { box-sizing: border-box; }
-
 html { font-size: 16px; }
 
 body {
@@ -39,151 +69,203 @@ body {
   background: var(--bg);
   color: var(--text);
   font-family: 'Geist Variable', 'Geist', system-ui, sans-serif;
-  font-feature-settings: "kern" 1, "liga" 1;
+  font-feature-settings: "kern" 1, "liga" 1, "cv01" 1, "ss01" 1;
+  font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
   user-select: none;
   overflow: hidden;
   height: 100dvh;
+  letter-spacing: -0.011em;
 }
 
-#root {
-  height: 100dvh;
-  display: flex;
-  flex-direction: column;
+#root { height: 100dvh; display: flex; flex-direction: column; }
+
+.mono {
+  font-family: ui-monospace, 'SF Mono', 'SFMono-Regular', 'Menlo', monospace;
+  font-feature-settings: "kern" 1;
+  letter-spacing: -0.02em;
 }
 
-/* ─── Scrollbars ─── */
-::-webkit-scrollbar { width: 4px; }
-::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb {
-  background: var(--border-bright);
-  border-radius: 2px;
-}
-
-/* ─── Background ambient glow ─── */
+/* ─── Background: layered emerald mesh + vignette + film grain ─── */
 body::before {
   content: '';
   position: fixed;
   inset: 0;
   pointer-events: none;
-  background:
-    radial-gradient(ellipse 60% 40% at 20% -10%, rgba(16,185,129,0.07) 0%, transparent 70%),
-    radial-gradient(ellipse 40% 30% at 80% 110%, rgba(16,185,129,0.05) 0%, transparent 60%);
   z-index: 0;
+  background:
+    radial-gradient(ellipse 50% 38% at 18% -8%,  rgb(var(--accent-rgb) / 0.13) 0%, transparent 70%),
+    radial-gradient(ellipse 44% 34% at 88% 8%,   rgb(var(--accent-rgb) / 0.06) 0%, transparent 65%),
+    radial-gradient(ellipse 60% 50% at 50% 116%, rgb(var(--accent-rgb) / 0.09) 0%, transparent 60%),
+    radial-gradient(ellipse 120% 90% at 50% 50%, transparent 55%, rgba(0,0,0,0.5) 100%);
+  transition: background 400ms var(--ease-spring);
 }
 
-/* ─── Glass card (double-bezel — high-end-visual-design) ─── */
+/* ultra-subtle film grain for physical depth */
+body::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0.03;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+/* ─── Scrollbars ─── */
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: var(--surface-3);
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover { background: var(--border-bright); background-clip: padding-box; }
+
+::selection { background: rgb(var(--accent-rgb) / 0.26); color: #fff; }
+
+/* ─── Concentric double-bezel glass card ─── */
 .glass-card {
-  background: var(--surface);
+  position: relative;
+  background:
+    linear-gradient(180deg, rgba(255,255,255,0.025) 0%, transparent 22%),
+    var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
-  box-shadow:
-    inset 0 1px 1px rgba(255,255,255,0.04),
-    0 4px 24px -4px rgba(0,0,0,0.4);
-  position: relative;
+  box-shadow: var(--shadow-card);
+  isolation: isolate;
 }
-
+/* faint emerald sheen on the top-left edge */
 .glass-card::before {
   content: '';
   position: absolute;
-  inset: -1px;
-  border-radius: calc(var(--radius-card) + 1px);
-  background: linear-gradient(135deg, rgba(16,185,129,0.08) 0%, transparent 60%);
-  pointer-events: none;
+  inset: 0;
   border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(135deg, rgb(var(--accent-rgb) / 0.22), transparent 38%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  opacity: 0.6;
+}
+
+/* interactive cards lift on hover */
+.card-hover { transition: transform 280ms var(--ease-spring), border-color 280ms var(--ease-spring), box-shadow 280ms var(--ease-spring); }
+.card-hover:hover {
+  transform: translateY(-2px);
+  border-color: var(--border-bright);
+  box-shadow:
+    0 1px 0 0 rgba(255,255,255,0.04) inset,
+    0 20px 48px -16px rgba(0,0,0,0.6),
+    0 0 0 1px rgb(var(--accent-rgb) / 0.05),
+    0 12px 40px -20px rgb(var(--accent-rgb) / 0.25);
+}
+
+/* ─── Typographic utilities ─── */
+.eyebrow {
+  font-size: 0.625rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.18em;
+  color: var(--text-dim);
+}
+.section-title {
+  font-size: 0.7rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  color: var(--text-muted);
+  margin: 0;
+}
+.display {
+  letter-spacing: -0.035em;
+  font-weight: 700;
+  background: linear-gradient(180deg, #fff 30%, var(--text) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
 }
 
 /* ─── Tier colors ─── */
 .tier-low    { color: var(--tier-low); }
 .tier-medium { color: var(--tier-medium); }
 .tier-high   { color: var(--tier-high); }
-.tier-critical {
-  color: var(--tier-critical);
-  animation: pulse-red 2s ease-in-out infinite;
-}
+.tier-critical { color: var(--tier-critical); animation: pulse-soft 2s ease-in-out infinite; }
 
-@keyframes pulse-red {
-  0%, 100% { opacity: 1; }
-  50%       { opacity: 0.7; }
-}
+@keyframes pulse-soft { 0%,100% { opacity: 1; } 50% { opacity: 0.6; } }
+@keyframes pulse-red  { 0%,100% { opacity: 1; } 50% { opacity: 0.55; } }
 
 /* ─── Input ─── */
 input[type="text"] {
   background: var(--surface-2);
   border: 1px solid var(--border);
   color: var(--text);
-  border-radius: 0.75rem;
-  padding: 0.75rem 1rem;
+  border-radius: var(--radius-inner);
+  padding: 0.8rem 1rem;
   font-family: inherit;
   font-size: 0.9rem;
   outline: none;
-  transition: border-color 200ms var(--ease-spring);
+  transition: border-color 220ms var(--ease-spring), box-shadow 220ms var(--ease-spring), background 220ms var(--ease-spring);
   width: 100%;
+  box-shadow: 0 1px 1px rgba(0,0,0,0.2) inset;
 }
-
-input[type="text"]::placeholder {
-  color: var(--text-dim);
-}
-
+input[type="text"]::placeholder { color: var(--text-dim); }
 input[type="text"]:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px rgba(16,185,129,0.12);
+  border-color: var(--border-bright);
+  background: var(--surface-3);
+  box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / 0.12), 0 1px 1px rgba(0,0,0,0.2) inset;
 }
 
-/* ─── Button ─── */
+/* ─── Primary button — island pill with inner highlight + glow ─── */
 .btn-primary {
-  background: var(--accent);
-  color: #060e07;
-  font-weight: 600;
+  position: relative;
+  background: linear-gradient(180deg, var(--accent) 0%, var(--accent-2) 100%);
+  color: #05140d;
+  font-weight: 650;
   font-size: 0.875rem;
+  letter-spacing: -0.01em;
   border: none;
-  border-radius: 0.75rem;
-  padding: 0.75rem 1.5rem;
+  border-radius: var(--radius-inner);
+  padding: 0.8rem 1.4rem;
   cursor: pointer;
-  transition: all 200ms var(--ease-spring);
+  transition: transform 200ms var(--ease-spring), box-shadow 200ms var(--ease-spring), filter 200ms var(--ease-spring);
   white-space: nowrap;
   font-family: inherit;
+  box-shadow:
+    0 1px 0 rgba(255,255,255,0.35) inset,
+    0 0 0 1px rgba(0,0,0,0.1),
+    0 8px 24px -8px rgb(var(--accent-rgb) / 0.5);
 }
-
-.btn-primary:hover { background: #0ecc93; transform: translateY(-1px); }
-.btn-primary:active { transform: scale(0.97) translateY(0); }
-.btn-primary:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-  transform: none;
-}
+.btn-primary:hover { transform: translateY(-1px); filter: brightness(1.06); box-shadow: 0 1px 0 rgba(255,255,255,0.4) inset, 0 12px 32px -8px rgb(var(--accent-rgb) / 0.6); }
+.btn-primary:active { transform: scale(0.97); }
+.btn-primary:disabled { opacity: 0.35; cursor: not-allowed; transform: none; box-shadow: none; filter: saturate(0.6); }
 
 .btn-ghost {
-  background: transparent;
+  background: var(--surface-2);
   color: var(--text-muted);
   font-size: 0.8125rem;
+  font-weight: 500;
   border: 1px solid var(--border);
-  border-radius: 0.75rem;
-  padding: 0.5rem 1rem;
+  border-radius: var(--radius-inner);
+  padding: 0.55rem 1rem;
   cursor: pointer;
-  transition: all 180ms var(--ease-spring);
+  transition: all 200ms var(--ease-spring);
   font-family: inherit;
 }
-
-.btn-ghost:hover {
-  border-color: var(--accent);
-  color: var(--accent);
-}
+.btn-ghost:hover { border-color: var(--border-bright); color: var(--accent); background: var(--surface-3); }
 
 /* ─── Skeleton shimmer ─── */
 .skeleton {
-  background: linear-gradient(
-    90deg,
-    var(--surface) 25%,
-    var(--surface-2) 50%,
-    var(--surface) 75%
-  );
+  background: linear-gradient(90deg, var(--surface-2) 25%, var(--surface-3) 50%, var(--surface-2) 75%);
   background-size: 200% 100%;
-  animation: shimmer 1.5s infinite;
+  animation: shimmer 1.4s infinite;
   border-radius: 0.5rem;
 }
+@keyframes shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
 
-@keyframes shimmer {
-  0%   { background-position: 200% 0; }
-  100% { background-position: -200% 0; }
-}
+/* ─── Entrance ─── */
+@keyframes fade-up { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+.fade-up { animation: fade-up 420ms var(--ease-spring) both; }

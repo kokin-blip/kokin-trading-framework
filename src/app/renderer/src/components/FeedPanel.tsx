@@ -143,9 +143,12 @@ export function FeedPanel() {
   const [selected, setSelected] = useState<AppPipelineEvent | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
-  // Subscribe to feed
+  // Subscribe to feed. This panel unmounts on tab switch, so on every mount we
+  // re-seed both the buffered events and the *current* status — otherwise the
+  // pill would reset to "Offline" while the feed keeps streaming in the background.
   useEffect(() => {
     void window.pumpdeck.getRecentEvents(100).then(setEvents);
+    void window.pumpdeck.getFeedStatus().then(setStatus);
 
     const unsub1 = window.pumpdeck.onFeedEvent((event) => {
       setEvents((prev) => {
@@ -162,7 +165,16 @@ export function FeedPanel() {
   }, []);
 
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: selected ? '1fr 420px' : '1fr', gap: '1.25rem', height: '100%', maxWidth: '1200px', margin: '0 auto' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', height: '100%', maxWidth: '1200px', margin: '0 auto' }}>
+      {/* ── Header ── */}
+      <div className="fade-up">
+        <p className="eyebrow" style={{ marginBottom: '0.4rem' }}>Live Feed</p>
+        <h1 className="display" style={{ margin: 0, fontSize: '1.75rem', lineHeight: 1.05 }}>
+          Every launch, scored in real time.
+        </h1>
+      </div>
+
+      <div style={{ display: 'grid', gridTemplateColumns: selected ? '1fr 420px' : '1fr', gap: '1.25rem', flex: 1, minHeight: 0 }}>
       {/* ── Feed column ── */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '0.875rem', minWidth: 0 }}>
         {/* Toolbar */}
@@ -196,11 +208,15 @@ export function FeedPanel() {
                 animate={{ opacity: 1 }}
                 style={{
                   display: 'flex', flexDirection: 'column', alignItems: 'center',
-                  justifyContent: 'center', gap: '0.5rem', padding: '4rem',
-                  color: 'var(--text-dim)', fontSize: '0.875rem',
+                  justifyContent: 'center', gap: '0.875rem', padding: '4rem',
+                  color: 'var(--text-dim)', fontSize: '0.875rem', textAlign: 'center',
                 }}
               >
-                <span style={{ fontSize: '1.5rem' }}>◉</span>
+                <div style={{ width: 56, height: 56, borderRadius: '1rem', display: 'grid', placeItems: 'center', background: 'var(--surface)', border: '1px solid var(--border)', boxShadow: 'var(--shadow-card)' }}>
+                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M3 12h3.5l2-6 3.5 12 2.5-9 1.8 3H21" />
+                  </svg>
+                </div>
                 {status === 'disconnected' ? 'Start the feed to watch live launches.' : 'Waiting for new tokens…'}
               </motion.div>
             ) : (
@@ -272,6 +288,7 @@ export function FeedPanel() {
           </motion.div>
         )}
       </AnimatePresence>
+      </div>
     </div>
   );
 }

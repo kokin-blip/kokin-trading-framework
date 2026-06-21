@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { EventEmitter } from 'node:events';
-import { createPumpPortalFeed, type TokenFeedEvent, type WebSocketCtor } from '../src/core/ingestion/websocket';
+import { createPumpPortalFeed, seedFromPumpPortalEvent, type TokenFeedEvent, type WebSocketCtor } from '../src/core/ingestion/websocket';
 
 // ---------------------------------------------------------------------------
 // Mock WebSocket
@@ -274,5 +274,41 @@ describe('createPumpPortalFeed — reconnect', () => {
     vi.useFakeTimers();
     vi.advanceTimersByTime(5000);
     expect(connectCount).toBe(1); // no additional connections
+  });
+});
+
+describe('seedFromPumpPortalEvent', () => {
+  it('projects launch-time facts and derives price from virtual reserves', () => {
+    const seed = seedFromPumpPortalEvent(
+      {
+        mint: 'Mint1',
+        name: '  Doge Killer  ',
+        symbol: ' DOGEK ',
+        traderPublicKey: 'Creator11',
+        marketCapSol: 38.5,
+        vSolInBondingCurve: 30,
+        vTokensInBondingCurve: 1_000_000,
+      },
+      12345,
+    );
+
+    expect(seed.name).toBe('Doge Killer'); // trimmed
+    expect(seed.symbol).toBe('DOGEK');
+    expect(seed.deployerWallet).toBe('Creator11');
+    expect(seed.marketCapSol).toBe(38.5);
+    expect(seed.liquiditySol).toBe(30);
+    expect(seed.priceSol).toBeCloseTo(30 / 1_000_000);
+    expect(seed.createdAt).toBe(12345);
+  });
+
+  it('degrades to nulls when fields are missing', () => {
+    const seed = seedFromPumpPortalEvent({ mint: 'Mint2' }, 7);
+    expect(seed.name).toBeNull();
+    expect(seed.symbol).toBeNull();
+    expect(seed.deployerWallet).toBeNull();
+    expect(seed.marketCapSol).toBeNull();
+    expect(seed.liquiditySol).toBeNull();
+    expect(seed.priceSol).toBeNull();
+    expect(seed.createdAt).toBe(7);
   });
 });

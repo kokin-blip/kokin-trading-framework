@@ -6,19 +6,20 @@ import { SignalList } from './SignalList';
 import type { AnalyzeResult } from '../../../ipc-types';
 
 function Field({ label, value }: { label: string; value: string | null }) {
+  const isMono = Boolean(value && (value.startsWith('0x') || /^[A-Za-z0-9]{32,}$/.test(value)));
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.125rem' }}>
-      <span style={{ fontSize: '0.7rem', color: 'var(--text-dim)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
-        {label}
-      </span>
-      <span style={{
-        fontSize: '0.8125rem',
-        color: value ? 'var(--text)' : 'var(--text-muted)',
-        fontFamily: value?.startsWith('0x') || value?.match(/^[A-Za-z0-9]{32,}$/) ? 'monospace' : undefined,
-        overflow: 'hidden',
-        textOverflow: 'ellipsis',
-        whiteSpace: 'nowrap',
-      }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
+      <span className="eyebrow">{label}</span>
+      <span
+        className={isMono ? 'mono' : undefined}
+        style={{
+          fontSize: '0.8125rem',
+          color: value ? 'var(--text)' : 'var(--text-dim)',
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
+          whiteSpace: 'nowrap',
+        }}
+      >
         {value ?? '—'}
       </span>
     </div>
@@ -64,10 +65,21 @@ export function AnalyzePanel() {
   const { snapshot: s, report: r } = result ?? {};
 
   return (
-    <div style={{ maxWidth: '860px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+    <div style={{ maxWidth: '880px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+      {/* ── Header ── */}
+      <div className="fade-up" style={{ marginBottom: '0.25rem' }}>
+        <p className="eyebrow" style={{ marginBottom: '0.4rem' }}>Contract Analyzer</p>
+        <h1 className="display" style={{ margin: 0, fontSize: '1.75rem', lineHeight: 1.05 }}>
+          Vet any token before you touch it.
+        </h1>
+        <p style={{ margin: '0.5rem 0 0', color: 'var(--text-muted)', fontSize: '0.875rem' }}>
+          Paste a mint address for an on-chain risk report — authorities, liquidity, holders, deployer history.
+        </p>
+      </div>
+
       {/* ── Input row ── */}
-      <div className="glass-card" style={{ padding: '1.25rem 1.5rem' }}>
-        <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center' }}>
+      <div className="glass-card" style={{ padding: '1rem' }}>
+        <div style={{ display: 'flex', gap: '0.625rem', alignItems: 'center' }}>
           <input
             type="text"
             placeholder="Paste mint address…"
@@ -121,25 +133,23 @@ export function AnalyzePanel() {
           >
             {/* Token header */}
             <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-              <div>
-                <h2 style={{ margin: 0, fontSize: '1.375rem', fontWeight: 700, letterSpacing: '-0.03em', color: 'var(--text)' }}>
+              <div style={{ minWidth: 0 }}>
+                <h2 className="display" style={{ margin: 0, fontSize: '1.5rem' }}>
                   {s.symbol || '???'}{' '}
-                  <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>— {s.name || 'Unknown'}</span>
+                  <span style={{ color: 'var(--text-muted)', fontWeight: 400, WebkitTextFillColor: 'var(--text-muted)' }}>— {s.name || 'Unknown'}</span>
                 </h2>
-                <p style={{ margin: '0.125rem 0 0', fontSize: '0.75rem', color: 'var(--text-dim)', fontFamily: 'monospace' }}>
+                <p className="mono" style={{ margin: '0.25rem 0 0', fontSize: '0.7rem', color: 'var(--text-dim)' }}>
                   {s.mint}
                 </p>
               </div>
-              <RiskBadge tier={r.tier} score={r.score} size="lg" />
+              <div style={{ marginLeft: 'auto' }}><RiskBadge tier={r.tier} score={r.score} size="lg" countUp /></div>
             </div>
 
             {/* Two-column: token info + risk checks */}
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.25rem' }}>
               {/* Token card */}
-              <div className="glass-card" style={{ padding: '1.5rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                <h3 style={{ margin: 0, fontSize: '0.75rem', color: 'var(--text-dim)', textTransform: 'uppercase', letterSpacing: '0.1em' }}>
-                  Token
-                </h3>
+              <div className="glass-card" style={{ padding: '1.5rem', display: 'flex', flexDirection: 'column', gap: '1.125rem' }}>
+                <h3 className="section-title">Token</h3>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.875rem' }}>
                   <Field label="Price (SOL)" value={s.priceSol !== null ? String(s.priceSol) : null} />
                   <Field label="Market Cap" value={s.marketCapSol !== null ? `${s.marketCapSol} SOL` : null} />
@@ -156,25 +166,21 @@ export function AnalyzePanel() {
               </div>
 
               {/* Risk card */}
-              <div className="glass-card" style={{ padding: '1.5rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+              <div className="glass-card" style={{ padding: '1.5rem', display: 'flex', flexDirection: 'column', gap: '1.125rem' }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                  <h3 style={{ margin: 0, fontSize: '0.75rem', color: 'var(--text-dim)', textTransform: 'uppercase', letterSpacing: '0.1em' }}>
-                    Risk Report
-                  </h3>
+                  <h3 className="section-title">Risk Report</h3>
                   <RiskBadge tier={r.tier} score={r.score} size="sm" />
                 </div>
                 <RiskChecks checks={r.checks} />
-                <p style={{ margin: 0, fontSize: '0.7rem', color: 'var(--text-dim)' }}>
-                  Sources: {r.sources.join(', ')}
+                <p className="eyebrow" style={{ margin: 0, letterSpacing: '0.06em' }}>
+                  Sources · {r.sources.join(', ')}
                 </p>
               </div>
             </div>
 
             {/* Signals */}
-            <div className="glass-card" style={{ padding: '1.5rem', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-              <h3 style={{ margin: 0, fontSize: '0.75rem', color: 'var(--text-dim)', textTransform: 'uppercase', letterSpacing: '0.1em' }}>
-                Decision Signals
-              </h3>
+            <div className="glass-card" style={{ padding: '1.5rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+              <h3 className="section-title">Decision Signals</h3>
               <SignalList signals={result.signals} />
             </div>
           </motion.div>

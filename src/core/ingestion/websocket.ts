@@ -1,4 +1,5 @@
 import WebSocket from 'ws';
+import type { TokenSeed } from './token-fetcher';
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -190,6 +191,43 @@ export function createPumpPortalFeed(options: PumpPortalFeedOptions): TokenFeed 
   }
 
   return { start, stop, status: () => _status };
+}
+
+// ---------------------------------------------------------------------------
+// Seed mapping
+// ---------------------------------------------------------------------------
+
+/**
+ * Project a raw PumpPortal new-token payload into a generic {@link TokenSeed}.
+ *
+ * PumpPortal's `subscribeNewToken` event carries the launch-time facts a brand
+ * new mint has before any DEX indexes it: name/symbol, the creator wallet
+ * (`traderPublicKey`), market cap, and the bonding-curve reserves. Without this,
+ * `fetchTokenSnapshot` would fall back to DexScreener — which has no pair for a
+ * just-launched token — and render "Unknown token" with null market data.
+ *
+ * - `priceSol` is derived from the virtual reserves (`vSol / vTokens`).
+ * - `liquiditySol` uses the virtual SOL reserve, matching the constant-product
+ *   `x` the fill model expects (`marketStateFromSnapshot`).
+ * - `createdAt` defaults to when we received the event (launch ≈ now).
+ */
+export function seedFromPumpPortalEvent(
+  raw: PumpPortalNewTokenEvent,
+  receivedAt: number,
+): TokenSeed {
+  const vSol = typeof raw.vSolInBondingCurve === 'number' ? raw.vSolInBondingCurve : null;
+  const vTokens = typeof raw.vTokensInBondingCurve === 'number' ? raw.vTokensInBondingCurve : null;
+  const priceSol = vSol !== null && vTokens !== null && vTokens > 0 ? vSol / vTokens : null;
+
+  return {
+    name: raw.name?.trim() || null,
+    symbol: raw.symbol?.trim() || null,
+    priceSol,
+    marketCapSol: typeof raw.marketCapSol === 'number' ? raw.marketCapSol : null,
+    liquiditySol: vSol,
+    deployerWallet: raw.traderPublicKey ?? null,
+    createdAt: receivedAt,
+  };
 }
 
 // ---------------------------------------------------------------------------

@@ -8,6 +8,9 @@ const api: PumpDeckAPI = {
 
   stopFeed: () => ipcRenderer.invoke(IPC.FEED_STOP) as Promise<void>,
 
+  getFeedStatus: () =>
+    ipcRenderer.invoke(IPC.FEED_STATUS_GET) as ReturnType<PumpDeckAPI['getFeedStatus']>,
+
   getRecentEvents: (limit) =>
     ipcRenderer.invoke(IPC.FEED_RECENT, limit) as ReturnType<PumpDeckAPI['getRecentEvents']>,
 

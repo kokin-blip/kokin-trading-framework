@@ -4,7 +4,7 @@ import { loadConfigAsync } from '../../core/config';
 import { getRpcClient } from '../../core/rpc';
 import { openDatabase, getTokenHistory, getSignalsForMint } from '../../core/storage';
 import { createDexScreenerEnricher, createPumpPortalFeed } from '../../core/ingestion';
-import type { TokenFeed } from '../../core/ingestion/websocket';
+import type { TokenFeed, FeedStatus } from '../../core/ingestion/websocket';
 import { createTokenSnapshotCache, createRiskReportCache } from '../../core/cache';
 import { createSemaphore } from '../../core/concurrency';
 import { createPipeline, type PipelineEvent } from '../../core/pipeline';
@@ -19,6 +19,8 @@ import type { Db } from '../../core/storage';
 let mainWindow: BrowserWindow | null = null;
 let db: Db | null = null;
 let feed: TokenFeed | null = null;
+/** Last known feed status — kept in sync so the UI can seed itself on mount. */
+let feedStatus: FeedStatus = 'disconnected';
 
 /** Ring buffer of the last 200 scored events, newest last. */
 const recentEvents: AppPipelineEvent[] = [];
@@ -105,9 +107,14 @@ async function initCore(): Promise<void> {
       console.error(`[feed] ${err.message}`);
     },
     onStatusChange: (status) => {
+      feedStatus = status;
       mainWindow?.webContents.send(IPC.FEED_STATUS, status);
     },
   });
+
+  // Auto-start the feed so it's already connecting by the time the user opens
+  // the Live Feed tab — and so the ring buffer is warm with recent launches.
+  feed.start();
 }
 
 // ---------------------------------------------------------------------------
@@ -125,6 +132,10 @@ function registerIpc(): void {
 
   ipcMain.handle(IPC.FEED_STOP, async () => {
     await feed?.stop();
+  });
+
+  ipcMain.handle(IPC.FEED_STATUS_GET, () => {
+    return feed?.status() ?? feedStatus;
   });
 
   ipcMain.handle(IPC.FEED_RECENT, (_event, limit: number = 100) => {

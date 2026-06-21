@@ -108,4 +108,54 @@ describe('fetchTokenSnapshot', () => {
     expect(snap.priceSol).toBeNull();
     expect(snap.totalSupply).toBe('1');
   });
+
+  it('falls back to the seed when the enricher resolves nothing (new-token launch)', async () => {
+    // Brand-new pump.fun mint: no DexScreener pair yet, so the enricher returns
+    // null/empty for everything. The launch-time seed should fill the gaps.
+    const enricher: TokenEnricher = {
+      fetchMetadata: vi.fn(async () => ({ name: null, symbol: null })),
+      fetchMarketData: vi.fn(async () => ({ priceSol: null, marketCapSol: null, liquiditySol: null })),
+    };
+
+    const snap = await fetchTokenSnapshot(MINT, {
+      rpc: rpcStub({ supply: '1' }),
+      enricher,
+      seed: {
+        name: 'Seeded Coin',
+        symbol: 'SEED',
+        priceSol: 0.001,
+        marketCapSol: 42,
+        liquiditySol: 30,
+        deployerWallet: 'SeedDeployer',
+        createdAt: 555,
+      },
+      now: () => 1,
+    });
+
+    expect(snap.name).toBe('Seeded Coin');
+    expect(snap.symbol).toBe('SEED');
+    expect(snap.priceSol).toBe(0.001);
+    expect(snap.marketCapSol).toBe(42);
+    expect(snap.liquiditySol).toBe(30);
+    expect(snap.deployerWallet).toBe('SeedDeployer');
+    expect(snap.createdAt).toBe(555);
+  });
+
+  it('prefers live enricher data over the seed when both are present', async () => {
+    const enricher: TokenEnricher = {
+      fetchMetadata: vi.fn(async () => ({ name: 'Real Name', symbol: 'REAL' })),
+      fetchMarketData: vi.fn(async () => ({ priceSol: 0.5, marketCapSol: 9000, liquiditySol: 800 })),
+    };
+
+    const snap = await fetchTokenSnapshot(MINT, {
+      rpc: rpcStub({ supply: '1' }),
+      enricher,
+      seed: { name: 'Stale', symbol: 'OLD', priceSol: 0.001, marketCapSol: 1, liquiditySol: 1 },
+      now: () => 1,
+    });
+
+    expect(snap.name).toBe('Real Name');
+    expect(snap.priceSol).toBe(0.5);
+    expect(snap.liquiditySol).toBe(800);
+  });
 });

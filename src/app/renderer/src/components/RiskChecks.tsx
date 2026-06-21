@@ -1,15 +1,54 @@
 import type { RiskCheck, CheckStatus } from '../../../../core/types';
 
-const STATUS_ICON: Record<CheckStatus, string> = {
-  pass: '✓', warn: '!', fail: '✗', unknown: '?',
+const STATUS_COLOR: Record<CheckStatus, string> = {
+  pass: 'var(--tier-low)',
+  warn: 'var(--tier-medium)',
+  fail: 'var(--tier-high)',
+  unknown: 'var(--text-muted)',
 };
 
-const STATUS_COLOR: Record<CheckStatus, string> = {
-  pass:    '#22c55e',
-  warn:    '#f59e0b',
-  fail:    '#ef4444',
-  unknown: 'var(--text-dim)',
-};
+function StatusGlyph({ status }: { status: CheckStatus }) {
+  const common = {
+    width: 13,
+    height: 13,
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 2.1,
+    strokeLinecap: 'round' as const,
+    strokeLinejoin: 'round' as const,
+  };
+  const glyph =
+    status === 'pass' ? (
+      <svg {...common}><path d="M4 12.5 9.5 18 20 6.5" /></svg>
+    ) : status === 'fail' ? (
+      <svg {...common}><path d="M6 6 18 18M18 6 6 18" /></svg>
+    ) : status === 'warn' ? (
+      <svg {...common}><path d="M12 4 21.5 20H2.5L12 4Z" /><path d="M12 10.5v3.5" /><path d="M12 17.2h.01" /></svg>
+    ) : (
+      <svg {...common}><path d="M9.2 9.4a2.8 2.8 0 1 1 3.9 2.6c-.8.4-1.1.9-1.1 1.8" /><path d="M12 17.2h.01" /></svg>
+    );
+
+  const color = STATUS_COLOR[status];
+  return (
+    <span
+      style={{
+        flexShrink: 0,
+        width: '1.375rem',
+        height: '1.375rem',
+        borderRadius: '0.5rem',
+        display: 'grid',
+        placeItems: 'center',
+        color,
+        background: `color-mix(in srgb, ${color} 12%, transparent)`,
+        border: `1px solid color-mix(in srgb, ${color} 26%, transparent)`,
+        marginTop: '0.0625rem',
+      }}
+    >
+      {glyph}
+    </span>
+  );
+}
 
 interface Props {
   checks: RiskCheck[];
@@ -22,31 +61,23 @@ export function RiskChecks({ checks, failsOnly = false }: Props) {
 
   if (visible.length === 0) {
     return (
-      <p style={{ color: 'var(--tier-low)', fontSize: '0.8125rem', margin: 0 }}>
-        ✓ No issues detected
-      </p>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--tier-low)', fontSize: '0.8125rem' }}>
+        <StatusGlyph status="pass" />
+        No issues detected
+      </div>
     );
   }
 
   return (
-    <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+    <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
       {visible.map((check) => (
         <li key={check.id} style={{ display: 'flex', alignItems: 'flex-start', gap: '0.625rem' }}>
-          <span style={{
-            color: STATUS_COLOR[check.status],
-            fontWeight: 700,
-            fontSize: '0.8125rem',
-            flexShrink: 0,
-            width: '1rem',
-            textAlign: 'center',
-          }}>
-            {STATUS_ICON[check.status]}
-          </span>
-          <div>
-            <div style={{ fontSize: '0.8125rem', color: 'var(--text)', lineHeight: 1.3 }}>
+          <StatusGlyph status={check.status} />
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: '0.8125rem', color: 'var(--text)', lineHeight: 1.35, fontWeight: 500 }}>
               {check.label}
             </div>
-            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.125rem' }}>
+            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.125rem', lineHeight: 1.4 }}>
               {check.detail}
             </div>
           </div>

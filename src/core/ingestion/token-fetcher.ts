@@ -4,12 +4,34 @@ import type { TokenEnricher } from './enricher';
 import type { Cache } from '../cache';
 import type { Semaphore } from '../concurrency';
 
+/**
+ * Launch-time facts already known from the live feed (e.g. PumpPortal's
+ * new-token payload). Used as a fallback for fields an enricher can't yet
+ * resolve — brand-new pump.fun tokens have no DexScreener pair, so without a
+ * seed they render as "Unknown token" with null market data. Every field is
+ * optional; the enricher always takes precedence when it returns a value.
+ */
+export interface TokenSeed {
+  name?: string | null;
+  symbol?: string | null;
+  priceSol?: number | null;
+  marketCapSol?: number | null;
+  liquiditySol?: number | null;
+  deployerWallet?: string | null;
+  createdAt?: number | null;
+}
+
 /** Dependencies for {@link fetchTokenSnapshot}. */
 export interface FetchSnapshotDeps {
   /** Chain reads (supply, authorities). */
   rpc: RpcClient;
   /** Optional off-chain enrichment (metadata, market data, creation info). */
   enricher?: TokenEnricher;
+  /**
+   * Launch-time facts from the live feed, used only as a fallback when the
+   * enricher can't resolve a field (see {@link TokenSeed}).
+   */
+  seed?: TokenSeed;
   /** Clock, injectable for tests. Defaults to `Date.now`. */
   now?: () => number;
   /** Recorded as the snapshot's provenance. Defaults to `'rpc'`. */
@@ -54,7 +76,7 @@ export async function fetchTokenSnapshot(
   mint: string,
   deps: FetchSnapshotDeps,
 ): Promise<TokenSnapshot> {
-  const { rpc, enricher, now = Date.now, source = 'rpc', snapshotCache, semaphore } = deps;
+  const { rpc, enricher, now = Date.now, source = 'rpc', snapshotCache, semaphore, seed } = deps;
 
   // L1 cache hit — return immediately without hitting the network.
   const cached = snapshotCache?.get(mint);
@@ -72,17 +94,19 @@ export async function fetchTokenSnapshot(
     settle(wrap(() => settle(enricher?.fetchCreation?.(mint)))),
   ]);
 
+  // Precedence: live enricher value first, then the launch-time seed, then a
+  // null/empty default. `||` for the string fields also coalesces empty names.
   const snapshot: TokenSnapshot = {
     mint,
-    name: metadata?.name ?? '',
-    symbol: metadata?.symbol ?? '',
-    createdAt: creation?.createdAt ?? 0,
+    name: metadata?.name || seed?.name || '',
+    symbol: metadata?.symbol || seed?.symbol || '',
+    createdAt: creation?.createdAt ?? seed?.createdAt ?? 0,
     observedAt: now(),
-    priceSol: market?.priceSol ?? null,
-    marketCapSol: market?.marketCapSol ?? null,
-    liquiditySol: market?.liquiditySol ?? null,
+    priceSol: market?.priceSol ?? seed?.priceSol ?? null,
+    marketCapSol: market?.marketCapSol ?? seed?.marketCapSol ?? null,
+    liquiditySol: market?.liquiditySol ?? seed?.liquiditySol ?? null,
     totalSupply: mintInfo?.supply ?? '0',
-    deployerWallet: creation?.deployerWallet ?? null,
+    deployerWallet: creation?.deployerWallet ?? seed?.deployerWallet ?? null,
     mintAuthority: mintInfo?.mintAuthority ?? null,
     freezeAuthority: mintInfo?.freezeAuthority ?? null,
     tokenProgram: mintInfo?.tokenProgram ?? 'token',

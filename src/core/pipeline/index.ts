@@ -7,6 +7,7 @@ import type { Cache } from '../cache';
 import type { Semaphore } from '../concurrency';
 import type { Db } from '../storage';
 import type { TokenFeedEvent } from '../ingestion/websocket';
+import { seedFromPumpPortalEvent } from '../ingestion/websocket';
 import type { Thresholds } from '../config/schema';
 import type { SentimentClient } from '../sentiment';
 import { fetchTokenSnapshot } from '../ingestion/token-fetcher';
@@ -87,6 +88,9 @@ export function createPipeline(options: PipelineOptions): Pipeline {
         snapshotCache,
         semaphore,
         source: 'websocket',
+        // Launch-time facts (name/symbol/deployer/market) from the feed payload,
+        // used when DexScreener has no pair yet for the fresh mint.
+        seed: seedFromPumpPortalEvent(event.raw, receivedAt),
         // Invalidate risk cache whenever a fresh snapshot is stored.
         onSnapshotCached: (m) => riskCache.delete(m),
       });

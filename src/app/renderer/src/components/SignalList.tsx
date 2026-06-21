@@ -14,12 +14,17 @@ const TYPE_BG: Record<SignalType, string> = {
   watch: 'rgba(245,158,11,0.10)',
 };
 
-const TYPE_ICON: Record<SignalType, string> = {
-  buy:   '↑',
-  sell:  '↓',
-  avoid: '✗',
-  watch: '◎',
-};
+function TypeIcon({ type }: { type: SignalType }) {
+  const c = {
+    width: 11, height: 11, viewBox: '0 0 24 24', fill: 'none',
+    stroke: 'currentColor', strokeWidth: 2.4,
+    strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const,
+  };
+  if (type === 'buy') return <svg {...c}><path d="M7 17 17 7M9 7h8v8" /></svg>;
+  if (type === 'sell') return <svg {...c}><path d="M7 7l10 10M17 9v8H9" /></svg>;
+  if (type === 'avoid') return <svg {...c}><path d="M6 6 18 18M18 6 6 18" /></svg>;
+  return <svg {...c}><circle cx="12" cy="12" r="3.2" /><path d="M2.5 12C4 8 7.5 5.5 12 5.5S20 8 21.5 12C20 16 16.5 18.5 12 18.5S4 16 2.5 12Z" /></svg>;
+}
 
 interface Props {
   signals: Signal[];
@@ -51,19 +56,19 @@ export function SignalList({ signals }: Props) {
             <span style={{
               display: 'inline-flex',
               alignItems: 'center',
-              gap: '0.25rem',
+              gap: '0.3rem',
               background: bg,
               color,
               border: `1px solid ${color}30`,
-              borderRadius: '0.375rem',
-              fontSize: '0.7rem',
+              borderRadius: '0.5rem',
+              fontSize: '0.6875rem',
               fontWeight: 700,
-              padding: '0.15rem 0.45rem',
+              padding: '0.25rem 0.5rem',
               flexShrink: 0,
-              letterSpacing: '0.04em',
+              letterSpacing: '0.06em',
               textTransform: 'uppercase',
             }}>
-              {TYPE_ICON[sig.type]} {sig.type}
+              <TypeIcon type={sig.type} /> {sig.type}
             </span>
             {/* Reason + confidence */}
             <div style={{ flex: 1, minWidth: 0 }}>

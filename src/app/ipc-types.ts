@@ -18,6 +18,7 @@ export const IPC = {
   FEED_RECENT: 'pumpdeck:feed:recent',
   FEED_EVENT: 'pumpdeck:feed:event',
   FEED_STATUS: 'pumpdeck:feed:status',
+  FEED_STATUS_GET: 'pumpdeck:feed:status:get',
   TOKEN_HISTORY: 'pumpdeck:token:history',
   TOKEN_SIGNALS: 'pumpdeck:token:signals',
   API_STATUS: 'pumpdeck:api:status',
@@ -54,6 +55,8 @@ export interface PumpDeckAPI {
   analyze(mint: string): Promise<AnalyzeResult>;
   startFeed(): Promise<void>;
   stopFeed(): Promise<void>;
+  /** Current feed lifecycle state — used to seed the UI on mount. */
+  getFeedStatus(): Promise<FeedStatus>;
   getRecentEvents(limit?: number): Promise<AppPipelineEvent[]>;
   getTokenHistory(mint: string): Promise<TokenHistoryPoint[]>;
   getSignalsForMint(mint: string): Promise<Signal[]>;

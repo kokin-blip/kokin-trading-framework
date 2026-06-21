@@ -2,25 +2,87 @@ import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { AnalyzePanel } from './components/AnalyzePanel';
 import { FeedPanel } from './components/FeedPanel';
+import { SettingsPanel } from './components/SettingsPanel';
 
-type Tab = 'analyze' | 'feed' | 'charts';
+type Tab = 'analyze' | 'feed' | 'charts' | 'settings';
 
-const TABS: { id: Tab; label: string; icon: string }[] = [
-  { id: 'analyze', label: 'Analyze', icon: '⬡' },
-  { id: 'feed',    label: 'Live Feed', icon: '◉' },
-  { id: 'charts',  label: 'Charts', icon: '▲' },
+const ORDER: Tab[] = ['analyze', 'feed', 'charts', 'settings'];
+
+/** Ultra-light 1.6px line icons (no thick Lucide / emoji). */
+function Icon({ id }: { id: Tab }) {
+  const common = {
+    width: 15,
+    height: 15,
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 1.6,
+    strokeLinecap: 'round' as const,
+    strokeLinejoin: 'round' as const,
+  };
+  if (id === 'analyze')
+    return (
+      <svg {...common}>
+        <circle cx="11" cy="11" r="6.5" />
+        <path d="m20 20-3.2-3.2" />
+      </svg>
+    );
+  if (id === 'feed')
+    return (
+      <svg {...common}>
+        <path d="M3 12h3.5l2-6 3.5 12 2.5-9 1.8 3H21" />
+      </svg>
+    );
+  return (
+    <svg {...common}>
+      <path d="M4 19V5M4 19h16" opacity="0.45" />
+      <path d="m7 14 3.5-4 3 2.5L20 6" />
+    </svg>
+  );
+}
+
+const TABS: { id: Tab; label: string }[] = [
+  { id: 'analyze', label: 'Analyze' },
+  { id: 'feed', label: 'Live Feed' },
+  { id: 'charts', label: 'Charts' },
 ];
 
+const SPRING = [0.32, 0.72, 0, 1] as const;
+
 const tabVariants = {
-  enter: (dir: number) => ({ x: dir * 24, opacity: 0 }),
-  center: { x: 0, opacity: 1, transition: { duration: 0.22, ease: [0.32, 0.72, 0, 1] as number[] } },
-  exit:  (dir: number) => ({ x: dir * -24, opacity: 0, transition: { duration: 0.16, ease: [0.32, 0.72, 0, 1] as number[] } }),
+  enter: (dir: number) => ({ x: dir * 28, opacity: 0 }),
+  center: { x: 0, opacity: 1, transition: { duration: 0.28, ease: SPRING } },
+  exit: (dir: number) => ({ x: dir * -28, opacity: 0, transition: { duration: 0.18, ease: SPRING } }),
 };
+
+/** Stacked-deck logo mark. */
+function Logo() {
+  return (
+    <span
+      style={{
+        position: 'relative',
+        width: 26,
+        height: 26,
+        borderRadius: 8,
+        display: 'grid',
+        placeItems: 'center',
+        background: 'linear-gradient(155deg, var(--accent) 0%, var(--accent-dim) 100%)',
+        boxShadow: '0 0 0 1px rgba(255,255,255,0.12) inset, 0 6px 16px -6px var(--accent-glow)',
+        flexShrink: 0,
+      }}
+    >
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#04130d" strokeWidth="1.9" strokeLinejoin="round" strokeLinecap="round">
+        <path d="M12 3 21 8l-9 5-9-5 9-5Z" />
+        <path d="M3 13.5 12 18.5 21 13.5" opacity="0.55" />
+      </svg>
+    </span>
+  );
+}
 
 export function App() {
   const [tab, setTab] = useState<Tab>('analyze');
   const [prevIdx, setPrevIdx] = useState(0);
-  const tabIdx = TABS.findIndex((t) => t.id === tab);
+  const tabIdx = ORDER.indexOf(tab);
   const direction = tabIdx > prevIdx ? 1 : -1;
 
   function switchTab(next: Tab) {
@@ -31,66 +93,131 @@ export function App() {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100dvh', position: 'relative', zIndex: 1 }}>
       {/* ── Titlebar / Nav ── */}
-      <header style={{
-        WebkitAppRegion: 'drag' as never,
-        display: 'flex',
-        alignItems: 'center',
-        gap: '0.5rem',
-        padding: '0 1.5rem',
-        height: '52px',
-        borderBottom: '1px solid var(--border)',
-        background: 'rgba(6,14,7,0.85)',
-        backdropFilter: 'blur(20px)',
-        flexShrink: 0,
-      }}>
-        {/* macOS traffic lights live at x:16 y:16 so leave 80px */}
-        <span style={{ width: 72 }} />
-
-        {/* Logo */}
-        <span style={{
-          fontWeight: 700,
-          fontSize: '0.875rem',
-          letterSpacing: '-0.02em',
-          color: 'var(--accent)',
-          marginRight: '1.5rem',
-        }}>
-          PumpDeck
-        </span>
-
-        {/* Tabs */}
-        <nav style={{
+      <header
+        style={{
+          WebkitAppRegion: 'drag' as never,
           display: 'flex',
-          gap: '0.25rem',
-          WebkitAppRegion: 'no-drag' as never,
-        }}>
+          alignItems: 'center',
+          gap: '0.875rem',
+          padding: '0 1.25rem',
+          height: '56px',
+          borderBottom: '1px solid var(--border)',
+          background: 'linear-gradient(180deg, rgba(10,19,16,0.92), rgba(10,19,16,0.7))',
+          backdropFilter: 'blur(24px) saturate(140%)',
+          flexShrink: 0,
+        }}
+      >
+        {/* macOS traffic lights live at x:16 — leave room */}
+        <span style={{ width: 60 }} />
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem', marginRight: '0.5rem' }}>
+          <Logo />
+          <span style={{ fontWeight: 700, fontSize: '0.9375rem', letterSpacing: '-0.03em', color: 'var(--text)' }}>
+            Pump<span style={{ color: 'var(--accent)' }}>Deck</span>
+          </span>
+        </div>
+
+        {/* Segmented tab control with a shared sliding indicator */}
+        <nav
+          style={{
+            display: 'flex',
+            gap: '0.125rem',
+            padding: '0.25rem',
+            borderRadius: '0.875rem',
+            background: 'var(--surface-2)',
+            border: '1px solid var(--border)',
+            WebkitAppRegion: 'no-drag' as never,
+          }}
+        >
           {TABS.map((t) => {
             const active = tab === t.id;
             return (
               <button
                 key={t.id}
-                onClick={() => switchTab(t.id)}
+                onClick={() => { switchTab(t.id); }}
                 style={{
-                  background: active ? 'rgba(16,185,129,0.12)' : 'transparent',
-                  border: active ? '1px solid var(--border-bright)' : '1px solid transparent',
+                  position: 'relative',
+                  background: 'transparent',
+                  border: 'none',
                   color: active ? 'var(--accent)' : 'var(--text-muted)',
                   borderRadius: '0.625rem',
-                  padding: '0.3rem 0.875rem',
+                  padding: '0.4rem 0.875rem',
                   fontSize: '0.8125rem',
-                  fontWeight: active ? 600 : 400,
+                  fontWeight: active ? 600 : 500,
                   cursor: 'pointer',
                   fontFamily: 'inherit',
                   display: 'flex',
                   alignItems: 'center',
-                  gap: '0.375rem',
-                  transition: 'all 180ms cubic-bezier(0.32,0.72,0,1)',
+                  gap: '0.4rem',
+                  transition: 'color 200ms var(--ease-spring)',
                 }}
               >
-                <span style={{ fontSize: '0.7rem', opacity: 0.8 }}>{t.icon}</span>
-                {t.label}
+                {active && (
+                  <motion.span
+                    layoutId="tab-pill"
+                    transition={{ duration: 0.32, ease: SPRING }}
+                    style={{
+                      position: 'absolute',
+                      inset: 0,
+                      borderRadius: '0.625rem',
+                      background: 'var(--accent-soft)',
+                      border: '1px solid var(--border-bright)',
+                      boxShadow: '0 4px 14px -6px var(--accent-glow)',
+                      zIndex: 0,
+                    }}
+                  />
+                )}
+                <span style={{ position: 'relative', zIndex: 1, display: 'inline-flex' }}><Icon id={t.id} /></span>
+                <span style={{ position: 'relative', zIndex: 1 }}>{t.label}</span>
               </button>
             );
           })}
         </nav>
+
+        {/* right side — network pill + colorway settings */}
+        <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: '0.625rem', WebkitAppRegion: 'no-drag' as never }}>
+          <span
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.4rem',
+              fontSize: '0.6875rem',
+              fontWeight: 500,
+              color: 'var(--text-muted)',
+              background: 'var(--surface-2)',
+              border: '1px solid var(--border)',
+              borderRadius: '9999px',
+              padding: '0.25rem 0.6rem 0.25rem 0.5rem',
+              letterSpacing: '0.02em',
+            }}
+          >
+            <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--accent)', boxShadow: '0 0 6px var(--accent)' }} />
+            Mainnet
+          </span>
+          <button
+            onClick={() => { switchTab('settings'); }}
+            aria-label="Settings"
+            style={{
+              width: 32,
+              height: 32,
+              display: 'grid',
+              placeItems: 'center',
+              borderRadius: '0.625rem',
+              background: tab === 'settings' ? 'var(--accent-soft)' : 'var(--surface-2)',
+              border: `1px solid ${tab === 'settings' ? 'var(--border-bright)' : 'var(--border)'}`,
+              color: tab === 'settings' ? 'var(--accent)' : 'var(--text-muted)',
+              cursor: 'pointer',
+              transition: 'all 200ms var(--ease-spring)',
+            }}
+          >
+            <motion.span animate={{ rotate: tab === 'settings' ? 90 : 0 }} transition={{ duration: 0.4, ease: [0.32, 0.72, 0, 1] }} style={{ display: 'inline-flex' }}>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="12" cy="12" r="3" />
+                <path d="M12 2.5v2.2M12 19.3v2.2M21.5 12h-2.2M4.7 12H2.5M18.7 5.3l-1.6 1.6M6.9 17.1l-1.6 1.6M18.7 18.7l-1.6-1.6M6.9 6.9 5.3 5.3" />
+              </svg>
+            </motion.span>
+          </button>
+        </div>
       </header>
 
       {/* ── Main content ── */}
@@ -103,20 +230,46 @@ export function App() {
             initial="enter"
             animate="center"
             exit="exit"
-            style={{ height: '100%', overflow: 'auto', padding: '1.5rem' }}
+            style={{ height: '100%', overflow: 'auto', padding: '2rem 1.5rem' }}
           >
             {tab === 'analyze' && <AnalyzePanel />}
-            {tab === 'feed'    && <FeedPanel />}
-            {tab === 'charts'  && (
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
-                <p style={{ color: 'var(--text-muted)', fontSize: '0.875rem' }}>
-                  Select a token in the Feed to view its chart.
-                </p>
-              </div>
-            )}
+            {tab === 'feed' && <FeedPanel />}
+            {tab === 'charts' && <ChartsEmpty />}
+            {tab === 'settings' && <SettingsPanel />}
           </motion.div>
         </AnimatePresence>
       </main>
+    </div>
+  );
+}
+
+function ChartsEmpty() {
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%', gap: '1rem', textAlign: 'center' }}>
+      <div
+        style={{
+          width: 64,
+          height: 64,
+          borderRadius: '1.25rem',
+          display: 'grid',
+          placeItems: 'center',
+          background: 'var(--surface)',
+          border: '1px solid var(--border)',
+          color: 'var(--text-dim)',
+          boxShadow: 'var(--shadow-card)',
+        }}
+      >
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M4 19V5M4 19h16" opacity="0.45" />
+          <path d="m7 14 3.5-4 3 2.5L20 6" />
+        </svg>
+      </div>
+      <div>
+        <p className="eyebrow" style={{ marginBottom: '0.4rem' }}>Charts</p>
+        <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: '0.875rem', maxWidth: 280 }}>
+          Select a token in the Live Feed to chart its price and market cap over time.
+        </p>
+      </div>
     </div>
   );
 }
