@@ -1,5 +1,7 @@
 import type { CheckStatus, RiskCheck, RiskReport, RiskTier, TokenSnapshot } from '../core/types';
 import type { PipelineEvent } from '../core/pipeline';
+import type { SimAccount } from '../core/types/simulation';
+import { equitySol } from '../core/simulation';
 
 /**
  * Terminal renderer for `analyze <mint>`. PURE: it maps a {@link TokenSnapshot}
@@ -156,4 +158,61 @@ export function renderWatchEvent(event: PipelineEvent, options: RenderOptions = 
       : null;
 
   return [headerLine, checksLine, ...(deployerLine ? [deployerLine] : [])].join('\n');
+}
+
+const SPARK = '▁▂▃▄▅▆▇█';
+
+/** Render an equity series as a unicode sparkline. Empty/flat series degrade gracefully. */
+function sparkline(values: number[]): string {
+  if (values.length === 0) return '';
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const span = max - min;
+  return values
+    .map((v) => {
+      const idx = span === 0 ? 0 : Math.round(((v - min) / span) * (SPARK.length - 1));
+      return SPARK[idx];
+    })
+    .join('');
+}
+
+function sol(value: number): string {
+  return `${value.toFixed(4)} SOL`;
+}
+
+/**
+ * Summary of a paper-trading {@link SimAccount} — balances, the realized/
+ * unrealized P&L split, open positions, and the equity curve as a sparkline.
+ * Pure: every value is a field on the account (or derived by {@link equitySol}).
+ */
+export function renderSimAccount(account: SimAccount, options: RenderOptions = {}): string {
+  const paint = makePaint(options.color ?? false);
+  const row = (label: string, value: string): string => `  ${label.padEnd(16)} ${value}`;
+  const eq = equitySol(account);
+  const pnl = account.realizedPnlSol + account.unrealizedPnlSol;
+  const pnlStyle: Style = pnl > 0 ? 'green' : pnl < 0 ? 'red' : 'gray';
+
+  const lines: string[] = [
+    paint(`SimAccount ${account.id}`, 'bold', 'cyan'),
+    paint(`${account.mode} · ${account.trades.length} trades`, 'dim'),
+    '',
+    row('Starting', sol(account.startingBalanceSol)),
+    row('Cash', sol(account.cashSol)),
+    row('Realized P&L', paint(sol(account.realizedPnlSol), account.realizedPnlSol >= 0 ? 'green' : 'red')),
+    row('Unrealized P&L', paint(sol(account.unrealizedPnlSol), account.unrealizedPnlSol >= 0 ? 'green' : 'red')),
+    row('Equity', paint(sol(eq), pnlStyle, 'bold')),
+  ];
+
+  if (account.positions.length > 0) {
+    lines.push('', paint('Positions', 'bold'));
+    for (const p of account.positions) {
+      lines.push(`  ${paint(`${p.mint.slice(0, 4)}…${p.mint.slice(-4)}`, 'dim')}  ${p.tokenAmount} @ ${p.avgEntrySol} SOL`);
+    }
+  }
+
+  if (account.equityCurve.length > 1) {
+    lines.push('', `${paint('Equity', 'bold')}  ${sparkline(account.equityCurve.map((e) => e.equitySol))}`);
+  }
+
+  return lines.join('\n');
 }

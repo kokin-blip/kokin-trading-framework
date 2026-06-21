@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { renderAnalysis } from '../src/cli/render';
+import { renderAnalysis, renderSimAccount } from '../src/cli/render';
 import type { RiskReport, TokenSnapshot } from '../src/core/types';
+import type { SimAccount } from '../src/core/types/simulation';
 
 const ESC = String.fromCharCode(27); // ANSI escape
 
@@ -64,5 +65,35 @@ describe('renderAnalysis', () => {
   it('emits ANSI escapes when color is enabled', () => {
     const out = renderAnalysis(snapshot, report, { color: true });
     expect(out).toContain(ESC);
+  });
+});
+
+const simAccount: SimAccount = {
+  id: 'acct-1',
+  mode: 'forward',
+  startingBalanceSol: 10,
+  cashSol: 8.99,
+  positions: [{ mint: snapshot.mint, tokenAmount: '1000000000', avgEntrySol: 0.001, decimals: 6 }],
+  realizedPnlSol: -0.01,
+  unrealizedPnlSol: 1,
+  trades: [],
+  equityCurve: [
+    { t: 1, equitySol: 10 },
+    { t: 2, equitySol: 10.5 },
+    { t: 3, equitySol: 10.99 },
+  ],
+};
+
+describe('renderSimAccount', () => {
+  it('renders balances, P&L split, positions, and an equity sparkline', () => {
+    const out = renderSimAccount(simAccount);
+    expect(out).not.toContain(ESC);
+    expect(out).toContain('SimAccount acct-1');
+    expect(out).toContain('Starting');
+    expect(out).toContain('Realized P&L');
+    expect(out).toContain('Unrealized P&L');
+    expect(out).toContain('Equity');
+    expect(out).toContain('10.9900 SOL'); // 10 + (−0.01) + 1
+    expect(out).toMatch(/[▁▂▃▄▅▆▇█]/); // sparkline drawn
   });
 });

@@ -174,7 +174,13 @@ model (5.2) is the piece to get right.
   **AC:** a paper buy of size X against a known pool moves the fill price the way a real one
   would; fees are applied; a configurable latency shifts the fill; oversized orders
   partially fill or fail.
-- **5.3 `SimAccount` (virtual portfolio).** Starting SOL balance, live holdings, realized +
+- **5.3 `SimAccount` (virtual portfolio).** ✅ Pure immutable engine (`src/core/simulation/`):
+  `createSimAccount`/`applyFill`/`markToMarket`/`appendEquityPoint`/`equitySol`. Fund invariant
+  `starting == cash + Σ(cost basis) − realized` asserted (throws) after every fill; fees booked
+  as realized loss; position netting (open / weighted-avg add / partial reduce / full close /
+  oversell-clamp). Persisted via migration 5 (`sim_accounts`/`sim_positions`/`sim_equity` +
+  `trades.account_id`): `saveSimAccount`/`loadSimAccount`/`insertTrade`. `renderSimAccount` shows
+  balances, P&L split, positions, equity sparkline. Starting SOL balance, live holdings, realized +
   unrealized P&L, full trade log, and an equity curve over time. Persisted to SQLite.
   **AC:** a sequence of paper trades updates balances and P&L correctly; the equity curve is
   queryable and renders in the CLI/UI.

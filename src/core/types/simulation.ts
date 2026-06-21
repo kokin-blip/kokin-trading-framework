@@ -31,8 +31,10 @@ export interface SimPosition {
   mint: string;
   /** Token amount held, as a raw integer string. */
   tokenAmount: string;
-  /** Average entry price in SOL. */
+  /** Average entry price in SOL per whole token (excludes fees). */
   avgEntrySol: number;
+  /** Mint decimals — converts {@link tokenAmount} (raw) to whole tokens for P&L. */
+  decimals: number;
 }
 
 /** One point on a {@link SimAccount} equity curve. */

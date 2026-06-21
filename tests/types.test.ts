@@ -111,7 +111,7 @@ describe('core data model', () => {
       mode: 'forward',
       startingBalanceSol: 10,
       cashSol: 9.95,
-      positions: [{ mint: snapshot.mint, tokenAmount: '1000', avgEntrySol: 0.00005 }],
+      positions: [{ mint: snapshot.mint, tokenAmount: '1000', avgEntrySol: 0.00005, decimals: 6 }],
       realizedPnlSol: 0,
       unrealizedPnlSol: 0,
       trades: [trade],

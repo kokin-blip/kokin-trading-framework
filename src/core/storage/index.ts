@@ -5,6 +5,8 @@ import Database from 'better-sqlite3';
 import { migrations as defaultMigrations, type Migration } from './migrations';
 import type { TokenSnapshot, RiskReport } from '../types';
 import type { Signal } from '../types/signal';
+import type { Trade } from '../types/trade';
+import type { SimAccount, SimPosition, SimMode, EquityPoint } from '../types/simulation';
 
 export type { Migration } from './migrations';
 export { migrations } from './migrations';
@@ -203,6 +205,170 @@ export function getSignalsForMint(mint: string, db: Db, limit = 50): Signal[] {
     confidence: r.confidence,
     createdAt: r.created_at,
   }));
+}
+
+/**
+ * Insert one {@link Trade} into the shared `trades` table, optionally linked to a
+ * paper {@link SimAccount} via `accountId`. INSERT OR IGNORE keeps it idempotent
+ * on the trade's id.
+ */
+export function insertTrade(trade: Trade, db: Db, accountId: string | null = null): void {
+  db.prepare(`
+    INSERT OR IGNORE INTO trades
+      (id, mode, side, mint, amount_sol, token_amount, fee_sol, status, tx_signature, signal_id, account_id, created_at)
+    VALUES (@id, @mode, @side, @mint, @amount_sol, @token_amount, @fee_sol, @status, @tx_signature, @signal_id, @account_id, @created_at)
+  `).run({
+    id: trade.id,
+    mode: trade.mode,
+    side: trade.side,
+    mint: trade.mint,
+    amount_sol: trade.amountSol,
+    token_amount: trade.tokenAmount,
+    fee_sol: trade.feeSol,
+    status: trade.status,
+    tx_signature: trade.txSignature ?? null,
+    signal_id: trade.signalId ?? null,
+    account_id: accountId,
+    created_at: trade.createdAt,
+  });
+}
+
+/**
+ * Persist a {@link SimAccount} — its row, full position set, equity curve, and
+ * trade log — in one transaction. Positions are replaced wholesale (the account
+ * is the source of truth); equity points and trades are append-only (idempotent).
+ */
+export function saveSimAccount(account: SimAccount, db: Db, now = Date.now()): void {
+  const save = db.transaction(() => {
+    db.prepare(`
+      INSERT INTO sim_accounts
+        (id, mode, starting_balance_sol, cash_sol, realized_pnl_sol, unrealized_pnl_sol, updated_at)
+      VALUES (@id, @mode, @starting, @cash, @realized, @unrealized, @updated)
+      ON CONFLICT (id) DO UPDATE SET
+        cash_sol           = excluded.cash_sol,
+        realized_pnl_sol   = excluded.realized_pnl_sol,
+        unrealized_pnl_sol = excluded.unrealized_pnl_sol,
+        updated_at         = excluded.updated_at
+    `).run({
+      id: account.id,
+      mode: account.mode,
+      starting: account.startingBalanceSol,
+      cash: account.cashSol,
+      realized: account.realizedPnlSol,
+      unrealized: account.unrealizedPnlSol,
+      updated: now,
+    });
+
+    db.prepare('DELETE FROM sim_positions WHERE account_id = ?').run(account.id);
+    const posStmt = db.prepare(`
+      INSERT INTO sim_positions (account_id, mint, token_amount, avg_entry_sol, decimals)
+      VALUES (@account_id, @mint, @token_amount, @avg_entry_sol, @decimals)
+    `);
+    for (const p of account.positions) {
+      posStmt.run({
+        account_id: account.id,
+        mint: p.mint,
+        token_amount: p.tokenAmount,
+        avg_entry_sol: p.avgEntrySol,
+        decimals: p.decimals,
+      });
+    }
+
+    const eqStmt = db.prepare(
+      'INSERT OR IGNORE INTO sim_equity (account_id, t, equity_sol) VALUES (?, ?, ?)',
+    );
+    for (const e of account.equityCurve) {
+      eqStmt.run(account.id, e.t, e.equitySol);
+    }
+
+    for (const t of account.trades) {
+      insertTrade(t, db, account.id);
+    }
+  });
+  save();
+}
+
+/** Load a persisted {@link SimAccount} by id, or `null` if there is none. */
+export function loadSimAccount(id: string, db: Db): SimAccount | null {
+  const row = db
+    .prepare(
+      `SELECT mode, starting_balance_sol, cash_sol, realized_pnl_sol, unrealized_pnl_sol
+       FROM sim_accounts WHERE id = ?`,
+    )
+    .get(id) as
+    | {
+        mode: string;
+        starting_balance_sol: number;
+        cash_sol: number;
+        realized_pnl_sol: number;
+        unrealized_pnl_sol: number;
+      }
+    | undefined;
+  if (row === undefined) return null;
+
+  const positions = (
+    db
+      .prepare(
+        'SELECT mint, token_amount, avg_entry_sol, decimals FROM sim_positions WHERE account_id = ? ORDER BY mint',
+      )
+      .all(id) as { mint: string; token_amount: string; avg_entry_sol: number; decimals: number }[]
+  ).map<SimPosition>((p) => ({
+    mint: p.mint,
+    tokenAmount: p.token_amount,
+    avgEntrySol: p.avg_entry_sol,
+    decimals: p.decimals,
+  }));
+
+  const equityCurve = (
+    db
+      .prepare('SELECT t, equity_sol FROM sim_equity WHERE account_id = ? ORDER BY t')
+      .all(id) as { t: number; equity_sol: number }[]
+  ).map<EquityPoint>((e) => ({ t: e.t, equitySol: e.equity_sol }));
+
+  const trades = (
+    db
+      .prepare(
+        `SELECT id, mode, side, mint, amount_sol, token_amount, fee_sol, status, tx_signature, signal_id, created_at
+         FROM trades WHERE account_id = ? ORDER BY created_at`,
+      )
+      .all(id) as {
+      id: string;
+      mode: string;
+      side: string;
+      mint: string;
+      amount_sol: number;
+      token_amount: string;
+      fee_sol: number;
+      status: string;
+      tx_signature: string | null;
+      signal_id: string | null;
+      created_at: number;
+    }[]
+  ).map<Trade>((t) => ({
+    id: t.id,
+    mode: t.mode as Trade['mode'],
+    side: t.side as Trade['side'],
+    mint: t.mint,
+    amountSol: t.amount_sol,
+    tokenAmount: t.token_amount,
+    feeSol: t.fee_sol,
+    status: t.status as Trade['status'],
+    ...(t.tx_signature !== null ? { txSignature: t.tx_signature } : {}),
+    ...(t.signal_id !== null ? { signalId: t.signal_id } : {}),
+    createdAt: t.created_at,
+  }));
+
+  return {
+    id,
+    mode: row.mode as SimMode,
+    startingBalanceSol: row.starting_balance_sol,
+    cashSol: row.cash_sol,
+    positions,
+    realizedPnlSol: row.realized_pnl_sol,
+    unrealizedPnlSol: row.unrealized_pnl_sol,
+    trades,
+    equityCurve,
+  };
 }
 
 /** Fetch up to `limit` most-recent history points for a mint, oldest-first. */

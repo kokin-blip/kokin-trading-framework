@@ -1,0 +1,171 @@
+/**
+ * `SimAccount` — the virtual portfolio for paper trading / backtests (BUILD_PLAN 5.3).
+ *
+ * A pure, immutable accounting engine: every operation returns a NEW
+ * {@link SimAccount}, mirroring the rest of `core`. It records realistic
+ * {@link FillResult}s (from the 5.2 fill model) into balances, positions, a
+ * realized/unrealized P&L split, a full trade log, and an equity curve.
+ *
+ * ## Fund invariant (asserted after every fill — design notes §2)
+ * With no margin (spot SOL buys, full payment) the books must always satisfy:
+ *
+ *     startingBalanceSol === cashSol + Σ(position cost basis) − realizedPnlSol
+ *
+ * where a position's cost basis is `avgEntrySol × wholeTokens` (fees excluded —
+ * fees are booked as an immediate realized loss). {@link simInvariantDrift}
+ * measures any drift; {@link applyFill} throws if it exceeds {@link EPSILON},
+ * because drift means an accounting bug, not bad external data.
+ *
+ * ## Position netting (design notes §3)
+ *  - new buy → open a position at the fill price;
+ *  - add to a long → weighted-average entry, accumulate basis;
+ *  - partial sell → realized P&L on the sold fraction, basis reduces, entry unchanged;
+ *  - full sell → close the position.
+ * Memecoins are long-only in practice, so shorts/reversals are not modeled; an
+ * oversell is clamped to the held size (and the fill's economics scaled to match).
+ */
+
+import type { Trade } from '../types/trade';
+import type { SimAccount, SimMode, EquityPoint } from '../types/simulation';
+import type { FillResult } from '../execution/fill';
+
+/** Absolute SOL tolerance for the fund invariant (float accumulation slack). */
+export const EPSILON = 1e-6;
+
+function toWhole(raw: string, decimals: number): number {
+  return Number(raw) / 10 ** decimals;
+}
+
+function toRaw(whole: number, decimals: number): string {
+  return BigInt(Math.round(whole * 10 ** decimals)).toString();
+}
+
+/** Open an empty virtual portfolio funded with `startingBalanceSol`. */
+export function createSimAccount(opts: {
+  id: string;
+  mode: SimMode;
+  startingBalanceSol: number;
+}): SimAccount {
+  return {
+    id: opts.id,
+    mode: opts.mode,
+    startingBalanceSol: opts.startingBalanceSol,
+    cashSol: opts.startingBalanceSol,
+    positions: [],
+    realizedPnlSol: 0,
+    unrealizedPnlSol: 0,
+    trades: [],
+    equityCurve: [],
+  };
+}
+
+/** Total cost basis held across all positions, in SOL. */
+export function costBasisSol(account: SimAccount): number {
+  return account.positions.reduce(
+    (sum, p) => sum + p.avgEntrySol * toWhole(p.tokenAmount, p.decimals),
+    0,
+  );
+}
+
+/**
+ * Drift in the fund invariant — should be ~0. Positive/negative means cash,
+ * basis, and realized P&L no longer reconcile against the starting balance.
+ */
+export function simInvariantDrift(account: SimAccount): number {
+  return account.startingBalanceSol - (account.cashSol + costBasisSol(account) - account.realizedPnlSol);
+}
+
+/** Total account equity = starting balance + realized + unrealized P&L, in SOL. */
+export function equitySol(account: SimAccount): number {
+  return account.startingBalanceSol + account.realizedPnlSol + account.unrealizedPnlSol;
+}
+
+/**
+ * Apply one fill to the account, returning the updated account. The `trade`
+ * record is always appended to the log (even when failed) so the trail is
+ * complete; balances/positions move only on a `filled` / `partial` fill.
+ * `decimals` is the traded mint's decimals (from the fill's `MarketState`).
+ *
+ * @throws if the resulting books violate the fund invariant beyond {@link EPSILON}.
+ */
+export function applyFill(
+  account: SimAccount,
+  fill: FillResult,
+  trade: Trade,
+  decimals: number,
+): SimAccount {
+  const trades = [...account.trades, trade];
+  if (fill.status === 'failed') {
+    return { ...account, trades };
+  }
+
+  const mint = trade.mint;
+  const positions = account.positions.map((p) => ({ ...p }));
+  const existing = positions.find((p) => p.mint === mint);
+
+  let cashSol = account.cashSol;
+  let realizedPnlSol = account.realizedPnlSol;
+
+  if (fill.side === 'buy') {
+    const boughtWhole = toWhole(fill.tokenAmount, decimals);
+    cashSol += fill.cashFlowSol; // negative: notional + fees leave the wallet
+    realizedPnlSol -= fill.feeSol; // fees are an immediate realized loss
+    if (existing) {
+      const heldWhole = toWhole(existing.tokenAmount, existing.decimals);
+      const newWhole = heldWhole + boughtWhole;
+      existing.avgEntrySol =
+        newWhole > 0
+          ? (heldWhole * existing.avgEntrySol + boughtWhole * fill.avgPriceSol) / newWhole
+          : fill.avgPriceSol;
+      existing.tokenAmount = toRaw(newWhole, existing.decimals);
+    } else {
+      positions.push({ mint, tokenAmount: fill.tokenAmount, avgEntrySol: fill.avgPriceSol, decimals });
+    }
+  } else {
+    // sell
+    if (existing) {
+      const heldWhole = toWhole(existing.tokenAmount, existing.decimals);
+      let soldWhole = toWhole(fill.tokenAmount, decimals);
+      // Long-only: never sell more than held. Scale the fill's economics down.
+      const scale = soldWhole > heldWhole && soldWhole > 0 ? heldWhole / soldWhole : 1;
+      soldWhole = Math.min(soldWhole, heldWhole);
+      const proceeds = fill.notionalSol * scale;
+      const fee = fill.feeSol * scale;
+      cashSol += proceeds - fee;
+      realizedPnlSol += (fill.avgPriceSol - existing.avgEntrySol) * soldWhole - fee;
+      const remainingWhole = heldWhole - soldWhole;
+      if (remainingWhole <= 0) {
+        positions.splice(positions.indexOf(existing), 1);
+      } else {
+        existing.tokenAmount = toRaw(remainingWhole, existing.decimals);
+      }
+    }
+    // Selling a mint we don't hold is a no-op on balances (nothing to realize).
+  }
+
+  const next: SimAccount = { ...account, cashSol, realizedPnlSol, positions, trades };
+  const drift = simInvariantDrift(next);
+  if (Math.abs(drift) > EPSILON) {
+    throw new Error(`SimAccount fund invariant violated by ${drift} SOL after ${fill.side} on ${mint}`);
+  }
+  return next;
+}
+
+/**
+ * Recompute unrealized P&L by marking every position to `marks` (mint → current
+ * SOL price). Positions with no mark contribute 0 (treated as held at entry).
+ */
+export function markToMarket(account: SimAccount, marks: Record<string, number>): SimAccount {
+  const unrealizedPnlSol = account.positions.reduce((sum, p) => {
+    const mark = marks[p.mint];
+    if (mark === undefined) return sum;
+    return sum + (mark - p.avgEntrySol) * toWhole(p.tokenAmount, p.decimals);
+  }, 0);
+  return { ...account, unrealizedPnlSol };
+}
+
+/** Append an equity-curve point for the current equity at time `t` (unix ms). */
+export function appendEquityPoint(account: SimAccount, t: number): SimAccount {
+  const point: EquityPoint = { t, equitySol: equitySol(account) };
+  return { ...account, equityCurve: [...account.equityCurve, point] };
+}

@@ -132,4 +132,46 @@ export const migrations: Migration[] = [
       `);
     },
   },
+  {
+    version: 5,
+    name: 'sim_accounts',
+    // Paper-trading state lives in its own tables so simulated P&L can never
+    // contaminate live accounting (design notes §7). Trades stay in the shared
+    // `trades` table — already tagged with `mode` — gaining an `account_id` link.
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS sim_accounts (
+          id                   TEXT PRIMARY KEY,
+          mode                 TEXT NOT NULL,
+          starting_balance_sol REAL NOT NULL,
+          cash_sol             REAL NOT NULL,
+          realized_pnl_sol     REAL NOT NULL DEFAULT 0,
+          unrealized_pnl_sol   REAL NOT NULL DEFAULT 0,
+          updated_at           INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS sim_positions (
+          account_id    TEXT NOT NULL,
+          mint          TEXT NOT NULL,
+          token_amount  TEXT NOT NULL,
+          avg_entry_sol REAL NOT NULL,
+          decimals      INTEGER NOT NULL,
+          PRIMARY KEY (account_id, mint)
+        );
+
+        CREATE TABLE IF NOT EXISTS sim_equity (
+          account_id TEXT NOT NULL,
+          t          INTEGER NOT NULL,
+          equity_sol REAL NOT NULL,
+          PRIMARY KEY (account_id, t)
+        );
+
+        ALTER TABLE trades ADD COLUMN account_id TEXT;
+
+        CREATE INDEX IF NOT EXISTS idx_sim_positions_account ON sim_positions (account_id);
+        CREATE INDEX IF NOT EXISTS idx_sim_equity_account ON sim_equity (account_id);
+        CREATE INDEX IF NOT EXISTS idx_trades_account ON trades (account_id);
+      `);
+    },
+  },
 ];
