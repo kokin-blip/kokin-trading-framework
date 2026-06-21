@@ -3,12 +3,15 @@ import { analyze } from './analyze';
 import { renderAnalysis } from './render';
 import { runSetup } from './setup';
 import { watch } from './watch';
+import { paper } from './paper';
 
 const USAGE = [
   'Usage:',
   '  pumpdeck setup                    — first-run wizard: store API keys in OS keychain',
   '  pumpdeck analyze <mint> [--no-color]',
   '  pumpdeck watch [--no-color]       — live scored feed from PumpPortal',
+  '  pumpdeck paper [--balance <sol>] [--buy <sol>] [--id <name>] [--reset]',
+  '                                    — live paper-trade the strategy; see would-be P&L',
 ].join('\n');
 
 async function main(argv: string[]): Promise<number> {
@@ -21,6 +24,10 @@ async function main(argv: string[]): Promise<number> {
 
   if (command === 'watch') {
     return watch(rest);
+  }
+
+  if (command === 'paper') {
+    return paper(rest);
   }
 
   if (command !== 'analyze') {

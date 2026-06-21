@@ -53,6 +53,12 @@ export {
   type ProtectedAdapterOptions,
 } from './protection';
 
+export {
+  createPaperSession,
+  type PaperSession,
+  type PaperSessionOptions,
+} from './session';
+
 /**
  * One interface for every execution path. An adapter takes a sized
  * {@link OrderRequest} and returns the resulting {@link Trade} record — paper
