@@ -57,14 +57,42 @@
   **AC:** output is a faithful 1:1 render of the underlying structures — no value shown
   that isn't a field on a core type (this proves the single-source-of-truth rule).
 
+## Phase 1.5 — Security & Network Foundation ✅
+
+> Completed 2026-06-19. All modules live in `src/core/`; 84 tests pass; zero TS errors.
+
+- **S.1 Secrets module** (`src/core/secrets/`) — `SecretStore` interface + keytar wrapper
+  (`createKeytarStore`) + in-memory store for tests (`createMemoryStore`). `loadConfigAsync`
+  reads RPC URL from keychain first, env var second.
+  CLI `setup` command (`src/cli/setup.ts`) — interactive first-run wizard, masked wallet key.
+- **S.2 HTTP client layer** (`src/core/http/`) — `createHttpClient` with 10s timeout, up to
+  3 retries on 5xx/network errors (exponential backoff + jitter), `Retry-After` handling on 429.
+  `createRateLimiterRegistry` — token-bucket per domain (DexScreener 300req/5min,
+  RugCheck 60req/min). Both providers migrated to use `HttpClient`.
+- **S.3 RPC singleton** — `getRpcClient(url, commitment?)` module-level registry; keep-alive
+  headers; `getMultipleAccounts` batch helper (auto-chunks at 100). `clearRpcRegistry()`
+  for test isolation.
+- **S.4 In-memory cache** (`src/core/cache/`) — `createTokenSnapshotCache()` (TTL 30s) +
+  `createRiskReportCache()` (TTL 60s) via `lru-cache`. Injected into `FetchSnapshotDeps`
+  and `assessRiskCached`.
+- **S.5 Concurrency semaphore** (`src/core/concurrency/`) — `createSemaphore(n)` wraps
+  `p-limit`; injected into `FetchSnapshotDeps.semaphore`. Phase 2 pipeline must use
+  `createSemaphore(5)` shared process-wide.
+
 ## Phase 2 — Live feed & watchlist
 
 - **2.1 WebSocket ingestion.** Subscribe to new launches / trades via the chosen
-  provider; normalize each event into a `TokenSnapshot`. Reconnect + backoff handling.
-  **AC:** a `watch` process logs normalized snapshots for live launches without leaking memory.
+  provider; normalize each event into a `TokenSnapshot`. Reconnect + exponential backoff.
+  **AC:** a `watch` process logs normalized snapshots for live launches without leaking memory;
+  reconnect backoff starts at 1s and caps at 30s.
 - **2.2 Auto-scoring pipeline.** For each new launch, run Phase 1 risk + deployer scoring
-  and persist the scored result to SQLite + an in-memory live list.
+  and persist the scored result to SQLite + an in-memory live list. Wire the shared
+  `createSemaphore(5)`, `createTokenSnapshotCache()`, and `createRiskReportCache()`.
   **AC:** new launches appear scored within a second or two; results are queryable later.
+  **Latency targets:** ≤2s from WebSocket `observedAt` to `RiskReport.computedAt` under
+  normal load (≤5 tokens/min); ≤5s under burst (20+ tokens / 30s window) with no tokens
+  dropped. Both timestamps persisted in SQLite — measurable post-hoc from the DB.
+  L1 cache hit rate >80% for mints seen within the last 30s during a burst.
 - **2.3 CLI `watch` mode.** Stream scored launches with tier + top reasons; apply
   config filters (min liquidity, max concentration, deployer-not-blacklisted).
   **AC:** filters change what's shown; tiers/reasons trace back to the stored structures.

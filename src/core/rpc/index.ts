@@ -58,6 +58,12 @@ export interface RpcClient {
   getMintInfo(mint: string): Promise<MintInfo>;
   /** Largest token accounts (top holders), capped at `limit` (default 20). */
   getTokenHolders(mint: string, limit?: number): Promise<TokenHolder[]>;
+  /**
+   * Fetch up to 100 accounts in a single RPC call. Inputs larger than 100 are
+   * chunked into sequential batches to stay within the RPC limit. Null entries
+   * indicate missing accounts.
+   */
+  getMultipleAccounts(addresses: string[]): Promise<(AccountInfo<Buffer> | null)[]>;
 }
 
 /** Risky Token-2022 extensions on a mint that can trap or rug holders. */
@@ -79,10 +85,12 @@ export function createRpcClientFromConnection(connection: Connection): RpcClient
     connection,
 
     async getAccountInfo(address: string): Promise<AccountInfo<Buffer> | null> {
+      _rpcCallCount++;
       return connection.getAccountInfo(new PublicKey(address));
     },
 
     async getMintInfo(mint: string): Promise<MintInfo> {
+      _rpcCallCount++;
       const mintPk = new PublicKey(mint);
       const account = await connection.getAccountInfo(mintPk);
       if (account === null) {
@@ -105,6 +113,7 @@ export function createRpcClientFromConnection(connection: Connection): RpcClient
     },
 
     async getTokenHolders(mint: string, limit = 20): Promise<TokenHolder[]> {
+      _rpcCallCount++;
       const { value } = await connection.getTokenLargestAccounts(new PublicKey(mint));
       return value.slice(0, limit).map((entry) => ({
         address: entry.address.toBase58(),
@@ -112,13 +121,68 @@ export function createRpcClientFromConnection(connection: Connection): RpcClient
         uiAmount: entry.uiAmount,
       }));
     },
+
+    async getMultipleAccounts(addresses: string[]): Promise<(AccountInfo<Buffer> | null)[]> {
+      _rpcCallCount++;
+      if (addresses.length === 0) return [];
+      const BATCH_SIZE = 100;
+      const results: (AccountInfo<Buffer> | null)[] = [];
+      for (let i = 0; i < addresses.length; i += BATCH_SIZE) {
+        const chunk = addresses.slice(i, i + BATCH_SIZE).map((a) => new PublicKey(a));
+        const batch = await connection.getMultipleAccountsInfo(chunk);
+        results.push(...batch);
+      }
+      return results;
+    },
   };
 }
 
 /**
  * Build an {@link RpcClient} from a configured RPC URL. A paid low-latency
  * provider is expected; a free public RPC is insufficient (CLAUDE.md §3).
+ *
+ * Prefer {@link getRpcClient} in production — it reuses the same Connection
+ * instance for the same URL+commitment pair to avoid repeated TCP handshakes.
+ * This function always creates a fresh Connection; use it only in tests.
  */
 export function createRpcClient(rpcUrl: string, commitment: Commitment = 'confirmed'): RpcClient {
   return createRpcClientFromConnection(new Connection(rpcUrl, commitment));
+}
+
+// ---------------------------------------------------------------------------
+// Call counter — for the UI usage tracker
+// ---------------------------------------------------------------------------
+
+let _rpcCallCount = 0;
+
+/** Total RPC method calls made in this process since startup. */
+export function getRpcCallCount(): number {
+  return _rpcCallCount;
+}
+
+// Module-level singleton registry — one Connection per (url, commitment) pair.
+const _registry = new Map<string, RpcClient>();
+
+/**
+ * Return a cached {@link RpcClient} for the given URL and commitment level,
+ * creating one on first call. Production code must use this instead of
+ * {@link createRpcClient} to avoid creating a new TCP connection per event.
+ */
+export function getRpcClient(rpcUrl: string, commitment: Commitment = 'confirmed'): RpcClient {
+  const key = `${rpcUrl}|${commitment}`;
+  const existing = _registry.get(key);
+  if (existing) return existing;
+  const client = createRpcClientFromConnection(
+    new Connection(rpcUrl, {
+      commitment,
+      httpHeaders: { Connection: 'keep-alive' },
+    }),
+  );
+  _registry.set(key, client);
+  return client;
+}
+
+/** Clear the singleton registry. Call in `afterEach` in tests that use getRpcClient. */
+export function clearRpcRegistry(): void {
+  _registry.clear();
 }

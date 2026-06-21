@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { configSchema, type Config } from './schema';
 import { defaultConfig, DEFAULT_RPC_URL } from './defaults';
+import { createKeytarStore, type SecretStore } from '../secrets';
 
 export { configSchema, tradeLimitsSchema, thresholdsSchema } from './schema';
 export type { Config, TradeLimits, Thresholds } from './schema';
@@ -11,7 +12,7 @@ type DeepPartial<T> = {
   [K in keyof T]?: T[K] extends object ? DeepPartial<T[K]> : T[K];
 };
 
-/** Inputs for {@link loadConfig}. */
+/** Inputs for {@link loadConfig} and {@link loadConfigAsync}. */
 export interface LoadConfigOptions {
   /** Environment map to read overrides from. Defaults to `process.env`. */
   env?: NodeJS.ProcessEnv;
@@ -20,6 +21,12 @@ export interface LoadConfigOptions {
    * is set, no file is read and defaults + env are used.
    */
   configFilePath?: string;
+  /**
+   * Secret store for keychain reads. Defaults to the OS keychain via keytar.
+   * Inject {@link createMemoryStore} in tests to avoid real keychain access.
+   * Only used by {@link loadConfigAsync}.
+   */
+  secretStore?: SecretStore;
 }
 
 /** Result of {@link loadConfig}: the resolved config plus provenance notes. */
@@ -71,6 +78,7 @@ export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
 
   const merged: Config = {
     rpcUrl: env.PUMPDECK_RPC_URL ?? file.rpcUrl ?? defaultConfig.rpcUrl,
+    feedUrl: env.PUMPDECK_FEED_URL ?? file.feedUrl ?? defaultConfig.feedUrl,
     paperTradingDefault:
       parseBoolean(env.PUMPDECK_PAPER_TRADING) ??
       file.paperTradingDefault ??
@@ -115,4 +123,56 @@ export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
   }
 
   return { config, warnings };
+}
+
+/**
+ * Async variant of {@link loadConfig} that resolves the RPC URL from the OS
+ * keychain first (highest priority), then falls back to the env var, then the
+ * config file, then the built-in default. All other fields behave identically
+ * to the synchronous version.
+ *
+ * Resolution order for rpcUrl:
+ *   1. keychain `rpc-url` secret
+ *   2. PUMPDECK_RPC_URL env var
+ *   3. config file `rpcUrl`
+ *   4. built-in default (public RPC — triggers warning)
+ */
+export async function loadConfigAsync(options: LoadConfigOptions = {}): Promise<LoadedConfig> {
+  const store = options.secretStore ?? createKeytarStore();
+
+  let keychainRpcUrl: string | null = null;
+  try {
+    keychainRpcUrl = await store.get('rpc-url');
+  } catch {
+    // Keychain unavailable (e.g. CI without a keychain daemon) — fall through.
+  }
+
+  const env = options.env ?? process.env;
+  const envRpcUrl = env.PUMPDECK_RPC_URL;
+
+  // Build a synthetic env that injects the keychain value at the highest priority
+  // without mutating the caller's env object.
+  const effectiveEnv: NodeJS.ProcessEnv =
+    keychainRpcUrl !== null
+      ? { ...env, PUMPDECK_RPC_URL: keychainRpcUrl }
+      : env;
+
+  // Suppress the public-RPC warning if the keychain value was used and it IS
+  // the default URL (edge case: someone stored the default — still warn them).
+  const result = loadConfig({ ...options, env: effectiveEnv });
+
+  // If the keychain provided the URL, note its provenance in warnings removal:
+  // filter out the public-RPC warning only when keychain provided a non-default URL.
+  if (keychainRpcUrl !== null && keychainRpcUrl !== DEFAULT_RPC_URL) {
+    result.warnings = result.warnings.filter((w) => !w.includes('public Solana RPC'));
+  }
+
+  // Surface a deprecation nudge if still using env var instead of keychain.
+  if (keychainRpcUrl === null && envRpcUrl !== undefined && envRpcUrl !== DEFAULT_RPC_URL) {
+    result.warnings.push(
+      'RPC URL is set via PUMPDECK_RPC_URL env var. Run `pnpm cli setup` to move it to the OS keychain for better security.',
+    );
+  }
+
+  return result;
 }

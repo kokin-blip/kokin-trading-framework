@@ -1,0 +1,411 @@
+import { describe, it, expect } from 'vitest';
+import { evaluate, hasAvoidSignal, topSignals } from '../src/core/decision';
+import type { DecisionInput, DecisionOptions } from '../src/core/decision';
+import type { TokenSnapshot } from '../src/core/types/token';
+import type { RiskReport, RiskCheck } from '../src/core/types/risk';
+import type { DeployerProfile } from '../src/core/types/deployer';
+
+// ---------------------------------------------------------------------------
+// Fixtures
+// ---------------------------------------------------------------------------
+
+const NOW = 1_700_000_000_000;
+
+const THRESHOLDS = {
+  holderConcentrationHighPct: 35,
+  minLiquiditySol: 5,
+  riskScoreAvoidAtOrAbove: 70,
+};
+
+const OPTIONS: DecisionOptions = { thresholds: THRESHOLDS };
+
+function makeSnapshot(overrides: Partial<TokenSnapshot> = {}): TokenSnapshot {
+  return {
+    mint: 'MINT1111111111111111111111111111111111111111',
+    name: 'Test Token',
+    symbol: 'TEST',
+    createdAt: NOW - 60_000,
+    observedAt: NOW,
+    priceSol: 0.001,
+    marketCapSol: 100,
+    liquiditySol: 20,
+    totalSupply: '1000000000',
+    deployerWallet: 'DEPLOYER11111111111111111111111111111111111',
+    mintAuthority: null,
+    freezeAuthority: null,
+    tokenProgram: 'token',
+    riskyExtensions: [],
+    source: 'websocket',
+    ...overrides,
+  };
+}
+
+function makeReport(overrides: Partial<RiskReport> = {}): RiskReport {
+  return {
+    mint: 'MINT1111111111111111111111111111111111111111',
+    score: 20,
+    tier: 'low',
+    checks: [],
+    sources: ['onchain'],
+    computedAt: NOW,
+    ...overrides,
+  };
+}
+
+function makeCheck(
+  id: string,
+  status: RiskCheck['status'],
+  severity: RiskCheck['severity'],
+): RiskCheck {
+  return { id, label: `Label for ${id}`, status, severity, detail: 'detail' };
+}
+
+function makeDeployer(overrides: Partial<DeployerProfile> = {}): DeployerProfile {
+  return {
+    wallet: 'DEPLOYER11111111111111111111111111111111111',
+    firstSeen: NOW - 86_400_000,
+    tokensLaunched: 1,
+    knownRugs: 0,
+    linkedWallets: [],
+    riskScore: 10,
+    notes: [],
+    ...overrides,
+  };
+}
+
+function makeInput(overrides: Partial<DecisionInput> = {}): DecisionInput {
+  return {
+    snapshot: makeSnapshot(),
+    report: makeReport(),
+    deployer: makeDeployer(),
+    ...overrides,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Avoid rules
+// ---------------------------------------------------------------------------
+
+describe('ruleCriticalChecks', () => {
+  it('emits avoid when a critical-severity check failed', () => {
+    const input = makeInput({
+      report: makeReport({
+        score: 85,
+        tier: 'critical',
+        checks: [makeCheck('mint_authority_revoked', 'fail', 'critical')],
+      }),
+    });
+    const sigs = evaluate(input, OPTIONS, NOW);
+    const avoids = sigs.filter((s) => s.type === 'avoid');
+    expect(avoids.length).toBeGreaterThanOrEqual(1);
+    expect(avoids.some((s) => s.reason.includes('Label for mint_authority_revoked'))).toBe(true);
+    expect(avoids[0]!.confidence).toBeGreaterThanOrEqual(0.90);
+  });
+
+  it('does NOT emit for a critical-severity check that passed', () => {
+    const input = makeInput({
+      report: makeReport({
+        checks: [makeCheck('mint_authority_revoked', 'pass', 'critical')],
+      }),
+    });
+    const sigs = evaluate(input, OPTIONS, NOW);
+    expect(sigs.filter((s) => s.type === 'avoid' && s.reason.includes('critical risk check'))).toHaveLength(0);
+  });
+
+  it('lists all failed critical checks in the reason', () => {
+    const input = makeInput({
+      report: makeReport({
+        score: 95,
+        tier: 'critical',
+        checks: [
+          makeCheck('mint_authority_revoked', 'fail', 'critical'),
+          makeCheck('freeze_authority_revoked', 'fail', 'critical'),
+        ],
+      }),
+    });
+    const sigs = evaluate(input, OPTIONS, NOW);
+    const avoid = sigs.find((s) => s.reason.includes('Label for mint_authority_revoked'));
+    expect(avoid).toBeDefined();
+    expect(avoid!.reason).toContain('Label for freeze_authority_revoked');
+  });
+});
+
+describe('ruleKnownRugger', () => {
+  it('emits avoid when deployer has known rugs', () => {
+    const input = makeInput({
+      deployer: makeDeployer({ tokensLaunched: 5, knownRugs: 2 }),
+    });
+    const sigs = evaluate(input, OPTIONS, NOW);
+    expect(sigs.some((s) => s.type === 'avoid' && s.reason.includes('2 known rugs'))).toBe(true);
+  });
+
+  it('confidence scales with rug count', () => {
+    const one = evaluate(makeInput({ deployer: makeDeployer({ tokensLaunched: 2, knownRugs: 1 }) }), OPTIONS, NOW);
+    const three = evaluate(makeInput({ deployer: makeDeployer({ tokensLaunched: 4, knownRugs: 3 }) }), OPTIONS, NOW);
+    const confOne = one.find((s) => s.reason.includes('known rug'))!.confidence;
+    const confThree = three.find((s) => s.reason.includes('known rug'))!.confidence;
+    expect(confThree).toBeGreaterThan(confOne);
+  });
+
+  it('does NOT emit avoid when deployer has zero rugs', () => {
+    const input = makeInput({ deployer: makeDeployer({ tokensLaunched: 10, knownRugs: 0 }) });
+    const sigs = evaluate(input, OPTIONS, NOW);
+    expect(sigs.some((s) => s.type === 'avoid' && s.reason.includes('known rug'))).toBe(false);
+  });
+});
+
+describe('ruleHighRiskScore', () => {
+  it('emits avoid at exactly the threshold', () => {
+    const input = makeInput({
+      report: makeReport({ score: 70, tier: 'high' }),
+    });
+    const sigs = evaluate(input, OPTIONS, NOW);
+    expect(sigs.some((s) => s.type === 'avoid' && s.reason.includes('70/100'))).toBe(true);
+  });
+
+  it('emits avoid above the threshold', () => {
+    const input = makeInput({ report: makeReport({ score: 90, tier: 'critical' }) });
+    const sigs = evaluate(input, OPTIONS, NOW);
+    expect(sigs.some((s) => s.type === 'avoid' && s.reason.includes('90/100'))).toBe(true);
+  });
+
+  it('does NOT emit below the threshold', () => {
+    const input = makeInput({ report: makeReport({ score: 69, tier: 'medium' }) });
+    const sigs = evaluate(input, OPTIONS, NOW);
+    expect(sigs.some((s) => s.type === 'avoid' && s.reason.includes('/100'))).toBe(false);
+  });
+});
+
+describe('ruleThinLiquidity', () => {
+  it('emits avoid when liquidity below threshold', () => {
+    const input = makeInput({ snapshot: makeSnapshot({ liquiditySol: 2 }) });
+    const sigs = evaluate(input, OPTIONS, NOW);
+    expect(sigs.some((s) => s.type === 'avoid' && s.reason.includes('2.00 SOL'))).toBe(true);
+  });
+
+  it('does NOT emit when liquidity exactly meets threshold', () => {
+    const input = makeInput({ snapshot: makeSnapshot({ liquiditySol: 5 }) });
+    const sigs = evaluate(input, OPTIONS, NOW);
+    expect(sigs.some((s) => s.reason.includes('below the minimum'))).toBe(false);
+  });
+
+  it('does NOT emit when liquidity is null (unknown)', () => {
+    const input = makeInput({ snapshot: makeSnapshot({ liquiditySol: null }) });
+    const sigs = evaluate(input, OPTIONS, NOW);
+    expect(sigs.some((s) => s.reason.includes('below the minimum'))).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Watch rules
+// ---------------------------------------------------------------------------
+
+describe('ruleMediumRisk', () => {
+  it('emits watch for medium tier below avoid threshold', () => {
+    const input = makeInput({
+      report: makeReport({ score: 50, tier: 'medium' }),
+    });
+    const sigs = evaluate(input, OPTIONS, NOW);
+    expect(sigs.some((s) => s.type === 'watch' && s.reason.includes('50/100'))).toBe(true);
+  });
+
+  it('does NOT emit for low tier', () => {
+    const input = makeInput({ report: makeReport({ score: 20, tier: 'low' }) });
+    const sigs = evaluate(input, OPTIONS, NOW);
+    expect(sigs.some((s) => s.type === 'watch' && s.reason.includes('Medium risk'))).toBe(false);
+  });
+
+  it('includes warning check labels in reason when present', () => {
+    const input = makeInput({
+      report: makeReport({
+        score: 45,
+        tier: 'medium',
+        checks: [makeCheck('holder_concentration', 'warn', 'medium')],
+      }),
+    });
+    const sigs = evaluate(input, OPTIONS, NOW);
+    expect(sigs.some((s) => s.reason.includes('Label for holder_concentration'))).toBe(true);
+  });
+});
+
+describe('ruleRepeatCleanDeployer', () => {
+  it('emits watch for repeat deployer with no rugs', () => {
+    const input = makeInput({
+      deployer: makeDeployer({ tokensLaunched: 5, knownRugs: 0 }),
+    });
+    const sigs = evaluate(input, OPTIONS, NOW);
+    expect(sigs.some((s) => s.type === 'watch' && s.reason.includes('5 launches'))).toBe(true);
+  });
+
+  it('does NOT emit for a single-launch deployer', () => {
+    const input = makeInput({
+      deployer: makeDeployer({ tokensLaunched: 1, knownRugs: 0 }),
+    });
+    const sigs = evaluate(input, OPTIONS, NOW);
+    expect(sigs.some((s) => s.reason.includes('5 launches'))).toBe(false);
+  });
+});
+
+describe('ruleFreshDeployer', () => {
+  it('emits watch for first-ever launch', () => {
+    const input = makeInput({ deployer: makeDeployer({ tokensLaunched: 1 }) });
+    const sigs = evaluate(input, OPTIONS, NOW);
+    expect(sigs.some((s) => s.type === 'watch' && s.reason.includes('only 1 observed launch'))).toBe(true);
+  });
+});
+
+describe('ruleUnknownDeployer', () => {
+  it('emits watch when deployer is null', () => {
+    const input = makeInput({ deployer: null });
+    const sigs = evaluate(input, OPTIONS, NOW);
+    expect(sigs.some((s) => s.type === 'watch' && s.reason.includes('could not be resolved'))).toBe(true);
+  });
+
+  it('does NOT emit when deployer is known', () => {
+    const input = makeInput({ deployer: makeDeployer() });
+    const sigs = evaluate(input, OPTIONS, NOW);
+    expect(sigs.some((s) => s.reason.includes('could not be resolved'))).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Buy rule
+// ---------------------------------------------------------------------------
+
+describe('ruleLowRiskBuy', () => {
+  it('emits buy for genuinely low-risk token', () => {
+    const input = makeInput({
+      report: makeReport({ score: 15, tier: 'low', checks: [] }),
+      snapshot: makeSnapshot({ liquiditySol: 20 }),
+      deployer: makeDeployer({ tokensLaunched: 3, knownRugs: 0 }),
+    });
+    const sigs = evaluate(input, OPTIONS, NOW);
+    expect(sigs.some((s) => s.type === 'buy')).toBe(true);
+  });
+
+  it('includes deployer history in reason when clean repeat deployer', () => {
+    const input = makeInput({
+      report: makeReport({ score: 10, tier: 'low' }),
+      deployer: makeDeployer({ tokensLaunched: 4, knownRugs: 0 }),
+    });
+    const sigs = evaluate(input, OPTIONS, NOW);
+    const buy = sigs.find((s) => s.type === 'buy');
+    expect(buy?.reason).toContain('4 clean launches');
+  });
+
+  it('does NOT emit buy for medium tier', () => {
+    const input = makeInput({ report: makeReport({ score: 45, tier: 'medium' }) });
+    const sigs = evaluate(input, OPTIONS, NOW);
+    expect(sigs.some((s) => s.type === 'buy')).toBe(false);
+  });
+
+  it('does NOT emit buy when liquidity is thin', () => {
+    const input = makeInput({
+      report: makeReport({ score: 10, tier: 'low' }),
+      snapshot: makeSnapshot({ liquiditySol: 2 }),
+    });
+    const sigs = evaluate(input, OPTIONS, NOW);
+    expect(sigs.some((s) => s.type === 'buy')).toBe(false);
+  });
+
+  it('does NOT emit buy when deployer is a known rugger', () => {
+    const input = makeInput({
+      report: makeReport({ score: 10, tier: 'low' }),
+      deployer: makeDeployer({ tokensLaunched: 3, knownRugs: 1 }),
+    });
+    const sigs = evaluate(input, OPTIONS, NOW);
+    expect(sigs.some((s) => s.type === 'buy')).toBe(false);
+  });
+
+  it('does NOT emit buy when a critical or high check failed', () => {
+    const input = makeInput({
+      report: makeReport({
+        score: 25,
+        tier: 'low',
+        checks: [makeCheck('mint_authority_revoked', 'fail', 'high')],
+      }),
+    });
+    const sigs = evaluate(input, OPTIONS, NOW);
+    expect(sigs.some((s) => s.type === 'buy')).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Multi-signal scenarios
+// ---------------------------------------------------------------------------
+
+describe('multi-signal scenarios', () => {
+  it('critical token emits multiple avoid signals', () => {
+    const input = makeInput({
+      report: makeReport({
+        score: 90,
+        tier: 'critical',
+        checks: [makeCheck('mint_authority_revoked', 'fail', 'critical')],
+      }),
+      deployer: makeDeployer({ tokensLaunched: 2, knownRugs: 1 }),
+      snapshot: makeSnapshot({ liquiditySol: 2 }),
+    });
+    const sigs = evaluate(input, OPTIONS, NOW);
+    expect(sigs.filter((s) => s.type === 'avoid').length).toBeGreaterThanOrEqual(3);
+    expect(hasAvoidSignal(sigs)).toBe(true);
+  });
+
+  it('low-risk token with unknown deployer emits buy + watch', () => {
+    const input = makeInput({
+      report: makeReport({ score: 10, tier: 'low' }),
+      deployer: null,
+      snapshot: makeSnapshot({ liquiditySol: 30 }),
+    });
+    const sigs = evaluate(input, OPTIONS, NOW);
+    expect(sigs.some((s) => s.type === 'buy')).toBe(true);
+    expect(sigs.some((s) => s.type === 'watch')).toBe(true);
+    expect(hasAvoidSignal(sigs)).toBe(false);
+  });
+
+  it('hasAvoidSignal is false for a clean low-risk token', () => {
+    const input = makeInput({
+      report: makeReport({ score: 15, tier: 'low' }),
+      deployer: makeDeployer({ tokensLaunched: 3, knownRugs: 0 }),
+    });
+    expect(hasAvoidSignal(evaluate(input, OPTIONS, NOW))).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// topSignals
+// ---------------------------------------------------------------------------
+
+describe('topSignals', () => {
+  it('deduplicates to one signal per type, highest confidence wins', () => {
+    const input = makeInput({
+      report: makeReport({
+        score: 90,
+        tier: 'critical',
+        checks: [makeCheck('mint_authority_revoked', 'fail', 'critical')],
+      }),
+      deployer: makeDeployer({ knownRugs: 1 }),
+    });
+    const sigs = evaluate(input, OPTIONS, NOW);
+    const top = topSignals(sigs);
+    const types = top.map((s) => s.type);
+    expect(new Set(types).size).toBe(types.length); // no duplicate types
+    for (let i = 1; i < top.length; i++) {
+      expect(top[i - 1]!.confidence).toBeGreaterThanOrEqual(top[i]!.confidence);
+    }
+  });
+
+  it('returns empty array for empty input', () => {
+    expect(topSignals([])).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Deterministic output (clock is injectable)
+// ---------------------------------------------------------------------------
+
+describe('clock injection', () => {
+  it('uses provided now value for all createdAt timestamps', () => {
+    const sigs = evaluate(makeInput(), OPTIONS, 999_999);
+    expect(sigs.every((s) => s.createdAt === 999_999)).toBe(true);
+  });
+});

@@ -1,11 +1,27 @@
 import 'dotenv/config';
 import { analyze } from './analyze';
 import { renderAnalysis } from './render';
+import { runSetup } from './setup';
+import { watch } from './watch';
 
-const USAGE = 'Usage: pumpdeck analyze <mint> [--no-color]';
+const USAGE = [
+  'Usage:',
+  '  pumpdeck setup                    — first-run wizard: store API keys in OS keychain',
+  '  pumpdeck analyze <mint> [--no-color]',
+  '  pumpdeck watch [--no-color]       — live scored feed from PumpPortal',
+].join('\n');
 
 async function main(argv: string[]): Promise<number> {
   const [command, ...rest] = argv;
+
+  if (command === 'setup') {
+    await runSetup(rest);
+    return 0;
+  }
+
+  if (command === 'watch') {
+    return watch(rest);
+  }
 
   if (command !== 'analyze') {
     process.stdout.write(`${USAGE}\n`);

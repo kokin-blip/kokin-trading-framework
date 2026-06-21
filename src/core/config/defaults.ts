@@ -9,9 +9,11 @@ import type { Config } from './schema';
  * provider via PUMPDECK_RPC_URL (§3); the loader warns when this default is used.
  */
 export const DEFAULT_RPC_URL = 'https://api.mainnet-beta.solana.com';
+export const DEFAULT_FEED_URL = 'wss://pumpportal.fun/api/data';
 
 export const defaultConfig: Config = {
   rpcUrl: DEFAULT_RPC_URL,
+  feedUrl: DEFAULT_FEED_URL,
   paperTradingDefault: true,
   databasePath: './data/pumpdeck.db',
   tradeLimits: {

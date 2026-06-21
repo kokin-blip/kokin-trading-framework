@@ -1,8 +1,11 @@
-import { loadConfig } from '../core/config';
-import { createRpcClient, type TokenHolder } from '../core/rpc';
+import { loadConfigAsync } from '../core/config';
+import { getRpcClient, type TokenHolder } from '../core/rpc';
 import { createDexScreenerEnricher, fetchTokenSnapshot } from '../core/ingestion';
 import { assessRisk, createRugCheckClient } from '../core/risk';
+import { evaluate } from '../core/decision';
+import { createLunarCrushClient } from '../core/sentiment';
 import type { RiskReport, TokenSnapshot } from '../core/types';
+import type { Signal } from '../core/types/signal';
 
 /** Inputs for {@link analyze} (overrides, mostly for tests). */
 export interface AnalyzeDeps {
@@ -14,6 +17,7 @@ export interface AnalyzeDeps {
 export interface AnalyzeResult {
   snapshot: TokenSnapshot;
   report: RiskReport;
+  signals: Signal[];
   warnings: string[];
 }
 
@@ -23,11 +27,13 @@ export interface AnalyzeResult {
  * fetch failure degrades to an empty list so a flaky RPC still yields a report.
  */
 export async function analyze(mint: string, deps: AnalyzeDeps = {}): Promise<AnalyzeResult> {
-  const { config, warnings } = loadConfig();
-  const rpc = createRpcClient(deps.rpcUrl ?? config.rpcUrl);
+  const { config, warnings } = await loadConfigAsync();
+  const rpc = getRpcClient(deps.rpcUrl ?? config.rpcUrl);
   const enricher = createDexScreenerEnricher();
 
   const rugCheck = createRugCheckClient();
+  const sentiment = createLunarCrushClient();
+
   const [snapshot, holders, rugCheckReport] = await Promise.all([
     fetchTokenSnapshot(mint, { rpc, enricher }),
     rpc.getTokenHolders(mint).catch((): TokenHolder[] => []),
@@ -43,5 +49,14 @@ export async function analyze(mint: string, deps: AnalyzeDeps = {}): Promise<Ana
     rugCheck: rugCheckReport,
   });
 
-  return { snapshot, report, warnings };
+  const sentimentScore = snapshot.symbol
+    ? await sentiment.fetchSentiment(snapshot.symbol).catch(() => null)
+    : null;
+
+  const signals = evaluate(
+    { snapshot, report, deployer: null, sentiment: sentimentScore },
+    { thresholds: config.thresholds },
+  );
+
+  return { snapshot, report, signals, warnings };
 }

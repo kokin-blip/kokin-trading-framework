@@ -298,3 +298,49 @@ liability; flag this to the user rather than implementing around it.
 - Write a test alongside each `core` function (vitest). Phases 1–2 should be fully
   testable headless before any UI exists.
 - Keep `core` synchronous-friendly and side-effect-light; push I/O to the edges.
+
+## 10. Security & Performance Principles (Phase 1.5 — in effect from now on)
+
+### Secret management
+- **All secrets go through `src/core/secrets/`** (keytar wrapper). This is the only file
+  that imports `keytar`. Everywhere else uses the `SecretStore` interface.
+- `SecretKey` values: `'rpc-url'`, `'pumpportal-key'`, `'birdeye-key'`, `'wallet-private-key'`.
+- Config loads the RPC URL from the keychain first; `PUMPDECK_RPC_URL` env var is a CI-only
+  fallback. Run `pnpm cli setup` to store secrets interactively.
+- Secret values must never appear in: `warnings[]`, `console.*`, thrown error messages,
+  `RiskCheck.detail`, or any SQLite column.
+- Tests always inject `createMemoryStore()` — keytar is never called in test code.
+
+### HTTP client
+- **All external HTTP calls go through `src/core/http/`** (`createHttpClient` /
+  `createFullHttpClient`). Direct `fetch()` calls are forbidden in new code.
+- `HttpResult<T>` never throws — all outcomes are typed return values.
+- Default policy: 10s timeout, up to 3 retries on 5xx / network errors with jitter backoff,
+  `Retry-After` respected on 429.
+- Rate limits per domain (token bucket): DexScreener 300req/5min, RugCheck 60req/min.
+  Use `createRateLimiterRegistry()` + `createFullHttpClient({ rateLimiter })` in Phase 2+.
+
+### RPC
+- **`getRpcClient(url, commitment?)` is the production entry point**, not `createRpcClient`.
+  It returns the same `Connection` instance for the same URL+commitment, avoiding repeated
+  TCP handshakes. `createRpcClient` is tests-only.
+- `clearRpcRegistry()` in `afterEach` when tests call `getRpcClient`.
+- `getMultipleAccounts` batches up to 100 addresses per RPC call; use it in Phase 2 bulk scoring.
+
+### Caching
+- `createTokenSnapshotCache()` — TTL 30s, max 1000 entries. Pass via `FetchSnapshotDeps.snapshotCache`.
+- `createRiskReportCache()` — TTL 60s, max 1000 entries. Pass via `assessRiskCached(snapshot, { riskCache })`.
+- When a fresh snapshot is stored, call `onSnapshotCached` to invalidate the risk cache for that mint.
+- Both caches use `lru-cache` (performance.now-based TTL — do not mock with fake timers).
+
+### Concurrency
+- Phase 2+ pipeline: create **one** shared `createSemaphore(5)` at startup and inject it into
+  every `fetchTokenSnapshot` call via `FetchSnapshotDeps.semaphore`. This caps enricher concurrency
+  at 5 slots process-wide, preventing provider floods during token launch bursts.
+- RPC calls (`getMintInfo`) are not semaphore-gated — they go through the connection singleton.
+
+### Ban prevention
+- Respect `Retry-After` headers (the HTTP client does this automatically).
+- Never make unbounded concurrent requests to the same external provider.
+- WebSocket reconnects must use exponential backoff (Phase 2.1 AC).
+- All provider calls go through the rate limiter registry — never bypass it.

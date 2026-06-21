@@ -4,7 +4,7 @@ import prettier from 'eslint-config-prettier';
 
 export default tseslint.config(
   {
-    ignores: ['dist/**', 'node_modules/**', 'coverage/**', 'data/**', '*.config.js', '*.config.ts'],
+    ignores: ['dist/**', 'out/**', 'node_modules/**', 'coverage/**', 'data/**', '*.config.js', '*.config.ts'],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,
@@ -32,6 +32,13 @@ export default tseslint.config(
           ],
         },
       ],
+    },
+  },
+  {
+    files: ['tests/**/*.ts'],
+    rules: {
+      // Mock WebSocket subclasses legitimately capture `this` in their constructors.
+      '@typescript-eslint/no-this-alias': 'off',
     },
   },
   prettier,

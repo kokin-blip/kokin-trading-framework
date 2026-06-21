@@ -31,6 +31,8 @@ export const thresholdsSchema = z.object({
 export const configSchema = z.object({
   /** Low-latency Solana RPC URL. A free public RPC is insufficient (§3). */
   rpcUrl: z.string().url(),
+  /** PumpPortal WebSocket feed URL (Phase 2.1). */
+  feedUrl: z.string().url(),
   /** When true, all trading is simulated; live is opt-in only (§6). */
   paperTradingDefault: z.boolean(),
   /** Filesystem path to the local SQLite database. */

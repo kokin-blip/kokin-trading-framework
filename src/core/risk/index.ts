@@ -1,5 +1,6 @@
 import type { RiskReport, TokenSnapshot } from '../types';
 import type { TokenHolder } from '../rpc';
+import type { Cache } from '../cache';
 import {
   checkFreezeAuthority,
   checkHolderConcentration,
@@ -18,7 +19,7 @@ export { scoreChecks, toTier } from './score';
 export { createRugCheckClient } from './providers/rugcheck';
 export type { RugCheckClient, RugCheckOptions } from './providers/rugcheck';
 
-/** Options for {@link assessRisk}. */
+/** Options for {@link assessRisk} and {@link assessRiskCached}. */
 export interface AssessRiskOptions {
   /** Top holders from the RPC layer; empty if unavailable. */
   holders?: TokenHolder[];
@@ -66,4 +67,30 @@ export function assessRisk(snapshot: TokenSnapshot, options: AssessRiskOptions =
     sources: options.rugCheck ? ['onchain', 'rugcheck'] : ['onchain'],
     computedAt: (options.now ?? Date.now)(),
   };
+}
+
+/** Options for {@link assessRiskCached} — extends AssessRiskOptions with an L1 cache. */
+export interface AssessRiskCachedOptions extends AssessRiskOptions {
+  /** L1 risk-report cache keyed by mint address. TTL 60s recommended. */
+  riskCache?: Cache<string, RiskReport>;
+}
+
+/**
+ * Cached wrapper around {@link assessRisk}. Returns the cached report if one
+ * exists; otherwise calls assessRisk, stores the result, and returns it.
+ * The cache is invalidated externally (e.g. when a fresh snapshot is fetched
+ * for the same mint) via Cache.delete().
+ */
+export function assessRiskCached(
+  snapshot: TokenSnapshot,
+  options: AssessRiskCachedOptions = {},
+): RiskReport {
+  const { riskCache, ...assessOptions } = options;
+  if (riskCache) {
+    const cached = riskCache.get(snapshot.mint);
+    if (cached !== undefined) return cached;
+  }
+  const report = assessRisk(snapshot, assessOptions);
+  riskCache?.set(snapshot.mint, report);
+  return report;
 }

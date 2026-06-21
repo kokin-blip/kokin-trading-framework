@@ -1,10 +1,14 @@
 import type { MarketData, TokenEnricher, TokenMetadata } from '../enricher';
+import { createHttpClient, type HttpClient } from '../../http/client';
 
 /** Wrapped SOL mint — used to recognize SOL-quoted pairs. */
 const WSOL_MINT = 'So11111111111111111111111111111111111111112';
 const DEFAULT_BASE_URL = 'https://api.dexscreener.com/latest/dex/tokens';
 
-/** Minimal `fetch` shape we depend on — injectable so tests stay offline. */
+/**
+ * Narrow fetch interface kept for backward compatibility with existing tests.
+ * Production callers should pass an `httpClient` instead.
+ */
 export type FetchLike = (url: string) => Promise<FetchLikeResponse>;
 export interface FetchLikeResponse {
   ok: boolean;
@@ -14,8 +18,16 @@ export interface FetchLikeResponse {
 
 /** Options for {@link createDexScreenerEnricher}. */
 export interface DexScreenerOptions {
-  /** Override the fetch implementation (defaults to global `fetch`). */
+  /**
+   * Override the fetch implementation (backward-compat; for tests only).
+   * In production pass an `httpClient` instead.
+   */
   fetch?: FetchLike;
+  /**
+   * Full HttpClient with retry, timeout, and rate limiting.
+   * Takes precedence over `fetch` when provided.
+   */
+  httpClient?: HttpClient;
   /** Override the base URL (defaults to the public DexScreener tokens endpoint). */
   baseUrl?: string;
 }
@@ -42,6 +54,23 @@ function toNumber(value: string | number | undefined): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+/** Resolve which HttpClient to use based on options. */
+function resolveClient(options: DexScreenerOptions): HttpClient {
+  if (options.httpClient) return options.httpClient;
+  if (options.fetch) {
+    const rawFetch = options.fetch;
+    // Adapt the narrow test fetch to the full FetchLike shape; no retry/rate-limit.
+    return createHttpClient({
+      fetch: async (url) => {
+        const res = await rawFetch(url);
+        return { ...res, headers: { get: () => null }, text: async () => '' };
+      },
+      maxRetries: 0,
+    });
+  }
+  return createHttpClient();
+}
+
 /**
  * Enrich tokens from DexScreener's free public API (no key required). Fills
  * display metadata (name/symbol) and SOL-denominated market data from the most
@@ -52,7 +81,7 @@ function toNumber(value: string | number | undefined): number | null {
  * outage never breaks snapshot assembly.
  */
 export function createDexScreenerEnricher(options: DexScreenerOptions = {}): TokenEnricher {
-  const doFetch: FetchLike = options.fetch ?? ((url) => fetch(url));
+  const client = resolveClient(options);
   const baseUrl = options.baseUrl ?? DEFAULT_BASE_URL;
 
   // Dedupe concurrent loads of the same mint — fetchMetadata + fetchMarketData
@@ -60,14 +89,10 @@ export function createDexScreenerEnricher(options: DexScreenerOptions = {}): Tok
   const inflight = new Map<string, Promise<DexScreenerPair[]>>();
 
   async function doLoad(mint: string): Promise<DexScreenerPair[]> {
-    try {
-      const res = await doFetch(`${baseUrl}/${mint}`);
-      if (!res.ok) return [];
-      const body = (await res.json()) as DexScreenerResponse;
-      return Array.isArray(body.pairs) ? body.pairs : [];
-    } catch {
-      return [];
-    }
+    const result = await client.getJson<DexScreenerResponse>(`${baseUrl}/${mint}`);
+    if (!result.ok) return [];
+    const body = result.data;
+    return Array.isArray(body.pairs) ? body.pairs : [];
   }
 
   function load(mint: string): Promise<DexScreenerPair[]> {

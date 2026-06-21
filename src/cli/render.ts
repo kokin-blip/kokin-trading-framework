@@ -1,4 +1,5 @@
 import type { CheckStatus, RiskCheck, RiskReport, RiskTier, TokenSnapshot } from '../core/types';
+import type { PipelineEvent } from '../core/pipeline';
 
 /**
  * Terminal renderer for `analyze <mint>`. PURE: it maps a {@link TokenSnapshot}
@@ -109,4 +110,50 @@ export function renderAnalysis(
   ];
 
   return lines.join('\n');
+}
+
+/**
+ * Compact two-line summary for the `watch` command live stream. Shows only the
+ * fields that matter at a glance — tier, score, symbol/name, mint, and any
+ * failed/warned checks. Pure: all values come from core types.
+ */
+export function renderWatchEvent(event: PipelineEvent, options: RenderOptions = {}): string {
+  const paint = makePaint(options.color ?? false);
+  const { snapshot, report, deployer, processingMs } = event;
+
+  const tierBadge = paint(
+    report.tier.toUpperCase().padEnd(8),
+    TIER_STYLE[report.tier],
+    'bold',
+  );
+  const score = paint(`${report.score}/100`, TIER_STYLE[report.tier]);
+  const timestamp = new Date().toTimeString().slice(0, 8);
+  const mintShort = `${snapshot.mint.slice(0, 4)}…${snapshot.mint.slice(-4)}`;
+  const symbol = paint(snapshot.symbol || '???', 'bold');
+  const name = snapshot.name || 'Unknown token';
+  const latency = paint(`${processingMs}ms`, 'dim');
+
+  const headerLine = `${paint(timestamp, 'dim')}  ${tierBadge} ${score}  ${symbol} — ${name}  ${paint(mintShort, 'dim')}  ${latency}`;
+
+  const badChecks = report.checks.filter((c) => c.status === 'fail' || c.status === 'warn');
+  const checksLine =
+    badChecks.length === 0
+      ? paint('           no issues', 'green')
+      : '           ' +
+        badChecks
+          .map((c) => {
+            const icon = paint(STATUS_ICON[c.status], STATUS_STYLE[c.status]);
+            return `${icon} ${paint(c.label, 'dim')}`;
+          })
+          .join('  ');
+
+  const deployerLine =
+    deployer.wallet && deployer.tokensLaunched > 1
+      ? paint(
+          `           deployer ${deployer.wallet.slice(0, 8)}… — ${deployer.tokensLaunched} launches, ${deployer.knownRugs} rugs`,
+          deployer.knownRugs > 0 ? 'red' : 'dim',
+        )
+      : null;
+
+  return [headerLine, checksLine, ...(deployerLine ? [deployerLine] : [])].join('\n');
 }

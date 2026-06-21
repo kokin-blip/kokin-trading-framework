@@ -1,0 +1,189 @@
+@import "tailwindcss";
+@import "@fontsource-variable/geist";
+
+/* ─── Design Tokens (Dark Emerald — stitch-design-taste / high-end-visual-design) ─── */
+:root {
+  --bg:           #060e07;
+  --surface:      #0b160d;
+  --surface-2:    #0f1d10;
+  --border:       rgba(16, 185, 129, 0.10);
+  --border-bright: rgba(16, 185, 129, 0.28);
+  --glow:         rgba(16, 185, 129, 0.06);
+
+  --text:         #d4edda;
+  --text-muted:   #5a8a62;
+  --text-dim:     #2a4d30;
+
+  --accent:       #10b981;
+  --accent-dim:   #059669;
+
+  --tier-low:     #22c55e;
+  --tier-medium:  #f59e0b;
+  --tier-high:    #ef4444;
+  --tier-critical: #dc2626;
+
+  --radius-card:  1.25rem;
+  --radius-pill:  9999px;
+
+  /* Spring-physics easing (high-end-visual-design) */
+  --ease-spring:  cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+/* ─── Base ─── */
+*, *::before, *::after { box-sizing: border-box; }
+
+html { font-size: 16px; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: 'Geist Variable', 'Geist', system-ui, sans-serif;
+  font-feature-settings: "kern" 1, "liga" 1;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  overflow: hidden;
+  height: 100dvh;
+}
+
+#root {
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ─── Scrollbars ─── */
+::-webkit-scrollbar { width: 4px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: var(--border-bright);
+  border-radius: 2px;
+}
+
+/* ─── Background ambient glow ─── */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 60% 40% at 20% -10%, rgba(16,185,129,0.07) 0%, transparent 70%),
+    radial-gradient(ellipse 40% 30% at 80% 110%, rgba(16,185,129,0.05) 0%, transparent 60%);
+  z-index: 0;
+}
+
+/* ─── Glass card (double-bezel — high-end-visual-design) ─── */
+.glass-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  box-shadow:
+    inset 0 1px 1px rgba(255,255,255,0.04),
+    0 4px 24px -4px rgba(0,0,0,0.4);
+  position: relative;
+}
+
+.glass-card::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: calc(var(--radius-card) + 1px);
+  background: linear-gradient(135deg, rgba(16,185,129,0.08) 0%, transparent 60%);
+  pointer-events: none;
+  border-radius: inherit;
+}
+
+/* ─── Tier colors ─── */
+.tier-low    { color: var(--tier-low); }
+.tier-medium { color: var(--tier-medium); }
+.tier-high   { color: var(--tier-high); }
+.tier-critical {
+  color: var(--tier-critical);
+  animation: pulse-red 2s ease-in-out infinite;
+}
+
+@keyframes pulse-red {
+  0%, 100% { opacity: 1; }
+  50%       { opacity: 0.7; }
+}
+
+/* ─── Input ─── */
+input[type="text"] {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 0.75rem;
+  padding: 0.75rem 1rem;
+  font-family: inherit;
+  font-size: 0.9rem;
+  outline: none;
+  transition: border-color 200ms var(--ease-spring);
+  width: 100%;
+}
+
+input[type="text"]::placeholder {
+  color: var(--text-dim);
+}
+
+input[type="text"]:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(16,185,129,0.12);
+}
+
+/* ─── Button ─── */
+.btn-primary {
+  background: var(--accent);
+  color: #060e07;
+  font-weight: 600;
+  font-size: 0.875rem;
+  border: none;
+  border-radius: 0.75rem;
+  padding: 0.75rem 1.5rem;
+  cursor: pointer;
+  transition: all 200ms var(--ease-spring);
+  white-space: nowrap;
+  font-family: inherit;
+}
+
+.btn-primary:hover { background: #0ecc93; transform: translateY(-1px); }
+.btn-primary:active { transform: scale(0.97) translateY(0); }
+.btn-primary:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.btn-ghost {
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.8125rem;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  padding: 0.5rem 1rem;
+  cursor: pointer;
+  transition: all 180ms var(--ease-spring);
+  font-family: inherit;
+}
+
+.btn-ghost:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* ─── Skeleton shimmer ─── */
+.skeleton {
+  background: linear-gradient(
+    90deg,
+    var(--surface) 25%,
+    var(--surface-2) 50%,
+    var(--surface) 75%
+  );
+  background-size: 200% 100%;
+  animation: shimmer 1.5s infinite;
+  border-radius: 0.5rem;
+}
+
+@keyframes shimmer {
+  0%   { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}

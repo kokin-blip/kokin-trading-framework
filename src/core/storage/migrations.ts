@@ -72,4 +72,64 @@ export const migrations: Migration[] = [
       `);
     },
   },
+  {
+    version: 2,
+    name: 'risk_reports_and_timestamp_indexes',
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS risk_reports (
+          mint        TEXT NOT NULL,
+          score       REAL NOT NULL,
+          tier        TEXT NOT NULL,
+          sources     TEXT NOT NULL DEFAULT '[]',
+          checks      TEXT NOT NULL DEFAULT '[]',
+          computed_at INTEGER NOT NULL,
+          PRIMARY KEY (mint, computed_at)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_risk_reports_mint ON risk_reports (mint);
+        CREATE INDEX IF NOT EXISTS idx_tokens_observed_at ON tokens (observed_at);
+        CREATE INDEX IF NOT EXISTS idx_tokens_created_at ON tokens (created_at);
+        CREATE INDEX IF NOT EXISTS idx_deployers_risk_score ON deployers (risk_score);
+      `);
+    },
+  },
+  {
+    version: 3,
+    name: 'token_history',
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS token_history (
+          mint           TEXT NOT NULL,
+          observed_at    INTEGER NOT NULL,
+          price_sol      REAL,
+          market_cap_sol REAL,
+          liquidity_sol  REAL,
+          risk_score     REAL,
+          PRIMARY KEY (mint, observed_at)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_token_history_mint ON token_history (mint);
+      `);
+    },
+  },
+  {
+    version: 4,
+    name: 'signals',
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS signals (
+          id         TEXT PRIMARY KEY,
+          mint       TEXT NOT NULL,
+          type       TEXT NOT NULL,
+          reason     TEXT NOT NULL,
+          confidence REAL NOT NULL,
+          created_at INTEGER NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_signals_mint ON signals (mint);
+        CREATE INDEX IF NOT EXISTS idx_signals_created_at ON signals (created_at);
+      `);
+    },
+  },
 ];
