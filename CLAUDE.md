@@ -20,6 +20,21 @@ The auto-trade capability is the **last** thing built and the **most constrained
 
 Build conservatively. Surface risk; never promise returns.
 
+## 1A. Cost constraint — free / open-source only
+
+PumpDeck runs on **free APIs and open-source tooling only**. No feature in the
+default path may require a paid subscription or metered service.
+
+- Prefer free, keyless providers (DexScreener, RugCheck, the PumpPortal *data*
+  feed) and the **free tiers** of keyed providers.
+- Any paid or quota-limited integration must be **optional, off by default**,
+  injected behind an interface, and must **fail safe** — return `null` / degrade
+  when the key or quota is absent, never block or error the core path. Sentiment
+  (LunarCrush, used via a free token allowance that resets) is the model: no key
+  or exhausted quota → sentiment goes dark, everything else still works.
+- For execution (Phase 5), prefer **direct on-chain** routing (RPC + your own
+  Jito tip) over any paid trade endpoint.
+
 ## 2. Core architectural principle — Single Source of Truth
 
 **Every piece of information the app shows the user is backed by a typed data
@@ -46,13 +61,15 @@ data the user can't see. This is non-negotiable and shapes the whole layout:
     lives in `src/core` and must never import from Electron or React.** The shell
     is swappable; the core is not.
 - **Solana:** `@solana/web3.js`, `@solana/spl-token`.
-- **RPC:** a paid low-latency provider (Helius / QuickNode / Chainstack). A free
-  public RPC is insufficient and will cause missed/failed reads and trades. The
-  RPC URL is config, never hardcoded.
+- **RPC:** the **free tier** of a low-latency provider (Helius / QuickNode /
+  Chainstack). The *public* `api.mainnet-beta` RPC is insufficient (rate-limited;
+  429s on holder lookups), but a free-tier dedicated key is fine and is what we
+  use. The RPC URL is config, never hardcoded; stay on free tiers (§1A).
 - **pump.fun data + trade access:** there is **no official first-party trading API**.
-  Use a third-party provider (e.g. PumpPortal or pumpdev.io) for the real-time
-  WebSocket feed and a trade endpoint in early phases, behind an adapter interface
-  so it can be replaced with direct on-chain execution later.
+  Use a third-party provider's **free data feed** (e.g. PumpPortal) for the
+  real-time WebSocket, behind an adapter interface. Avoid **paid** trade endpoints —
+  execution routes **direct on-chain** (RPC + Jito tip; §1A), which the adapter
+  design already anticipates.
 - **Risk baseline:** RugCheck (de facto standard) as a second opinion, merged with
   our own on-chain checks. Enrich with DexScreener / Birdeye for liquidity/holders/price.
 - **Local storage:** SQLite via `better-sqlite3` (deployer history, trade log, token cache).
