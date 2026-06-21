@@ -17,6 +17,13 @@ import type { SentimentScore } from '../types/sentiment';
 import type { Signal } from '../types/signal';
 import type { Thresholds } from '../config/schema';
 
+export {
+  evaluateExitPlan,
+  type PositionMark,
+  type ExitAction,
+  type ExitEvaluation,
+} from './exit';
+
 // ---------------------------------------------------------------------------
 // Public API types
 // ---------------------------------------------------------------------------

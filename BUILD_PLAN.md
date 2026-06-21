@@ -128,13 +128,20 @@
   cross-referenced against on-chain risk before surfacing.
 - **4.3 Surface signals** in the UI and persist them.
   **AC:** signals render from the `Signal` type and appear in the log.
-- **4.4 Exit-plan management.** Let the user attach an `ExitPlan` (take-profit ladder,
+- **4.4 Exit-plan management.** ✅ (evaluator) Let the user attach an `ExitPlan` (take-profit ladder,
   stop-loss, trailing stop) to any position they hold; evaluate plans against live prices
   and emit sell `Signal`s when rungs fire. This is normal position risk-management — it
   applies to coins bought on the open market, and is NOT a dump-timing tool for
   self-launched coins (CLAUDE.md §7).
   **AC:** a configured `ExitPlan` fires the correct sell signal at each threshold in tests;
   fractional / laddered sells are respected.
+  *Done:* `evaluateExitPlan` (pure, `src/core/decision/exit.ts`) — take_profit/stop_loss
+  use entry multiples, trailing_stop a drawdown fraction from peak, time an absolute ms,
+  manual never auto-fires; `hardStopLossPct` (%-move) is a full exit that pre-empts the
+  ladder. Returns `{ actions, firedRungs, hardStopFired }`; each `ExitAction` carries the
+  sell `Signal` + `sellFraction` (of remaining) so laddered fractional sells are machine-
+  readable. Caller owns cross-eval state (spent rungs, running peak). **Attachment +
+  persistence wires in alongside `SimAccount` (5.3)** — no live position source until then.
 
 ## Phase 5 — Paper trading, execution & MEV protection (simulate first, then gated live)
 
@@ -146,6 +153,9 @@ model (5.2) is the piece to get right.
 - **5.1 `TradeAdapter` interface.** One interface for every execution path (paper,
   live-API, on-chain): `Signal` → order → `Trade` record. Everything below implements it.
   **AC:** a no-op adapter satisfies the interface and round-trips a `Trade`.
+  > *Borrowed (OpenAlgo, AGPL — pattern only, no code):* model this as a single unified
+  > order interface (place/modify/cancel) with standardized order/position schemas and
+  > per-venue adapters behind it, exactly as OpenAlgo normalizes 30+ brokers.
 - **5.2 Realistic fill model (`FillModel`) — trust-critical.** Given an intended order +
   live market state (bonding-curve / pool price and depth), compute a realistic fill:
   price impact from *your* size against the *actual* liquidity, the ~0.25% commission plus
@@ -159,6 +169,9 @@ model (5.2) is the piece to get right.
   unrealized P&L, full trade log, and an equity curve over time. Persisted to SQLite.
   **AC:** a sequence of paper trades updates balances and P&L correctly; the equity curve is
   queryable and renders in the CLI/UI.
+  > *Borrowed (AI-Trader, MIT):* tag each paper run as a named **experiment** (id + label +
+  > started/ended + strategy config snapshot) so live-paper (5.4) and backtest (5.5) runs are
+  > comparable side by side — directly supports the "prove an edge before live" gate.
 - **5.4 `PaperTradeAdapter` — live forward paper-trading.** Runs the full decision pipeline
   against real-time data and executes simulated trades through the `FillModel` into a
   `SimAccount`: "what the bot would be doing on live markets, right now." Runs continuously.
@@ -172,6 +185,10 @@ model (5.2) is the piece to get right.
 - **5.6 Risk-limit enforcement.** A layer wrapping ALL execution enforces per-trade,
   per-day, and total-at-risk caps + the global kill switch. Applies to paper and live.
   **AC:** a trade over any limit is rejected by the layer; kill switch halts everything.
+  > *Borrowed (OpenAlgo "Action Center", pattern only):* add an **approval mode** —
+  > `auto` / `semi-auto` / `manual`. Semi-auto proposes a live trade and requires explicit
+  > confirmation before it executes — an intermediate gate beyond hard caps + kill switch,
+  > especially for the live path (5.8).
 - **5.7 Protective submission layer (anti-sandwich).** Wraps all live execution: dynamic
   per-trade slippage (no static default), Jito `dontfront` / private-relay submission, and
   leader-aware routing. See CLAUDE.md §6A.
