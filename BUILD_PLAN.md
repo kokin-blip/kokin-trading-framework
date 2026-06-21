@@ -150,9 +150,12 @@ is to run the real strategy against live markets with no money down and watch wh
 have happened. It is only trustworthy if the simulated fills are realistic — so the fill
 model (5.2) is the piece to get right.
 
-- **5.1 `TradeAdapter` interface.** One interface for every execution path (paper,
+- **5.1 `TradeAdapter` interface.** ✅ One interface for every execution path (paper,
   live-API, on-chain): `Signal` → order → `Trade` record. Everything below implements it.
-  **AC:** a no-op adapter satisfies the interface and round-trips a `Trade`.
+  `OrderRequest` (sized order, decoupled from `Signal`) + `TradeAdapter` (`OrderRequest →
+  Promise<Trade>`, carries `mode`) in `src/core/execution`; `createNoopTradeAdapter`
+  round-trips an order into a `dry_run` paper `Trade`.
+  **AC:** a no-op adapter satisfies the interface and round-trips a `Trade`. ✅
   > *Borrowed (OpenAlgo, AGPL — pattern only, no code):* model this as a single unified
   > order interface (place/modify/cancel) with standardized order/position schemas and
   > per-venue adapters behind it, exactly as OpenAlgo normalizes 30+ brokers.

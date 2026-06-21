@@ -8,6 +8,30 @@ export type TradeSide = 'buy' | 'sell';
 export type TradeStatus = 'pending' | 'filled' | 'failed' | 'dry_run';
 
 /**
+ * A normalized execution order — the input every `TradeAdapter` accepts.
+ *
+ * The decision layer emits {@link Signal}s; a caller sizes one into an
+ * `OrderRequest` (side + amount) and hands it to whichever adapter is
+ * configured (paper / api / on-chain). Adapters never read `Signal`s directly,
+ * so sizing and routing stay out of strategy code (BUILD_PLAN 5.1).
+ */
+export interface OrderRequest {
+  /** Buy or sell. */
+  side: TradeSide;
+  /** The mint to trade. */
+  mint: string;
+  /** SOL to commit on a buy. Ignored for sells (use {@link tokenAmount}). */
+  amountSol: number;
+  /**
+   * Raw integer token amount to sell. Required for sells; ignored for buys,
+   * where the filled token amount is computed by the fill model (5.2).
+   */
+  tokenAmount?: string;
+  /** Id of the {@link Signal} that motivated this order, for the audit trail. */
+  signalId?: string;
+}
+
+/**
  * A single trade record — paper or live. Every trade (including paper and
  * dry-run) is persisted with its full triggering context so the log is a
  * complete audit trail (CLAUDE.md §6, BUILD_PLAN 5.1).

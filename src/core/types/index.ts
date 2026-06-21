@@ -10,6 +10,6 @@ export type { RiskTier, CheckStatus, Severity, RiskCheck, RiskReport } from './r
 export type { DeployerProfile } from './deployer';
 export type { SentimentScore } from './sentiment';
 export type { SignalType, Signal } from './signal';
-export type { TradeMode, TradeSide, TradeStatus, Trade } from './trade';
+export type { TradeMode, TradeSide, TradeStatus, Trade, OrderRequest } from './trade';
 export type { ExitTrigger, ExitRung, ExitPlan } from './exit';
 export type { FillModel, SimMode, SimPosition, EquityPoint, SimAccount } from './simulation';
