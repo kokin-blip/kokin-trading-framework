@@ -159,7 +159,13 @@ model (5.2) is the piece to get right.
   > *Borrowed (OpenAlgo, AGPL — pattern only, no code):* model this as a single unified
   > order interface (place/modify/cancel) with standardized order/position schemas and
   > per-venue adapters behind it, exactly as OpenAlgo normalizes 30+ brokers.
-- **5.2 Realistic fill model (`FillModel`) — trust-critical.** Given an intended order +
+- **5.2 Realistic fill model (`FillModel`) — trust-critical.** ✅ `computeFill` (pure,
+  `src/core/execution/fill.ts`) models a constant-product AMM (`x·y=k`, `x`=SOL reserve=
+  `liquiditySol`): buy avg price `spot·(1+dx/x)` → impact `dx/x`; sell impact `dt/(y+dt)`.
+  Applies commission (%) + fixed priority/Jito fee, prices off `fillPriceSol` (decision+latency,
+  caller-supplied), and partial-fills at `maxPriceImpactPct` (or fails when `failOnThinLiquidity`).
+  Pessimistic, degrade-safe (bad price/liquidity → `failed`, never throws). `MarketState`/
+  `FillResult` types + `DEFAULT_FILL_MODEL`. Given an intended order +
   live market state (bonding-curve / pool price and depth), compute a realistic fill:
   price impact from *your* size against the *actual* liquidity, the ~0.25% commission plus
   priority-fee / Jito-tip cost, simulated latency (price as of when the order would really

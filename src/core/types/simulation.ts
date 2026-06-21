@@ -10,15 +10,15 @@ import type { Trade } from './trade';
  * (CLAUDE.md §5/§6, BUILD_PLAN 5.2–5.5).
  */
 export interface FillModel {
-  /** Route commission, e.g. ~0.25%. */
+  /** Route commission as a PERCENT of notional (e.g. `0.25` = 0.25%). */
   commissionPct: number;
-  /** Assumed priority fee / Jito tip per trade, in SOL. */
+  /** Assumed priority fee / Jito tip per trade, in SOL (absolute). */
   priorityFeeSol: number;
   /** Fill is priced as of decision time + this delay, in milliseconds. */
   latencyMs: number;
-  /** Above this price impact (%), the order partially fills or fails. */
+  /** Above this price impact (PERCENT, e.g. `10` = 10%) the order partially fills or fails. */
   maxPriceImpactPct: number;
-  /** Whether to model failed fills on thin / fast markets. */
+  /** When true, over-impact orders FAIL outright; when false they PARTIALLY fill at the cap. */
   failOnThinLiquidity: boolean;
 }
 

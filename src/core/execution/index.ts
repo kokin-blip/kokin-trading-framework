@@ -12,6 +12,14 @@
 import { randomUUID } from 'node:crypto';
 import type { OrderRequest, Trade, TradeMode } from '../types/trade';
 
+export {
+  computeFill,
+  DEFAULT_FILL_MODEL,
+  type MarketState,
+  type FillStatus,
+  type FillResult,
+} from './fill';
+
 /**
  * One interface for every execution path. An adapter takes a sized
  * {@link OrderRequest} and returns the resulting {@link Trade} record — paper
