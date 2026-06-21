@@ -29,6 +29,13 @@ export {
   type MarketResolver,
 } from './paper';
 
+export {
+  runBacktest,
+  loadBacktestTicks,
+  type BacktestTick,
+  type BacktestOptions,
+} from './backtest';
+
 /**
  * One interface for every execution path. An adapter takes a sized
  * {@link OrderRequest} and returns the resulting {@link Trade} record — paper

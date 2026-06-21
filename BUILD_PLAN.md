@@ -198,7 +198,13 @@ model (5.2) is the piece to get right.
   `SimAccount`: "what the bot would be doing on live markets, right now." Runs continuously.
   **AC:** with live data flowing, the bot opens and closes paper positions per its signals
   and the `SimAccount` reflects realistic P&L; no real funds are ever touched.
-- **5.5 Backtest replay.** Feed recorded snapshots (Phase 2.2) through the *same* decision
+- **5.5 Backtest replay.** ✅ `runBacktest(ticks, opts)` (`src/core/execution/backtest.ts`)
+  steps the SAME `createPaperTradeAdapter` engine (5.4) over ordered historical
+  `BacktestTick`s instead of a live feed — deterministic (ids/timestamps from the ticks),
+  marks every tick so the equity curve spans the window, optional one-shot `persistTo`.
+  `loadBacktestTicks(mint, db)` reconstructs ticks from recorded `token_history` (prices) +
+  latest snapshot (static fields) + recorded `signals` (acted on at the next observation).
+  Added `getTokenSnapshot` storage getter. Feed recorded snapshots (Phase 2.2) through the *same* decision
   logic + `FillModel` to see what would have happened over a past window — identical code
   path to 5.4, historical data instead of live.
   **AC:** replaying a recorded period yields a deterministic `SimAccount` result + equity

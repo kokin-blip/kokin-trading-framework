@@ -3,7 +3,7 @@ import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import Database from 'better-sqlite3';
 import { migrations as defaultMigrations, type Migration } from './migrations';
-import type { TokenSnapshot, RiskReport } from '../types';
+import type { TokenSnapshot, RiskReport, TokenProgram, TokenSource } from '../types';
 import type { Signal } from '../types/signal';
 import type { Trade } from '../types/trade';
 import type { SimAccount, SimPosition, SimMode, EquityPoint } from '../types/simulation';
@@ -368,6 +368,54 @@ export function loadSimAccount(id: string, db: Db): SimAccount | null {
     unrealizedPnlSol: row.unrealized_pnl_sol,
     trades,
     equityCurve,
+  };
+}
+
+/** Reconstruct the latest persisted {@link TokenSnapshot} for a mint, or `null`. */
+export function getTokenSnapshot(mint: string, db: Db): TokenSnapshot | null {
+  const r = db
+    .prepare(
+      `SELECT mint, name, symbol, created_at, observed_at, price_sol, market_cap_sol,
+              liquidity_sol, total_supply, deployer_wallet, mint_authority,
+              freeze_authority, token_program, risky_extensions, source
+       FROM tokens WHERE mint = ?`,
+    )
+    .get(mint) as
+    | {
+        mint: string;
+        name: string;
+        symbol: string;
+        created_at: number;
+        observed_at: number;
+        price_sol: number | null;
+        market_cap_sol: number | null;
+        liquidity_sol: number | null;
+        total_supply: string;
+        deployer_wallet: string | null;
+        mint_authority: string | null;
+        freeze_authority: string | null;
+        token_program: string | null;
+        risky_extensions: string | null;
+        source: string;
+      }
+    | undefined;
+  if (r === undefined) return null;
+  return {
+    mint: r.mint,
+    name: r.name,
+    symbol: r.symbol,
+    createdAt: r.created_at,
+    observedAt: r.observed_at,
+    priceSol: r.price_sol,
+    marketCapSol: r.market_cap_sol,
+    liquiditySol: r.liquidity_sol,
+    totalSupply: r.total_supply,
+    deployerWallet: r.deployer_wallet,
+    mintAuthority: r.mint_authority,
+    freezeAuthority: r.freeze_authority,
+    tokenProgram: (r.token_program ?? 'token') as TokenProgram,
+    riskyExtensions: r.risky_extensions ? (JSON.parse(r.risky_extensions) as string[]) : [],
+    source: r.source as TokenSource,
   };
 }
 
