@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { RiskBadge } from './RiskBadge';
 import { RiskChecks } from './RiskChecks';
@@ -40,14 +40,14 @@ function truncate(s: string, n = 12): string {
   return s.length > n * 2 + 3 ? `${s.slice(0, n)}…${s.slice(-6)}` : s;
 }
 
-export function AnalyzePanel() {
-  const [mint, setMint] = useState('');
+export function AnalyzePanel({ initialMint }: { initialMint?: string }) {
+  const [mint, setMint] = useState(initialMint ?? '');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<AnalyzeResult | null>(null);
 
-  async function handleAnalyze() {
-    const m = mint.trim();
+  async function runAnalyze(target: string) {
+    const m = target.trim();
     if (!m) return;
     setLoading(true);
     setError(null);
@@ -61,6 +61,18 @@ export function AnalyzePanel() {
       setLoading(false);
     }
   }
+
+  function handleAnalyze() {
+    void runAnalyze(mint);
+  }
+
+  // Auto-run when deep-linked from the dashboard with a mint to vet.
+  useEffect(() => {
+    if (initialMint && initialMint.trim()) {
+      setMint(initialMint);
+      void runAnalyze(initialMint);
+    }
+  }, [initialMint]);
 
   const { snapshot: s, report: r } = result ?? {};
 

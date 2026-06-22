@@ -13,3 +13,4 @@ export type { SignalType, Signal } from './signal';
 export type { TradeMode, TradeSide, TradeStatus, Trade, OrderRequest, Relay, SubmissionPlan } from './trade';
 export type { ExitTrigger, ExitRung, ExitPlan } from './exit';
 export type { FillModel, SimMode, SimPosition, EquityPoint, SimAccount } from './simulation';
+export type { WalletCategory, TrackedWallet, WalletTradeSide, WalletHit } from './wallet';

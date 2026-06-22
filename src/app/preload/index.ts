@@ -1,5 +1,11 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import { IPC, type PumpDeckAPI, type AppPipelineEvent, type FeedStatus } from '../ipc-types';
+import {
+  IPC,
+  type PumpDeckAPI,
+  type AppPipelineEvent,
+  type FeedStatus,
+  type WalletHit,
+} from '../ipc-types';
 
 const api: PumpDeckAPI = {
   analyze: (mint) => ipcRenderer.invoke(IPC.ANALYZE, mint) as ReturnType<PumpDeckAPI['analyze']>,
@@ -33,6 +39,24 @@ const api: PumpDeckAPI = {
     const listener = (_: Electron.IpcRendererEvent, status: FeedStatus) => cb(status);
     ipcRenderer.on(IPC.FEED_STATUS, listener);
     return () => { ipcRenderer.removeListener(IPC.FEED_STATUS, listener); };
+  },
+
+  listTrackedWallets: () =>
+    ipcRenderer.invoke(IPC.WALLET_LIST) as ReturnType<PumpDeckAPI['listTrackedWallets']>,
+
+  addTrackedWallet: (input) =>
+    ipcRenderer.invoke(IPC.WALLET_ADD, input) as ReturnType<PumpDeckAPI['addTrackedWallet']>,
+
+  removeTrackedWallet: (address) =>
+    ipcRenderer.invoke(IPC.WALLET_REMOVE, address) as Promise<void>,
+
+  getWalletHits: (limit) =>
+    ipcRenderer.invoke(IPC.WALLET_HITS, limit) as ReturnType<PumpDeckAPI['getWalletHits']>,
+
+  onWalletHit: (cb) => {
+    const listener = (_: Electron.IpcRendererEvent, hit: WalletHit) => cb(hit);
+    ipcRenderer.on(IPC.WALLET_HIT, listener);
+    return () => { ipcRenderer.removeListener(IPC.WALLET_HIT, listener); };
   },
 };
 

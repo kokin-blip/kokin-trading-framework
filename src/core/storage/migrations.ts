@@ -174,4 +174,43 @@ export const migrations: Migration[] = [
       `);
     },
   },
+  {
+    version: 6,
+    name: 'tracked_wallets',
+    // The "famous person" watchlist and the trades those wallets make. Mirrors
+    // the TrackedWallet / WalletHit source-of-truth types (CLAUDE.md §5). Hits
+    // denormalize the wallet label so a recorded hit renders correctly even
+    // after the wallet is relabeled or removed.
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS tracked_wallets (
+          address   TEXT PRIMARY KEY,
+          label     TEXT NOT NULL,
+          category  TEXT NOT NULL,
+          twitter   TEXT,
+          notes     TEXT,
+          added_at  INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS wallet_hits (
+          id             TEXT PRIMARY KEY,
+          address        TEXT NOT NULL,
+          label          TEXT NOT NULL,
+          mint           TEXT NOT NULL,
+          token_name     TEXT,
+          token_symbol   TEXT,
+          side           TEXT NOT NULL,
+          amount_sol     REAL NOT NULL,
+          token_amount   REAL,
+          market_cap_sol REAL,
+          tx_signature   TEXT,
+          at             INTEGER NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_wallet_hits_at ON wallet_hits (at);
+        CREATE INDEX IF NOT EXISTS idx_wallet_hits_address ON wallet_hits (address);
+        CREATE INDEX IF NOT EXISTS idx_wallet_hits_mint ON wallet_hits (mint);
+      `);
+    },
+  },
 ];

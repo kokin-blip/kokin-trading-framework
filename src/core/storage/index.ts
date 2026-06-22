@@ -7,6 +7,7 @@ import type { TokenSnapshot, RiskReport, TokenProgram, TokenSource } from '../ty
 import type { Signal } from '../types/signal';
 import type { Trade } from '../types/trade';
 import type { SimAccount, SimPosition, SimMode, EquityPoint } from '../types/simulation';
+import type { TrackedWallet, WalletCategory, WalletHit, WalletTradeSide } from '../types/wallet';
 
 export type { Migration } from './migrations';
 export { migrations } from './migrations';
@@ -417,6 +418,128 @@ export function getTokenSnapshot(mint: string, db: Db): TokenSnapshot | null {
     riskyExtensions: r.risky_extensions ? (JSON.parse(r.risky_extensions) as string[]) : [],
     source: r.source as TokenSource,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Tracked wallets ("famous person" watchlist) — migration 6
+// ---------------------------------------------------------------------------
+
+/**
+ * Insert or update a {@link TrackedWallet}. Keyed on `address`; on conflict the
+ * label/category/twitter/notes are refreshed but the original `added_at` is
+ * preserved.
+ */
+export function upsertTrackedWallet(wallet: TrackedWallet, db: Db): void {
+  db.prepare(`
+    INSERT INTO tracked_wallets (address, label, category, twitter, notes, added_at)
+    VALUES (@address, @label, @category, @twitter, @notes, @added_at)
+    ON CONFLICT (address) DO UPDATE SET
+      label    = excluded.label,
+      category = excluded.category,
+      twitter  = excluded.twitter,
+      notes    = excluded.notes
+  `).run({
+    address: wallet.address,
+    label: wallet.label,
+    category: wallet.category,
+    twitter: wallet.twitter,
+    notes: wallet.notes,
+    added_at: wallet.addedAt,
+  });
+}
+
+/** Every tracked wallet, newest-added first. */
+export function listTrackedWallets(db: Db): TrackedWallet[] {
+  const rows = db
+    .prepare(
+      `SELECT address, label, category, twitter, notes, added_at
+       FROM tracked_wallets ORDER BY added_at DESC`,
+    )
+    .all() as {
+    address: string;
+    label: string;
+    category: string;
+    twitter: string | null;
+    notes: string | null;
+    added_at: number;
+  }[];
+
+  return rows.map((r) => ({
+    address: r.address,
+    label: r.label,
+    category: r.category as WalletCategory,
+    twitter: r.twitter,
+    notes: r.notes,
+    addedAt: r.added_at,
+  }));
+}
+
+/** Remove a tracked wallet by address. Recorded hits are left intact (history). */
+export function removeTrackedWallet(address: string, db: Db): void {
+  db.prepare('DELETE FROM tracked_wallets WHERE address = ?').run(address);
+}
+
+/** Persist one {@link WalletHit}. Idempotent on its id. */
+export function insertWalletHit(hit: WalletHit, db: Db): void {
+  db.prepare(`
+    INSERT OR IGNORE INTO wallet_hits
+      (id, address, label, mint, token_name, token_symbol, side, amount_sol,
+       token_amount, market_cap_sol, tx_signature, at)
+    VALUES (@id, @address, @label, @mint, @token_name, @token_symbol, @side,
+       @amount_sol, @token_amount, @market_cap_sol, @tx_signature, @at)
+  `).run({
+    id: hit.id,
+    address: hit.address,
+    label: hit.label,
+    mint: hit.mint,
+    token_name: hit.tokenName,
+    token_symbol: hit.tokenSymbol,
+    side: hit.side,
+    amount_sol: hit.amountSol,
+    token_amount: hit.tokenAmount,
+    market_cap_sol: hit.marketCapSol,
+    tx_signature: hit.txSignature,
+    at: hit.at,
+  });
+}
+
+/** The most-recent `limit` wallet hits, newest-first. */
+export function getRecentWalletHits(db: Db, limit = 100): WalletHit[] {
+  const rows = db
+    .prepare(
+      `SELECT id, address, label, mint, token_name, token_symbol, side, amount_sol,
+              token_amount, market_cap_sol, tx_signature, at
+       FROM wallet_hits ORDER BY at DESC LIMIT ?`,
+    )
+    .all(limit) as {
+    id: string;
+    address: string;
+    label: string;
+    mint: string;
+    token_name: string | null;
+    token_symbol: string | null;
+    side: string;
+    amount_sol: number;
+    token_amount: number | null;
+    market_cap_sol: number | null;
+    tx_signature: string | null;
+    at: number;
+  }[];
+
+  return rows.map((r) => ({
+    id: r.id,
+    address: r.address,
+    label: r.label,
+    mint: r.mint,
+    tokenName: r.token_name,
+    tokenSymbol: r.token_symbol,
+    side: r.side as WalletTradeSide,
+    amountSol: r.amount_sol,
+    tokenAmount: r.token_amount,
+    marketCapSol: r.market_cap_sol,
+    txSignature: r.tx_signature,
+    at: r.at,
+  }));
 }
 
 /** Fetch up to `limit` most-recent history points for a mint, oldest-first. */

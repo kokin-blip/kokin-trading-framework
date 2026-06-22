@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { DashboardPanel } from './components/DashboardPanel';
 import { AnalyzePanel } from './components/AnalyzePanel';
 import { FeedPanel } from './components/FeedPanel';
 import { SettingsPanel } from './components/SettingsPanel';
 
-type Tab = 'analyze' | 'feed' | 'charts' | 'settings';
+type Tab = 'home' | 'analyze' | 'feed' | 'charts' | 'settings';
 
-const ORDER: Tab[] = ['analyze', 'feed', 'charts', 'settings'];
+const ORDER: Tab[] = ['home', 'analyze', 'feed', 'charts', 'settings'];
 
 /** Ultra-light 1.6px line icons (no thick Lucide / emoji). */
 function Icon({ id }: { id: Tab }) {
@@ -20,6 +21,15 @@ function Icon({ id }: { id: Tab }) {
     strokeLinecap: 'round' as const,
     strokeLinejoin: 'round' as const,
   };
+  if (id === 'home')
+    return (
+      <svg {...common}>
+        <rect x="3" y="3" width="7.5" height="9" rx="1.4" />
+        <rect x="13.5" y="3" width="7.5" height="5.5" rx="1.4" />
+        <rect x="13.5" y="12" width="7.5" height="9" rx="1.4" />
+        <rect x="3" y="15.5" width="7.5" height="5.5" rx="1.4" />
+      </svg>
+    );
   if (id === 'analyze')
     return (
       <svg {...common}>
@@ -42,6 +52,7 @@ function Icon({ id }: { id: Tab }) {
 }
 
 const TABS: { id: Tab; label: string }[] = [
+  { id: 'home', label: 'Dashboard' },
   { id: 'analyze', label: 'Analyze' },
   { id: 'feed', label: 'Live Feed' },
   { id: 'charts', label: 'Charts' },
@@ -80,14 +91,23 @@ function Logo() {
 }
 
 export function App() {
-  const [tab, setTab] = useState<Tab>('analyze');
+  const [tab, setTab] = useState<Tab>('home');
   const [prevIdx, setPrevIdx] = useState(0);
+  const [analyzeMint, setAnalyzeMint] = useState<string | undefined>(undefined);
   const tabIdx = ORDER.indexOf(tab);
   const direction = tabIdx > prevIdx ? 1 : -1;
 
   function switchTab(next: Tab) {
     setPrevIdx(tabIdx);
     setTab(next);
+  }
+
+  // Deep-link from the dashboard: seed the Analyze tab with a mint and jump to it.
+  // AnimatePresence remounts AnalyzePanel on the tab switch, so its initialMint
+  // effect fires and auto-runs the report.
+  function analyzeFromDashboard(mint: string) {
+    setAnalyzeMint(mint);
+    switchTab('analyze');
   }
 
   return (
@@ -232,7 +252,8 @@ export function App() {
             exit="exit"
             style={{ height: '100%', overflow: 'auto', padding: '2rem 1.5rem' }}
           >
-            {tab === 'analyze' && <AnalyzePanel />}
+            {tab === 'home' && <DashboardPanel onAnalyze={analyzeFromDashboard} />}
+            {tab === 'analyze' && <AnalyzePanel initialMint={analyzeMint} />}
             {tab === 'feed' && <FeedPanel />}
             {tab === 'charts' && <ChartsEmpty />}
             {tab === 'settings' && <SettingsPanel />}

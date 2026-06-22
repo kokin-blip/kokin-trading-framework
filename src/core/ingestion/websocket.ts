@@ -40,7 +40,14 @@ export interface TokenFeedEvent {
   receivedAt: number;
 }
 
-/** The public interface every feed adapter must implement. */
+/**
+ * The public interface every feed adapter must implement.
+ *
+ * Scope note: this feed only carries PumpPortal's free `subscribeNewToken`
+ * stream. Tracked-wallet trades are NOT sourced here — PumpPortal's
+ * `subscribeAccountTrade` now requires a funded paid key (CLAUDE.md §1A), so
+ * that lives in the on-chain {@link createRpcWalletWatcher} instead.
+ */
 export interface TokenFeed {
   /** Open the connection and begin emitting events. Idempotent if already connected. */
   start(): void;
@@ -125,6 +132,9 @@ export function createPumpPortalFeed(options: PumpPortalFeedOptions): TokenFeed 
       } catch {
         return;
       }
+      if (typeof payload !== 'object' || payload === null) return;
+
+      // New-token events (subscribeNewToken).
       if (!isNewTokenEvent(payload)) return;
       const mint = payload.mint;
       if (!mint) return;
@@ -190,7 +200,11 @@ export function createPumpPortalFeed(options: PumpPortalFeedOptions): TokenFeed 
     });
   }
 
-  return { start, stop, status: () => _status };
+  return {
+    start,
+    stop,
+    status: () => _status,
+  };
 }
 
 // ---------------------------------------------------------------------------

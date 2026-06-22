@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { motion } from 'framer-motion';
 import { COLORWAYS, applyTheme, saveTheme, loadTheme, swatchGradient } from '../theme';
+import { ApiUsage } from './ApiUsage';
 
 const SPRING = [0.32, 0.72, 0, 1] as const;
 
@@ -41,7 +42,6 @@ const CATEGORIES: CategoryDef[] = [
   {
     id: 'network',
     label: 'Network',
-    soon: true,
     icon: <svg {...ICON}><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c2.5 2.5 2.5 15 0 18M12 3c-2.5 2.5-2.5 15 0 18" /></svg>,
   },
   {
@@ -199,6 +199,7 @@ export function SettingsPanel() {
           animate={{ opacity: 1, y: 0, transition: { duration: 0.26, ease: SPRING } }}
         >
           {category === 'customize' && <CustomizeContent />}
+          {category === 'network' && <ApiUsage />}
         </motion.div>
       </div>
     </div>
