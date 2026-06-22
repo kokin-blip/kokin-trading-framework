@@ -7,6 +7,7 @@ import {
   equitySol,
   costBasisSol,
   simInvariantDrift,
+  summarizeSimAccount,
 } from '../src/core/simulation';
 import type { FillResult } from '../src/core/execution';
 import type { Trade } from '../src/core/types/trade';
@@ -165,6 +166,50 @@ describe('mark-to-market & equity', () => {
     a = appendEquityPoint(a, 2);
     expect(a.equityCurve).toHaveLength(2);
     expect(a.equityCurve[0]?.equitySol).toBe(10);
+  });
+});
+
+describe('summarizeSimAccount', () => {
+  it('reports a flat, untraded account with zeroed P&L and no trades', () => {
+    const s = summarizeSimAccount(account(), 1_700_000_000_000);
+    expect(s.id).toBe('acct-1');
+    expect(s.mode).toBe('forward');
+    expect(s.equitySol).toBe(10);
+    expect(s.totalPnlSol).toBe(0);
+    expect(s.pnlPct).toBe(0);
+    expect(s.openPositions).toBe(0);
+    expect(s.filledTrades).toBe(0);
+    expect(s.lastTradeAt).toBeNull();
+    expect(s.recentTrades).toEqual([]);
+  });
+
+  it('counts only filled trades and splits buys/sells, newest-first recents', () => {
+    let a = account();
+    a = applyFill(a, buyFill({ feeSol: 0.01 }), trade('buy', { createdAt: 100 }), DECIMALS);
+    // A failed order is logged but moves no money and must not count.
+    a = applyFill(
+      a,
+      { status: 'failed', side: 'buy', tokenAmount: '0', notionalSol: 0, avgPriceSol: 0, priceImpactPct: 0, feeSol: 0, cashFlowSol: 0, reason: 'thin' },
+      trade('buy', { status: 'failed', createdAt: 200 }),
+      DECIMALS,
+    );
+    a = applyFill(a, sellFill({ notionalSol: 1.5, feeSol: 0.01 }), trade('sell', { createdAt: 300 }), DECIMALS);
+    const s = summarizeSimAccount(a, 1_700_000_000_000, 2);
+    expect(s.filledTrades).toBe(2);
+    expect(s.buyCount).toBe(1);
+    expect(s.sellCount).toBe(1);
+    expect(s.lastTradeAt).toBe(300); // last trade overall, even though it was the sell
+    expect(s.recentTrades).toHaveLength(2); // capped; failed order excluded
+    expect(s.recentTrades[0]?.side).toBe('sell'); // newest filled first
+  });
+
+  it('derives pnlPct from the starting balance', () => {
+    let a = applyFill(account(), buyFill(), trade('buy'), DECIMALS);
+    a = markToMarket(a, { [MINT]: 0.002 }); // +1 SOL unrealized on 1000 tokens
+    const s = summarizeSimAccount(a);
+    expect(s.totalPnlSol).toBeCloseTo(1, 9);
+    expect(s.pnlPct).toBeCloseTo(10, 9); // 1 SOL on a 10 SOL book
+    expect(s.openPositions).toBe(1);
   });
 });
 

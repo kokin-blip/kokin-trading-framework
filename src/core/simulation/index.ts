@@ -26,7 +26,7 @@
  */
 
 import type { Trade } from '../types/trade';
-import type { SimAccount, SimMode, EquityPoint } from '../types/simulation';
+import type { SimAccount, SimMode, EquityPoint, SimSummary } from '../types/simulation';
 import type { FillResult } from '../execution/fill';
 
 /** Absolute SOL tolerance for the fund invariant (float accumulation slack). */
@@ -168,4 +168,37 @@ export function markToMarket(account: SimAccount, marks: Record<string, number>)
 export function appendEquityPoint(account: SimAccount, t: number): SimAccount {
   const point: EquityPoint = { t, equitySol: equitySol(account) };
   return { ...account, equityCurve: [...account.equityCurve, point] };
+}
+
+/**
+ * Project a {@link SimAccount} into the compact {@link SimSummary} the UI shows.
+ * Pure and derived — counts only `filled` trades (a `failed` order moved no
+ * money) and returns the most recent `recentLimit` of them newest-first.
+ */
+export function summarizeSimAccount(
+  account: SimAccount,
+  now = Date.now(),
+  recentLimit = 6,
+): SimSummary {
+  const filled = account.trades.filter((t) => t.status === 'filled');
+  const totalPnlSol = account.realizedPnlSol + account.unrealizedPnlSol;
+  const recentTrades = [...filled].reverse().slice(0, recentLimit);
+  return {
+    id: account.id,
+    mode: account.mode,
+    startingBalanceSol: account.startingBalanceSol,
+    cashSol: account.cashSol,
+    equitySol: equitySol(account),
+    realizedPnlSol: account.realizedPnlSol,
+    unrealizedPnlSol: account.unrealizedPnlSol,
+    totalPnlSol,
+    pnlPct: account.startingBalanceSol > 0 ? (totalPnlSol / account.startingBalanceSol) * 100 : 0,
+    openPositions: account.positions.length,
+    filledTrades: filled.length,
+    buyCount: filled.filter((t) => t.side === 'buy').length,
+    sellCount: filled.filter((t) => t.side === 'sell').length,
+    lastTradeAt: account.trades.length > 0 ? (account.trades[account.trades.length - 1]?.createdAt ?? null) : null,
+    recentTrades,
+    updatedAt: now,
+  };
 }

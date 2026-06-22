@@ -7,6 +7,8 @@ import type {
   TrackedWallet,
   WalletHit,
   WalletCategory,
+  CuratedWallet,
+  SimSummary,
 } from '../../../ipc-types';
 
 // ---------------------------------------------------------------------------
@@ -161,15 +163,92 @@ function HitRow({
 }
 
 // ---------------------------------------------------------------------------
+// Curated suggestions — one-click leads for the politician/public-figure layer
+// ---------------------------------------------------------------------------
+
+function CuratedSuggestions({
+  curated,
+  wallets,
+  onAdd,
+}: {
+  curated: CuratedWallet[];
+  wallets: TrackedWallet[];
+  onAdd: (input: { address: string; label: string; category: WalletCategory; twitter: string }) => Promise<string | null>;
+}) {
+  const tracked = useMemo(() => new Set(wallets.map((w) => w.address)), [wallets]);
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between' }}>
+        <span className="eyebrow">Suggested · Politicians</span>
+      </div>
+      <p style={{ margin: 0, fontSize: '0.7rem', color: 'var(--text-dim)', lineHeight: 1.45 }}>
+        Public-figure crypto entities. Politicians don&apos;t disclose Solana wallets, so these are
+        leads — open the source to find and confirm an address before tracking.
+      </p>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+        {curated.map((c) => {
+          const dotColor = CATEGORY_META[c.category].color;
+          const alreadyTracked = c.address !== null && tracked.has(c.address);
+          return (
+            <div
+              key={c.label}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.6rem',
+                padding: '0.5rem 0.6rem',
+                borderRadius: '0.7rem',
+                background: 'var(--surface-2)',
+                border: '1px solid var(--border)',
+              }}
+            >
+              <span style={{ width: 6, height: 6, borderRadius: '50%', background: dotColor, flexShrink: 0 }} />
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--text)' }}>{c.label}</div>
+                <div style={{ fontSize: '0.68rem', color: 'var(--text-dim)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {c.note}
+                </div>
+              </div>
+              {c.address !== null ? (
+                <button
+                  className="btn-ghost"
+                  style={{ padding: '0.3rem 0.6rem', fontSize: '0.7rem', flexShrink: 0 }}
+                  disabled={alreadyTracked}
+                  onClick={() => {
+                    void onAdd({ address: c.address as string, label: c.label, category: c.category, twitter: c.twitter ?? '' });
+                  }}
+                >
+                  {alreadyTracked ? 'Tracking' : 'Track'}
+                </button>
+              ) : (
+                <button
+                  className="btn-ghost"
+                  style={{ padding: '0.3rem 0.6rem', fontSize: '0.7rem', flexShrink: 0 }}
+                  onClick={() => { window.open(c.source, '_blank'); }}
+                >
+                  Find ↗
+                </button>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Wallet manager (add / remove tracked wallets)
 // ---------------------------------------------------------------------------
 
 function WalletManager({
   wallets,
+  curated,
   onAdd,
   onRemove,
 }: {
   wallets: TrackedWallet[];
+  curated: CuratedWallet[];
   onAdd: (input: { address: string; label: string; category: WalletCategory; twitter: string }) => Promise<string | null>;
   onRemove: (address: string) => void;
 }) {
@@ -231,7 +310,7 @@ function WalletManager({
               outline: 'none',
             }}
           >
-            {CATEGORY_ORDER.filter((c) => c !== 'politician').map((c) => (
+            {CATEGORY_ORDER.map((c) => (
               <option key={c} value={c}>{CATEGORY_META[c].label}</option>
             ))}
           </select>
@@ -251,6 +330,11 @@ function WalletManager({
           <p style={{ margin: 0, color: 'var(--tier-high)', fontSize: '0.75rem' }}>{error}</p>
         )}
       </div>
+
+      {/* Curated suggestions — the politician / public-figure starter list */}
+      {curated.length > 0 && (
+        <CuratedSuggestions curated={curated} wallets={wallets} onAdd={onAdd} />
+      )}
 
       {/* Current watchlist */}
       {wallets.length > 0 && (
@@ -296,6 +380,79 @@ function WalletManager({
 }
 
 // ---------------------------------------------------------------------------
+// Paper-trading P&L card
+// ---------------------------------------------------------------------------
+
+function signedSol(n: number): string {
+  return `${n >= 0 ? '+' : '−'}${Math.abs(n).toFixed(3)}`;
+}
+
+function PaperCard({ summary }: { summary: SimSummary | null }) {
+  const hasTraded = summary !== null && summary.filledTrades > 0;
+  const up = (summary?.totalPnlSol ?? 0) >= 0;
+  const pnlColor = !hasTraded ? 'var(--text)' : up ? 'var(--tier-low)' : 'var(--tier-high)';
+
+  return (
+    <div className="glass-card" style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.875rem' }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        <h3 className="section-title">Paper P&amp;L</h3>
+        <span
+          style={{
+            fontSize: '0.6rem',
+            fontWeight: 700,
+            letterSpacing: '0.06em',
+            textTransform: 'uppercase',
+            color: '#fbbf24',
+            background: 'rgba(251,191,36,0.10)',
+            border: '1px solid rgba(251,191,36,0.30)',
+            borderRadius: '0.4rem',
+            padding: '0.15rem 0.4rem',
+          }}
+        >
+          Simulated
+        </span>
+      </div>
+
+      {!hasTraded ? (
+        <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--text-dim)', lineHeight: 1.5 }}>
+          No paper trades yet. Start the Live Feed — the strategy trades a virtual{' '}
+          {summary ? summary.startingBalanceSol : 10} SOL book so you can see how much it would have won, with nothing at risk.
+        </p>
+      ) : (
+        <>
+          <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.6rem' }}>
+            <span style={{ fontSize: '1.6rem', fontWeight: 700, letterSpacing: '-0.02em', color: pnlColor, lineHeight: 1 }}>
+              {signedSol(summary.totalPnlSol)} SOL
+            </span>
+            <span style={{ fontSize: '0.85rem', fontWeight: 600, color: pnlColor }}>
+              {summary.pnlPct >= 0 ? '+' : '−'}{Math.abs(summary.pnlPct).toFixed(1)}%
+            </span>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '0.5rem 1rem' }}>
+            <MiniStat label="Equity" value={`${summary.equitySol.toFixed(3)} SOL`} />
+            <MiniStat label="Cash" value={`${summary.cashSol.toFixed(3)} SOL`} />
+            <MiniStat label="Realized" value={`${signedSol(summary.realizedPnlSol)} SOL`} />
+            <MiniStat label="Unrealized" value={`${signedSol(summary.unrealizedPnlSol)} SOL`} />
+            <MiniStat label="Open positions" value={String(summary.openPositions)} />
+            <MiniStat label="Trades" value={`${summary.filledTrades} (${summary.buyCount}B/${summary.sellCount}S)`} />
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function MiniStat({ label, value }: { label: string; value: string }) {
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.1rem' }}>
+      <span style={{ fontSize: '0.62rem', textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--text-dim)' }}>{label}</span>
+      <span style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text)' }}>{value}</span>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Dashboard
 // ---------------------------------------------------------------------------
 
@@ -305,6 +462,9 @@ export function DashboardPanel({ onAnalyze }: { onAnalyze: (mint: string) => voi
   const [wallets, setWallets] = useState<TrackedWallet[]>([]);
   const [hits, setHits] = useState<WalletHit[]>([]);
   const [showManager, setShowManager] = useState(false);
+  const [curated, setCurated] = useState<CuratedWallet[]>([]);
+  const [paper, setPaper] = useState<SimSummary | null>(null);
+  const [lens, setLens] = useState<'all' | 'politician'>('all');
 
   const refreshWallets = useCallback(async () => {
     setWallets(await window.pumpdeck.listTrackedWallets());
@@ -314,6 +474,8 @@ export function DashboardPanel({ onAnalyze }: { onAnalyze: (mint: string) => voi
     void window.pumpdeck.getRecentEvents(200).then(setEvents);
     void window.pumpdeck.getFeedStatus().then(setStatus);
     void window.pumpdeck.getWalletHits(60).then(setHits);
+    void window.pumpdeck.getCuratedWallets().then(setCurated);
+    void window.pumpdeck.getPaperSummary().then(setPaper);
     void refreshWallets();
 
     const unsubEvent = window.pumpdeck.onFeedEvent((event) => {
@@ -323,7 +485,8 @@ export function DashboardPanel({ onAnalyze }: { onAnalyze: (mint: string) => voi
     const unsubHit = window.pumpdeck.onWalletHit((hit) => {
       setHits((prev) => [hit, ...prev].slice(0, 60));
     });
-    return () => { unsubEvent(); unsubStatus(); unsubHit(); };
+    const unsubPaper = window.pumpdeck.onPaperUpdate(setPaper);
+    return () => { unsubEvent(); unsubStatus(); unsubHit(); unsubPaper(); };
   }, [refreshWallets]);
 
   const categoryByAddress = useMemo(() => {
@@ -331,6 +494,19 @@ export function DashboardPanel({ onAnalyze }: { onAnalyze: (mint: string) => voi
     for (const w of wallets) m.set(w.address, w.category);
     return m;
   }, [wallets]);
+
+  const politicianCount = useMemo(
+    () => wallets.filter((w) => w.category === 'politician').length,
+    [wallets],
+  );
+
+  const visibleHits = useMemo(
+    () =>
+      lens === 'politician'
+        ? hits.filter((h) => categoryByAddress.get(h.address) === 'politician')
+        : hits,
+    [hits, lens, categoryByAddress],
+  );
 
   // Fresh, lower-risk launches — the "worth a look" column.
   const movers = useMemo(
@@ -385,15 +561,44 @@ export function DashboardPanel({ onAnalyze }: { onAnalyze: (mint: string) => voi
       <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: '1.25rem', alignItems: 'start' }}>
         {/* ── Tracked wallets ── */}
         <div className="glass-card" style={{ padding: '1.5rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
             <h3 className="section-title">Tracked Wallets · Live</h3>
-            <button
-              className="btn-ghost"
-              style={{ padding: '0.35rem 0.7rem', fontSize: '0.7rem' }}
-              onClick={() => { setShowManager((v) => !v); }}
-            >
-              {showManager ? 'Done' : 'Manage'}
-            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+              {/* Politicians lens — only worth showing once politicians are tracked */}
+              {politicianCount > 0 && (
+                <div style={{ display: 'flex', gap: '0.125rem', padding: '0.15rem', borderRadius: '0.6rem', background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+                  {(['all', 'politician'] as const).map((l) => {
+                    const active = lens === l;
+                    return (
+                      <button
+                        key={l}
+                        onClick={() => { setLens(l); }}
+                        style={{
+                          background: active ? 'var(--accent-soft)' : 'transparent',
+                          border: active ? '1px solid var(--border-bright)' : '1px solid transparent',
+                          color: active ? 'var(--accent)' : 'var(--text-muted)',
+                          borderRadius: '0.45rem',
+                          padding: '0.2rem 0.5rem',
+                          fontSize: '0.66rem',
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                          fontFamily: 'inherit',
+                        }}
+                      >
+                        {l === 'all' ? 'All' : `Politicians · ${politicianCount}`}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              <button
+                className="btn-ghost"
+                style={{ padding: '0.35rem 0.7rem', fontSize: '0.7rem' }}
+                onClick={() => { setShowManager((v) => !v); }}
+              >
+                {showManager ? 'Done' : 'Manage'}
+              </button>
+            </div>
           </div>
 
           <AnimatePresence initial={false}>
@@ -404,13 +609,13 @@ export function DashboardPanel({ onAnalyze }: { onAnalyze: (mint: string) => voi
                 exit={{ opacity: 0, height: 0 }}
                 style={{ overflow: 'hidden' }}
               >
-                <WalletManager wallets={wallets} onAdd={handleAdd} onRemove={(a) => void handleRemove(a)} />
+                <WalletManager wallets={wallets} curated={curated} onAdd={handleAdd} onRemove={(a) => void handleRemove(a)} />
               </motion.div>
             )}
           </AnimatePresence>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', minHeight: 120 }}>
-            {hits.length === 0 ? (
+            {visibleHits.length === 0 ? (
               <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '0.6rem', padding: '2.5rem 1rem', textAlign: 'center', color: 'var(--text-dim)' }}>
                 <span style={{ fontSize: '0.8125rem', color: 'var(--text-muted)' }}>
                   {wallets.length === 0 ? 'No wallets tracked yet.' : 'Watching — no trades from your wallets yet.'}
@@ -428,7 +633,7 @@ export function DashboardPanel({ onAnalyze }: { onAnalyze: (mint: string) => voi
               </div>
             ) : (
               <AnimatePresence initial={false}>
-                {hits.map((hit) => (
+                {visibleHits.map((hit) => (
                   <HitRow
                     key={hit.id}
                     hit={hit}
@@ -443,6 +648,9 @@ export function DashboardPanel({ onAnalyze }: { onAnalyze: (mint: string) => voi
 
         {/* ── Right column ── */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+          {/* Paper-trading P&L */}
+          <PaperCard summary={paper} />
+
           {/* Quick analyze */}
           <div className="glass-card" style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
             <h3 className="section-title">Vet a Mint</h3>

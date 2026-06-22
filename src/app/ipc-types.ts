@@ -2,10 +2,29 @@ import type { TokenSnapshot, RiskReport } from '../core/types';
 import type { Signal } from '../core/types/signal';
 import type { DeployerProfile } from '../core/types/deployer';
 import type { TrackedWallet, WalletHit, WalletCategory } from '../core/types/wallet';
+import type { SimSummary } from '../core/types/simulation';
+import type { CuratedWallet } from '../core/wallets';
 import type { FeedStatus } from '../core/ingestion/websocket';
 import type { TokenHistoryPoint } from '../core/storage';
 
-export type { FeedStatus, TokenHistoryPoint, Signal, TrackedWallet, WalletHit, WalletCategory };
+export type {
+  FeedStatus,
+  TokenHistoryPoint,
+  Signal,
+  TrackedWallet,
+  WalletHit,
+  WalletCategory,
+  SimSummary,
+  CuratedWallet,
+};
+
+/**
+ * Active execution mode, surfaced as a persistent header indicator so it is
+ * always unambiguous whether trades are simulated or real. Live trading
+ * (BUILD_PLAN 5.8) is not enabled yet, so this is `'paper'` today — the
+ * indicator is wired now so it flips correctly the moment live is opted into.
+ */
+export type ExecutionMode = 'paper' | 'live';
 
 // ---------------------------------------------------------------------------
 // IPC channel constants — shared between main, preload, and renderer
@@ -27,6 +46,10 @@ export const IPC = {
   WALLET_REMOVE: 'pumpdeck:wallet:remove',
   WALLET_HITS: 'pumpdeck:wallet:hits',
   WALLET_HIT: 'pumpdeck:wallet:hit',
+  WALLET_CURATED: 'pumpdeck:wallet:curated',
+  PAPER_SUMMARY: 'pumpdeck:paper:summary',
+  PAPER_UPDATE: 'pumpdeck:paper:update',
+  EXEC_MODE: 'pumpdeck:exec:mode',
 } as const;
 
 // ---------------------------------------------------------------------------
@@ -116,6 +139,13 @@ export interface PumpDeckAPI {
   removeTrackedWallet(address: string): Promise<void>;
   getWalletHits(limit?: number): Promise<WalletHit[]>;
   onWalletHit(cb: (hit: WalletHit) => void): () => void;
+  /** Suggested wallets to track (the politician/public-figure starter list). */
+  getCuratedWallets(): Promise<CuratedWallet[]>;
+  // Paper-trading portfolio (the shared "paper-live" SimAccount)
+  getPaperSummary(): Promise<SimSummary | null>;
+  onPaperUpdate(cb: (summary: SimSummary) => void): () => void;
+  /** Whether execution is simulated ('paper') or real ('live'). */
+  getExecutionMode(): Promise<ExecutionMode>;
 }
 
 // Augment the global Window type so the renderer gets full type safety.

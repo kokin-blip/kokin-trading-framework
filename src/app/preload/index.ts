@@ -5,6 +5,7 @@ import {
   type AppPipelineEvent,
   type FeedStatus,
   type WalletHit,
+  type SimSummary,
 } from '../ipc-types';
 
 const api: PumpDeckAPI = {
@@ -58,6 +59,21 @@ const api: PumpDeckAPI = {
     ipcRenderer.on(IPC.WALLET_HIT, listener);
     return () => { ipcRenderer.removeListener(IPC.WALLET_HIT, listener); };
   },
+
+  getCuratedWallets: () =>
+    ipcRenderer.invoke(IPC.WALLET_CURATED) as ReturnType<PumpDeckAPI['getCuratedWallets']>,
+
+  getPaperSummary: () =>
+    ipcRenderer.invoke(IPC.PAPER_SUMMARY) as ReturnType<PumpDeckAPI['getPaperSummary']>,
+
+  onPaperUpdate: (cb) => {
+    const listener = (_: Electron.IpcRendererEvent, summary: SimSummary) => cb(summary);
+    ipcRenderer.on(IPC.PAPER_UPDATE, listener);
+    return () => { ipcRenderer.removeListener(IPC.PAPER_UPDATE, listener); };
+  },
+
+  getExecutionMode: () =>
+    ipcRenderer.invoke(IPC.EXEC_MODE) as ReturnType<PumpDeckAPI['getExecutionMode']>,
 };
 
 contextBridge.exposeInMainWorld('pumpdeck', api);

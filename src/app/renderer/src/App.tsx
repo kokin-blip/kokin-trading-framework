@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { DashboardPanel } from './components/DashboardPanel';
 import { AnalyzePanel } from './components/AnalyzePanel';
 import { FeedPanel } from './components/FeedPanel';
 import { SettingsPanel } from './components/SettingsPanel';
+import type { ExecutionMode } from '../../ipc-types';
 
 type Tab = 'home' | 'analyze' | 'feed' | 'charts' | 'settings';
 
@@ -90,12 +91,48 @@ function Logo() {
   );
 }
 
+/**
+ * Persistent execution-mode badge. Always visible in the titlebar so it is
+ * never ambiguous whether trades are simulated (paper) or real (live).
+ */
+function ModeIndicator({ mode }: { mode: ExecutionMode }) {
+  const live = mode === 'live';
+  const color = live ? 'var(--tier-high)' : '#fbbf24';
+  return (
+    <span
+      title={live ? 'Live trading — real funds at risk' : 'Paper trading — simulated, no real funds'}
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: '0.4rem',
+        fontSize: '0.6875rem',
+        fontWeight: 700,
+        letterSpacing: '0.06em',
+        textTransform: 'uppercase',
+        color,
+        background: live ? 'rgba(251,113,133,0.10)' : 'rgba(251,191,36,0.10)',
+        border: `1px solid ${live ? 'rgba(251,113,133,0.30)' : 'rgba(251,191,36,0.30)'}`,
+        borderRadius: '9999px',
+        padding: '0.25rem 0.6rem 0.25rem 0.5rem',
+      }}
+    >
+      <span style={{ width: 6, height: 6, borderRadius: '50%', background: color, boxShadow: `0 0 6px ${color}` }} />
+      {live ? 'Live' : 'Paper'}
+    </span>
+  );
+}
+
 export function App() {
   const [tab, setTab] = useState<Tab>('home');
   const [prevIdx, setPrevIdx] = useState(0);
   const [analyzeMint, setAnalyzeMint] = useState<string | undefined>(undefined);
+  const [mode, setMode] = useState<ExecutionMode>('paper');
   const tabIdx = ORDER.indexOf(tab);
   const direction = tabIdx > prevIdx ? 1 : -1;
+
+  useEffect(() => {
+    void window.pumpdeck.getExecutionMode().then(setMode);
+  }, []);
 
   function switchTab(next: Tab) {
     setPrevIdx(tabIdx);
@@ -194,8 +231,9 @@ export function App() {
           })}
         </nav>
 
-        {/* right side — network pill + colorway settings */}
+        {/* right side — mode + network pill + colorway settings */}
         <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: '0.625rem', WebkitAppRegion: 'no-drag' as never }}>
+          <ModeIndicator mode={mode} />
           <span
             style={{
               display: 'inline-flex',

@@ -70,3 +70,44 @@ export interface SimAccount {
   /** Account equity over time. */
   equityCurve: EquityPoint[];
 }
+
+/**
+ * A compact, display-ready projection of a {@link SimAccount} — the numbers the
+ * dashboard's paper-trading card renders. A thin view over the source-of-truth
+ * account (CLAUDE.md §2): every field here is derived, never independently
+ * stored. Built by `summarizeSimAccount`.
+ */
+export interface SimSummary {
+  /** The account id (e.g. `"paper-live"`). */
+  id: string;
+  /** Live-forward vs historical-backtest. */
+  mode: SimMode;
+  /** Starting SOL balance. */
+  startingBalanceSol: number;
+  /** Current uninvested SOL. */
+  cashSol: number;
+  /** Total account equity now = starting + realized + unrealized, in SOL. */
+  equitySol: number;
+  /** Realized P&L in SOL. */
+  realizedPnlSol: number;
+  /** Unrealized (mark-to-market) P&L in SOL. */
+  unrealizedPnlSol: number;
+  /** realized + unrealized, in SOL — the headline number. */
+  totalPnlSol: number;
+  /** Total P&L as a percent of the starting balance. */
+  pnlPct: number;
+  /** Number of open positions. */
+  openPositions: number;
+  /** Filled trades (failed orders excluded). */
+  filledTrades: number;
+  /** Filled buys. */
+  buyCount: number;
+  /** Filled sells. */
+  sellCount: number;
+  /** Unix ms of the most recent trade, or null if none. */
+  lastTradeAt: number | null;
+  /** The most recent filled trades, newest first (capped). */
+  recentTrades: Trade[];
+  /** Unix ms this summary was built. */
+  updatedAt: number;
+}

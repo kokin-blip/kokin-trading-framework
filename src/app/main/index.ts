@@ -12,7 +12,11 @@ import {
   removeTrackedWallet,
   insertWalletHit,
   getRecentWalletHits,
+  loadSimAccount,
 } from '../../core/storage';
+import { createPaperSession, type PaperSession } from '../../core/execution';
+import { createSimAccount, summarizeSimAccount } from '../../core/simulation';
+import { POLITICIAN_WALLETS } from '../../core/wallets';
 import {
   createDexScreenerEnricher,
   createPumpPortalFeed,
@@ -37,8 +41,17 @@ import {
   type ApiBudget,
   type AddWalletInput,
   type AddWalletResult,
+  type ExecutionMode,
 } from '../ipc-types';
 import type { Db } from '../../core/storage';
+
+// Dev-only: expose the Chrome DevTools Protocol on a fixed port when
+// PUMPDECK_DEBUG_PORT is set, so tooling can drive/screenshot the renderer
+// (CDP screenshots don't need macOS Screen Recording permission). No effect
+// unless the env var is present, so it's inert in normal/production runs.
+if (process.env['PUMPDECK_DEBUG_PORT']) {
+  app.commandLine.appendSwitch('remote-debugging-port', process.env['PUMPDECK_DEBUG_PORT']);
+}
 
 // ---------------------------------------------------------------------------
 // App state (initialized in app.whenReady)
@@ -51,6 +64,30 @@ let feed: TokenFeed | null = null;
 let walletWatcher: WalletWatcher | null = null;
 /** Last known feed status — kept in sync so the UI can seed itself on mount. */
 let feedStatus: FeedStatus = 'disconnected';
+/**
+ * Shared "paper-live" forward paper-trading session — the same SimAccount the
+ * `pumpdeck paper` CLI persists, so app and CLI accumulate one portfolio. It is
+ * driven from the pipeline's `onScore` and marked to market on a timer; it only
+ * accrues while the live feed is running (no feed ⇒ no scores ⇒ no trades).
+ */
+let paperSession: PaperSession | null = null;
+/** Marks open positions to market periodically so equity/P&L stay current. */
+let markTimer: ReturnType<typeof setInterval> | null = null;
+/** Whether execution is simulated ('paper') or real ('live') — from config. */
+let executionMode: ExecutionMode = 'paper';
+
+/** The shared paper account id, matching the `pumpdeck paper` CLI default. */
+const PAPER_ACCOUNT_ID = 'paper-live';
+/** Starting virtual balance for a brand-new paper session, in SOL. */
+const PAPER_STARTING_BALANCE_SOL = 10;
+/** How often to mark open positions to market (ms). */
+const MARK_INTERVAL_MS = 30_000;
+
+/** Push the current paper-portfolio summary to the renderer. */
+function emitPaperUpdate(): void {
+  if (!paperSession) return;
+  mainWindow?.webContents.send(IPC.PAPER_UPDATE, summarizeSimAccount(paperSession.account()));
+}
 
 // ---------------------------------------------------------------------------
 // API usage tracking — powers the Network usage bars (see collectApiStatus)
@@ -186,6 +223,19 @@ async function initCore(): Promise<void> {
   // on its first connection and resolve labels for incoming trades.
   for (const w of listTrackedWallets(db)) trackedWallets.set(w.address, w);
 
+  // Resume (or open) the shared paper-trading portfolio. Live trading (5.8) is
+  // not enabled, so we're always in paper mode today; the indicator flips with
+  // config the moment it is.
+  executionMode = config.paperTradingDefault ? 'paper' : 'live';
+  const paperAccount =
+    loadSimAccount(PAPER_ACCOUNT_ID, db) ??
+    createSimAccount({ id: PAPER_ACCOUNT_ID, mode: 'forward', startingBalanceSol: PAPER_STARTING_BALANCE_SOL });
+  paperSession = createPaperSession({
+    account: paperAccount,
+    buySizeSol: config.tradeLimits.maxSolPerTrade,
+    db,
+  });
+
   const rpc = getRpcClient(config.rpcUrl);
 
   // Route DexScreener through a shared rate limiter (so its token bucket — the
@@ -217,6 +267,16 @@ async function initCore(): Promise<void> {
       const payload: AppPipelineEvent = event;
       pushRecent(payload);
       mainWindow?.webContents.send(IPC.FEED_EVENT, payload);
+      // Run the same scored token through the paper strategy; push an update
+      // only when it actually traded (most scores produce no trade).
+      void paperSession
+        ?.handleScore(event.snapshot, event.signals)
+        .then((trades) => {
+          if (trades.length > 0) emitPaperUpdate();
+        })
+        .catch((err: unknown) => {
+          console.error(`[paper] ${event.snapshot.mint}: ${err instanceof Error ? err.message : String(err)}`);
+        });
     },
     onError: (err, mint) => {
       console.error(`[pipeline] ${mint}: ${err.message}`);
@@ -257,6 +317,15 @@ async function initCore(): Promise<void> {
     },
   });
   walletWatcher.start();
+
+  // Mark open paper positions to market on a timer so equity/unrealized P&L
+  // stay live. Skipped when flat — nothing to mark, and it avoids growing the
+  // persisted equity curve while idle.
+  markTimer = setInterval(() => {
+    if (!paperSession || paperSession.account().positions.length === 0) return;
+    paperSession.mark();
+    emitPaperUpdate();
+  }, MARK_INTERVAL_MS);
 
   // The token feed does NOT auto-start: on free data tiers, idle streaming burns
   // quota for nothing. It stays disconnected until the user presses Start (Live
@@ -342,6 +411,15 @@ function registerIpc(): void {
     if (!db) return [];
     return getRecentWalletHits(db, limit);
   });
+
+  ipcMain.handle(IPC.WALLET_CURATED, () => POLITICIAN_WALLETS);
+
+  // ── Paper-trading portfolio + execution mode ──
+  ipcMain.handle(IPC.PAPER_SUMMARY, () =>
+    paperSession ? summarizeSimAccount(paperSession.account()) : null,
+  );
+
+  ipcMain.handle(IPC.EXEC_MODE, (): ExecutionMode => executionMode);
 }
 
 // ---------------------------------------------------------------------------
@@ -362,6 +440,7 @@ app.whenReady().then(async () => {
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {
+    if (markTimer) clearInterval(markTimer);
     walletWatcher?.stop();
     feed?.stop().finally(() => app.quit());
   }
