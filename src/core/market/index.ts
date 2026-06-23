@@ -2,8 +2,10 @@ export { fetchMajorCoins, fetchDailyCloses, MAJOR_COINS, COINGECKO_HOST, type Ma
 export { sma, rsi } from './indicators';
 export {
   evaluateLongTerm,
+  backtestLongTerm,
   DEFAULT_LONG_TERM_PARAMS,
   type LongTermAction,
   type LongTermAssessment,
   type LongTermParams,
+  type LongTermBacktest,
 } from './longterm';

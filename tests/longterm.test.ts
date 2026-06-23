@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { sma, rsi } from '../src/core/market/indicators';
-import { evaluateLongTerm, DEFAULT_LONG_TERM_PARAMS } from '../src/core/market';
+import { evaluateLongTerm, backtestLongTerm, DEFAULT_LONG_TERM_PARAMS } from '../src/core/market';
 
 describe('indicators', () => {
   it('sma averages the last N values, null when too short', () => {
@@ -73,5 +73,37 @@ describe('evaluateLongTerm (trend + buy-the-dip)', () => {
     const a = evaluateLongTerm([100, 101, 102]);
     expect(a.action).toBe('hold');
     expect(a.rationale).toMatch(/insufficient/i);
+  });
+});
+
+describe('backtestLongTerm', () => {
+  it('returns null without enough history', () => {
+    expect(backtestLongTerm([1, 2, 3])).toBeNull();
+  });
+
+  it('produces a coherent result over a year of data', () => {
+    // A steady uptrend then a crash: the strategy should stay in during the rise
+    // and exit into the crash, so it beats buy-and-hold and limits drawdown.
+    const up = Array.from({ length: 260 }, (_, i) => 50 + i); // 50 → 309
+    const crash = Array.from({ length: 60 }, (_, i) => 309 - i * 4); // sharp decline
+    const bt = backtestLongTerm([...up, ...crash])!;
+    expect(bt).not.toBeNull();
+    expect(bt.days).toBe(120); // 320 closes − 200 trend warmup
+    expect(bt.equityCurve.length).toBe(120);
+    expect(bt.exposurePct).toBeGreaterThan(0);
+    expect(bt.exposurePct).toBeLessThanOrEqual(100);
+    expect(bt.maxDrawdownPct).toBeGreaterThanOrEqual(0);
+    // Timing the trend should beat simply holding through the crash.
+    expect(bt.totalReturnPct).toBeGreaterThan(bt.buyHoldReturnPct);
+  });
+
+  it('stays flat (no trades, no return) on a permanent downtrend', () => {
+    const down = Array.from({ length: 320 }, (_, i) => 1000 - i * 2); // always falling
+    const bt = backtestLongTerm(down)!;
+    // Below the 200-day average throughout → never invested.
+    expect(bt.trades).toBe(0);
+    expect(bt.exposurePct).toBe(0);
+    expect(bt.totalReturnPct).toBeCloseTo(0, 6);
+    expect(bt.buyHoldReturnPct).toBeLessThan(0); // holding would have lost
   });
 });

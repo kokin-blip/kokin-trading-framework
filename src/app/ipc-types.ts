@@ -4,7 +4,7 @@ import type { DeployerProfile } from '../core/types/deployer';
 import type { TrackedWallet, WalletHit, WalletCategory } from '../core/types/wallet';
 import type { SimSummary } from '../core/types/simulation';
 import type { CuratedWallet, WalletPerformance } from '../core/wallets';
-import type { MajorCoin, LongTermAction } from '../core/market';
+import type { MajorCoin, LongTermAction, LongTermBacktest } from '../core/market';
 import type { FeedStatus } from '../core/ingestion/websocket';
 import type { TokenHistoryPoint } from '../core/storage';
 
@@ -20,6 +20,7 @@ export type {
   WalletPerformance,
   MajorCoin,
   LongTermAction,
+  LongTermBacktest,
 };
 
 /** A long-term majors read for the dashboard — strategy advice on one blue-chip. */
@@ -43,6 +44,8 @@ export interface LongTermSignal {
   bull: boolean;
   /** Recent daily closes for a sparkline (oldest-first). */
   spark: number[];
+  /** 1-year strategy backtest vs buy-and-hold, or null without enough history. */
+  backtest: LongTermBacktest | null;
   /** Unix ms the signals were computed. */
   asOf: number;
 }

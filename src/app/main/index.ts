@@ -26,6 +26,7 @@ import {
   fetchMajorCoins,
   fetchDailyCloses,
   evaluateLongTerm,
+  backtestLongTerm,
   MAJOR_COINS,
   COINGECKO_HOST,
   type MajorCoin,
@@ -480,6 +481,7 @@ async function getLongTermSignals(): Promise<LongTermSignal[]> {
       rsi: a.rsi,
       bull: a.bull,
       spark: closes.slice(-60),
+      backtest: backtestLongTerm(closes),
       asOf: now,
     });
   }

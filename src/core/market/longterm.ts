@@ -56,6 +56,109 @@ function pct(a: number, b: number): number {
   return ((a - b) / b) * 100;
 }
 
+/** Target invested fraction per action — drives the backtest's allocation. */
+const ACTION_TARGET: Record<LongTermAction, number | null> = {
+  accumulate: 1, // fully invested on a dip
+  trim: 0.5, // half off when overbought
+  exit: 0, // flat in a bear regime
+  hold: null, // carry the previous allocation
+};
+
+/** Result of replaying the strategy over a daily-close history. */
+export interface LongTermBacktest {
+  /** Strategy total return over the testable window, percent. */
+  totalReturnPct: number;
+  /** Buy-and-hold return over the same window, percent (the benchmark). */
+  buyHoldReturnPct: number;
+  /** Worst peak-to-trough drawdown of the strategy equity, percent (magnitude). */
+  maxDrawdownPct: number;
+  /** Share of days the strategy held any position, percent. */
+  exposurePct: number;
+  /** Completed round-trips (flat → invested → flat). */
+  trades: number;
+  /** Percent of round-trips that ended above their entry equity. */
+  winRatePct: number;
+  /** Normalized strategy equity curve (starts at 1), for a sparkline. */
+  equityCurve: number[];
+  /** Number of days in the testable window. */
+  days: number;
+}
+
+/**
+ * Replay the trend + buy-the-dip model over a daily-close history as a long/flat
+ * allocation backtest: each day, recompute the action from the data up to that
+ * day and rebalance to its target allocation (accumulate=100%, trim=50%, exit=0,
+ * hold=carry), charging `commissionPct` on turnover. Reports the strategy's
+ * return, drawdown, exposure and round-trip win rate against a buy-and-hold
+ * benchmark over the same window. Returns null without enough history.
+ *
+ * Look-ahead free: day i's decision uses only closes[0..i].
+ */
+export function backtestLongTerm(
+  closes: number[],
+  params: LongTermParams = DEFAULT_LONG_TERM_PARAMS,
+  opts: { commissionPct?: number } = {},
+): LongTermBacktest | null {
+  const start = params.trendPeriod;
+  if (closes.length <= start + 1) return null;
+  const commission = (opts.commissionPct ?? 0.1) / 100;
+
+  let cash = 1; // normalized starting equity
+  let units = 0;
+  let targetPrev = 0;
+  let inPosition = false;
+  let entryEquity = 0;
+  let trades = 0;
+  let wins = 0;
+  let investedDays = 0;
+  let peak = 1;
+  let maxDD = 0;
+  const equityCurve: number[] = [];
+
+  for (let i = start; i < closes.length; i++) {
+    const price = closes[i]!;
+    const action = evaluateLongTerm(closes.slice(0, i + 1), params).action;
+    const target = ACTION_TARGET[action] ?? targetPrev;
+
+    const eqBefore = cash + units * price;
+    const delta = target * eqBefore - units * price; // +buy / −sell, in equity terms
+    if (Math.abs(delta) > 1e-9) {
+      units += delta / price;
+      cash -= delta;
+      cash -= Math.abs(delta) * commission;
+      if (!inPosition && target > 0) {
+        inPosition = true;
+        entryEquity = eqBefore;
+        trades++;
+      } else if (inPosition && target === 0) {
+        inPosition = false;
+        if (cash + units * price > entryEquity) wins++;
+      }
+    }
+    targetPrev = target;
+
+    const eq = cash + units * price;
+    equityCurve.push(eq);
+    if (units > 0) investedDays++;
+    if (eq > peak) peak = eq;
+    const dd = (eq - peak) / peak;
+    if (dd < maxDD) maxDD = dd;
+  }
+
+  const days = closes.length - start;
+  const finalEq = equityCurve[equityCurve.length - 1] ?? 1;
+  return {
+    totalReturnPct: (finalEq - 1) * 100,
+    buyHoldReturnPct: pct(closes[closes.length - 1]!, closes[start]!),
+    maxDrawdownPct: Math.abs(maxDD) * 100,
+    exposurePct: (investedDays / days) * 100,
+    trades,
+    winRatePct: trades > 0 ? (wins / trades) * 100 : 0,
+    equityCurve,
+    days,
+  };
+}
+
 /**
  * Evaluate the trend + buy-the-dip model over `closes` (oldest-first daily
  * closes). Degrades to HOLD with a clear reason when history is too short.

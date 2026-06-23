@@ -96,7 +96,45 @@ function SignalCard({ s }: { s: LongTermSignal }) {
         </span>
         <span>regime <strong style={{ color: s.bull ? 'var(--tier-low)' : 'var(--tier-high)' }}>{s.bull ? 'bull' : 'bear'}</strong></span>
       </div>
+
+      {s.backtest && <Backtest bt={s.backtest} />}
     </motion.div>
+  );
+}
+
+/** 1-year backtest readout: did timing the trend beat just holding? */
+function Backtest({ bt }: { bt: NonNullable<LongTermSignal['backtest']> }) {
+  const beat = bt.totalReturnPct >= bt.buyHoldReturnPct;
+  const stratColor = bt.totalReturnPct >= 0 ? 'var(--tier-low)' : 'var(--tier-high)';
+  const fmt = (n: number) => `${n >= 0 ? '+' : ''}${n.toFixed(0)}%`;
+  return (
+    <div style={{ borderTop: '1px solid var(--border)', paddingTop: '0.6rem', display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
+      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between' }}>
+        <span style={{ fontSize: '0.6rem', textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-dim)' }}>
+          {bt.days}-day backtest
+        </span>
+        <span
+          title="Strategy return vs simply buying and holding over the same window"
+          style={{ fontSize: '0.62rem', fontWeight: 700, color: beat ? 'var(--tier-low)' : 'var(--text-muted)' }}
+        >
+          {beat ? 'beat hold' : 'lagged hold'}
+        </span>
+      </div>
+      <div style={{ display: 'flex', gap: '1rem', fontSize: '0.7rem', alignItems: 'baseline' }}>
+        <span>
+          strat <strong style={{ color: stratColor }}>{fmt(bt.totalReturnPct)}</strong>
+        </span>
+        <span style={{ color: 'var(--text-dim)' }}>
+          hold <strong style={{ color: 'var(--text-muted)' }}>{fmt(bt.buyHoldReturnPct)}</strong>
+        </span>
+      </div>
+      <div style={{ display: 'flex', gap: '1rem', fontSize: '0.62rem', color: 'var(--text-dim)' }}>
+        <span>maxDD −{bt.maxDrawdownPct.toFixed(0)}%</span>
+        <span>{bt.trades} trades</span>
+        <span>{bt.winRatePct.toFixed(0)}% win</span>
+        <span>{bt.exposurePct.toFixed(0)}% invested</span>
+      </div>
+    </div>
   );
 }
 
