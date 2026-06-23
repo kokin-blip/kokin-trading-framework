@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
+import { LoadingState, SkeletonCard } from './Loading';
 import type { LongTermSignal, LongTermAction } from '../../../ipc-types';
 
 const ACTION_META: Record<LongTermAction, { label: string; color: string; bg: string; border: string }> = {
@@ -163,7 +164,17 @@ export function LongTermPanel() {
       </div>
 
       {signals === null ? (
-        <p style={{ color: 'var(--text-dim)', fontSize: '0.85rem' }}>Loading daily history…</p>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+          <LoadingState
+            message="Fetching a year of daily prices for the majors…"
+            hint="Free market data is rate-limited, so the first load can take ~30s. It's cached after."
+          />
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: '1rem' }}>
+            <SkeletonCard />
+            <SkeletonCard />
+            <SkeletonCard />
+          </div>
+        </div>
       ) : signals.length === 0 ? (
         <p style={{ color: 'var(--text-dim)', fontSize: '0.85rem' }}>
           Couldn&apos;t reach the price source. It&apos;ll fill in shortly — the data is free but rate-limited.

@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { Spinner, LoadingState } from './Loading';
 import type { LongTermSim, LongTermSignal } from '../../../ipc-types';
 
 const WINDOWS: { label: string; days: number }[] = [
@@ -149,13 +150,20 @@ export function SimulationPanel() {
       </div>
 
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', alignItems: 'center' }}>
-        {coins.length > 0 && <PillRow options={coins} selected={coinId} onSelect={setCoinId} />}
+        {coins.length > 0 ? (
+          <PillRow options={coins} selected={coinId} onSelect={setCoinId} />
+        ) : (
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.72rem', color: 'var(--text-dim)' }}>
+            <Spinner size={12} /> loading coins…
+          </span>
+        )}
         <PillRow options={WINDOWS.map((w) => ({ label: w.label, value: w.days }))} selected={windowDays} onSelect={setWindowDays} />
+        {loading && bt && <Spinner size={14} />}
       </div>
 
       <div className="glass-card" style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
         {loading && !bt ? (
-          <p style={{ color: 'var(--text-dim)', fontSize: '0.85rem' }}>Running…</p>
+          <LoadingState message="Running the backtest…" hint="Fetching daily history if it isn't cached yet — a few seconds." />
         ) : !bt ? (
           <p style={{ color: 'var(--text-dim)', fontSize: '0.85rem' }}>
             Not enough price history yet for {sim?.symbol ?? 'this coin'} — it&apos;ll fill in shortly (free data is rate-limited).
