@@ -29,6 +29,24 @@ export type {
  */
 export type ExecutionMode = 'paper' | 'live';
 
+/**
+ * The user-tunable entry knobs (a subset of the risk thresholds), live-editable
+ * from the UI and persisted. Looser values = more entries (for gathering data);
+ * tighter = more selective.
+ */
+export interface StrategySettings {
+  /** Require confirmed early demand (momentum) before a buy. */
+  requireMomentumForBuy: boolean;
+  /** Minimum 5-minute price change (percent) to buy. */
+  minPriceChangePctM5: number;
+  /** Buy only when the risk score is at/below this (0–100, lower = safer). */
+  riskScoreBuyAtOrBelow: number;
+  /** Minimum pool liquidity (SOL) to buy. */
+  minLiquiditySolForBuy: number;
+  /** Require a positive catalyst (clean deployer / momentum / social) to buy. */
+  requireBuyCatalyst: boolean;
+}
+
 /** Feed/ingestion health + the signal-strategy entry funnel, for the dashboard. */
 export interface FeedHealth {
   status: FeedStatus;
@@ -110,6 +128,8 @@ export const IPC = {
   MARKET_PRICES: 'pumpdeck:market:prices',
   EXPORT_CLOSED_TRADES: 'pumpdeck:export:closed-trades',
   FEED_HEALTH: 'pumpdeck:feed:health',
+  STRATEGY_GET: 'pumpdeck:strategy:get',
+  STRATEGY_SET: 'pumpdeck:strategy:set',
 } as const;
 
 // ---------------------------------------------------------------------------
@@ -223,6 +243,10 @@ export interface PumpDeckAPI {
   exportClosedTrades(): Promise<ExportResult>;
   /** Feed/ingestion health + the signal-strategy entry funnel. */
   getFeedHealth(): Promise<FeedHealth>;
+  /** Current tunable entry settings. */
+  getStrategySettings(): Promise<StrategySettings>;
+  /** Update entry settings (partial); returns the merged result. Applies live + persists. */
+  setStrategySettings(patch: Partial<StrategySettings>): Promise<StrategySettings>;
 }
 
 // Augment the global Window type so the renderer gets full type safety.

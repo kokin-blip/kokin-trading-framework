@@ -53,6 +53,7 @@ import {
   type AddWalletResult,
   type ExecutionMode,
   type StrategySummary,
+  type StrategySettings,
 } from '../ipc-types';
 import type { Db } from '../../core/storage';
 
@@ -122,9 +123,29 @@ const repriceMisses = new Map<string, number>();
  * traction simply expire — exactly the ones we don't want.
  */
 const candidates = new Map<string, { event: AppPipelineEvent; firstSeen: number; lastTried: number; tries: number }>();
-/** Enricher + thresholds captured in initCore for candidate re-evaluation. */
+/** Enricher captured in initCore for candidate re-evaluation. */
 let reevalEnricher: TokenEnricher | null = null;
-let reevalThresholds: Thresholds | null = null;
+/**
+ * The live, mutable risk/decision thresholds. Seeded from config, overlaid with
+ * any persisted UI overrides, and MUTATED IN PLACE by setStrategySettings — the
+ * pipeline and re-eval both hold this same reference, so edits take effect
+ * immediately without restarting anything.
+ */
+let activeThresholds: Thresholds | null = null;
+/** Persisted-settings key for the user's threshold overrides (JSON). */
+const STRATEGY_KEY = 'strategy_overrides';
+
+/** The user-tunable subset of {@link activeThresholds}, for the Settings UI. */
+function strategySettingsView(): StrategySettings {
+  const t = activeThresholds;
+  return {
+    requireMomentumForBuy: t?.requireMomentumForBuy ?? true,
+    minPriceChangePctM5: t?.minPriceChangePctM5 ?? 0,
+    riskScoreBuyAtOrBelow: t?.riskScoreBuyAtOrBelow ?? 15,
+    minLiquiditySolForBuy: t?.minLiquiditySolForBuy ?? 30,
+    requireBuyCatalyst: t?.requireBuyCatalyst ?? true,
+  };
+}
 /** Don't re-check before DexScreener has had time to index + accrue 5m activity. */
 const REEVAL_MIN_AGE_MS = 90_000;
 /** Stop chasing a launch that never developed momentum. */
@@ -275,7 +296,7 @@ function trackCandidate(event: AppPipelineEvent): void {
  * gates, buy it into the signal paper book. Bounded per tick.
  */
 async function reevalCandidates(): Promise<void> {
-  if (!signalSession || !reevalEnricher || !reevalThresholds) return;
+  if (!signalSession || !reevalEnricher || !activeThresholds) return;
   const now = Date.now();
   const due: string[] = [];
   for (const [mint, c] of candidates) {
@@ -320,7 +341,7 @@ async function reevalCandidates(): Promise<void> {
           deployer: birth.deployerWallet ? c.event.deployer : null,
           momentum,
         },
-        { thresholds: reevalThresholds },
+        { thresholds: activeThresholds },
         now,
       );
       if (signals.some((s) => s.type === 'avoid')) {
@@ -568,9 +589,19 @@ async function initCore(): Promise<void> {
   // Free, keyless market ticker (CoinGecko) on its own rate-limited client.
   marketHttp = createFullHttpClient({ rateLimiter: rateRegistry.forDomain(COINGECKO_HOST) });
 
-  // Captured for candidate momentum re-evaluation.
+  // Live thresholds = config, overlaid with any persisted UI overrides. This one
+  // object is shared (by reference) with the pipeline and re-eval, so edits from
+  // the Settings UI take effect immediately.
   reevalEnricher = enricher;
-  reevalThresholds = config.thresholds;
+  activeThresholds = { ...config.thresholds };
+  const savedOverrides = getSetting(STRATEGY_KEY, db);
+  if (savedOverrides) {
+    try {
+      Object.assign(activeThresholds, JSON.parse(savedOverrides) as Partial<Thresholds>);
+    } catch {
+      /* ignore malformed overrides */
+    }
+  }
   const snapshotCache = createTokenSnapshotCache();
   const riskCache = createRiskReportCache();
   const semaphore = createSemaphore(5);
@@ -582,7 +613,7 @@ async function initCore(): Promise<void> {
     snapshotCache,
     riskCache,
     semaphore,
-    thresholds: config.thresholds,
+    thresholds: activeThresholds,
     onScore: (event: PipelineEvent) => {
       const payload: AppPipelineEvent = event;
       pushRecent(payload);
@@ -806,6 +837,22 @@ function registerIpc(): void {
   ipcMain.handle(IPC.MARKET_PRICES, () => getMarketPrices());
 
   ipcMain.handle(IPC.FEED_HEALTH, () => getFeedHealth());
+
+  ipcMain.handle(IPC.STRATEGY_GET, (): StrategySettings => strategySettingsView());
+
+  ipcMain.handle(IPC.STRATEGY_SET, (_event, patch: Partial<StrategySettings>): StrategySettings => {
+    if (activeThresholds) {
+      // Mutate in place so the pipeline + re-eval (same reference) pick it up live.
+      if (typeof patch.requireMomentumForBuy === 'boolean') activeThresholds.requireMomentumForBuy = patch.requireMomentumForBuy;
+      if (typeof patch.minPriceChangePctM5 === 'number') activeThresholds.minPriceChangePctM5 = patch.minPriceChangePctM5;
+      if (typeof patch.riskScoreBuyAtOrBelow === 'number') activeThresholds.riskScoreBuyAtOrBelow = patch.riskScoreBuyAtOrBelow;
+      if (typeof patch.minLiquiditySolForBuy === 'number') activeThresholds.minLiquiditySolForBuy = patch.minLiquiditySolForBuy;
+      if (typeof patch.requireBuyCatalyst === 'boolean') activeThresholds.requireBuyCatalyst = patch.requireBuyCatalyst;
+    }
+    const view = strategySettingsView();
+    if (db) setSetting(STRATEGY_KEY, JSON.stringify(view), db);
+    return view;
+  });
 
   ipcMain.handle(IPC.EXPORT_CLOSED_TRADES, async () => {
     const rows = allClosedTrades();

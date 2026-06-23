@@ -92,6 +92,12 @@ const api: PumpDeckAPI = {
 
   getFeedHealth: () =>
     ipcRenderer.invoke(IPC.FEED_HEALTH) as ReturnType<PumpDeckAPI['getFeedHealth']>,
+
+  getStrategySettings: () =>
+    ipcRenderer.invoke(IPC.STRATEGY_GET) as ReturnType<PumpDeckAPI['getStrategySettings']>,
+
+  setStrategySettings: (patch) =>
+    ipcRenderer.invoke(IPC.STRATEGY_SET, patch) as ReturnType<PumpDeckAPI['setStrategySettings']>,
 };
 
 contextBridge.exposeInMainWorld('pumpdeck', api);

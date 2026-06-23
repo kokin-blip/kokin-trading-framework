@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { COLORWAYS, applyTheme, saveTheme, loadTheme, swatchGradient } from '../theme';
 import { ApiUsage } from './ApiUsage';
+import type { StrategySettings } from '../../../ipc-types';
 
 const SPRING = [0.32, 0.72, 0, 1] as const;
 
@@ -35,8 +36,7 @@ const CATEGORIES: CategoryDef[] = [
   },
   {
     id: 'trading',
-    label: 'Trading limits',
-    soon: true,
+    label: 'Strategy',
     icon: <svg {...ICON}><path d="M3 17l5-5 3 3 7-8" /><path d="M14 7h5v5" /></svg>,
   },
   {
@@ -199,9 +199,162 @@ export function SettingsPanel() {
           animate={{ opacity: 1, y: 0, transition: { duration: 0.26, ease: SPRING } }}
         >
           {category === 'customize' && <CustomizeContent />}
+          {category === 'trading' && <StrategyContent />}
           {category === 'network' && <ApiUsage />}
         </motion.div>
       </div>
+    </div>
+  );
+}
+
+// Presets for the entry knobs.
+const SELECTIVE_PRESET: StrategySettings = {
+  requireMomentumForBuy: true,
+  minPriceChangePctM5: 0,
+  riskScoreBuyAtOrBelow: 15,
+  minLiquiditySolForBuy: 30,
+  requireBuyCatalyst: true,
+};
+const GATHER_PRESET: StrategySettings = {
+  requireMomentumForBuy: false,
+  minPriceChangePctM5: -100,
+  riskScoreBuyAtOrBelow: 19,
+  minLiquiditySolForBuy: 0,
+  requireBuyCatalyst: false,
+};
+
+function Toggle({ on, onClick }: { on: boolean; onClick: () => void }) {
+  return (
+    <button
+      onClick={onClick}
+      aria-pressed={on}
+      style={{
+        width: 38,
+        height: 22,
+        borderRadius: 999,
+        border: '1px solid var(--border)',
+        background: on ? 'var(--accent-soft)' : 'var(--surface-2)',
+        position: 'relative',
+        cursor: 'pointer',
+        transition: 'all 180ms var(--ease-spring)',
+        flexShrink: 0,
+      }}
+    >
+      <span
+        style={{
+          position: 'absolute',
+          top: 2,
+          left: on ? 18 : 2,
+          width: 16,
+          height: 16,
+          borderRadius: '50%',
+          background: on ? 'var(--accent)' : 'var(--text-dim)',
+          transition: 'left 180ms var(--ease-spring)',
+        }}
+      />
+    </button>
+  );
+}
+
+function Row({ label, hint, children }: { label: string; hint: string; children: React.ReactNode }) {
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '1rem', padding: '0.7rem 0', borderTop: '1px solid var(--border)' }}>
+      <div style={{ minWidth: 0 }}>
+        <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text)' }}>{label}</div>
+        <div style={{ fontSize: '0.7rem', color: 'var(--text-dim)', lineHeight: 1.4 }}>{hint}</div>
+      </div>
+      <div style={{ flexShrink: 0 }}>{children}</div>
+    </div>
+  );
+}
+
+const numInput: React.CSSProperties = {
+  width: 76,
+  background: 'var(--surface-2)',
+  border: '1px solid var(--border)',
+  color: 'var(--text)',
+  borderRadius: 'var(--radius-inner)',
+  padding: '0.4rem 0.55rem',
+  fontFamily: 'inherit',
+  fontSize: '0.8rem',
+  textAlign: 'right',
+};
+
+function StrategyContent() {
+  const [s, setS] = useState<StrategySettings | null>(null);
+  const [savedAt, setSavedAt] = useState<number | null>(null);
+
+  useEffect(() => {
+    void window.pumpdeck.getStrategySettings().then(setS);
+  }, []);
+
+  function apply(patch: Partial<StrategySettings>) {
+    void window.pumpdeck.setStrategySettings(patch).then((next) => {
+      setS(next);
+      setSavedAt(Date.now());
+    });
+  }
+
+  function presetMatches(p: StrategySettings): boolean {
+    return !!s && (Object.keys(p) as (keyof StrategySettings)[]).every((k) => s[k] === p[k]);
+  }
+
+  if (!s) return null;
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+      <div>
+        <h2 className="section-title" style={{ marginBottom: '0.3rem' }}>Signal entry</h2>
+        <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: '0.8125rem', lineHeight: 1.5 }}>
+          What it takes for the signal strategy to buy. Tighter = fewer, higher-conviction entries.
+          Looser = more entries for gathering win/loss data faster. Changes apply live and are remembered.
+        </p>
+      </div>
+
+      {/* Presets */}
+      <div style={{ display: 'flex', gap: '0.5rem' }}>
+        <button
+          className={presetMatches(SELECTIVE_PRESET) ? 'btn-primary' : 'btn-ghost'}
+          onClick={() => { apply(SELECTIVE_PRESET); }}
+        >
+          Selective (default)
+        </button>
+        <button
+          className={presetMatches(GATHER_PRESET) ? 'btn-primary' : 'btn-ghost'}
+          onClick={() => { apply(GATHER_PRESET); }}
+        >
+          Gather data (loose)
+        </button>
+        {savedAt !== null && (
+          <span style={{ alignSelf: 'center', fontSize: '0.7rem', color: 'var(--tier-low)' }}>Saved ✓</span>
+        )}
+      </div>
+
+      <div className="glass-card" style={{ padding: '0.4rem 1.1rem' }}>
+        <Row label="Require momentum" hint="Only buy on confirmed early demand (rising price + net buyers).">
+          <Toggle on={s.requireMomentumForBuy} onClick={() => { apply({ requireMomentumForBuy: !s.requireMomentumForBuy }); }} />
+        </Row>
+        <Row label="Min 5-min price change (%)" hint="Reject launches fading over the last 5 minutes.">
+          <input type="number" style={numInput} defaultValue={s.minPriceChangePctM5}
+            onBlur={(e) => { apply({ minPriceChangePctM5: Number(e.target.value) }); }} />
+        </Row>
+        <Row label="Max risk score to buy" hint="0–100, lower = safer. Buys only at/below this.">
+          <input type="number" style={numInput} defaultValue={s.riskScoreBuyAtOrBelow}
+            onBlur={(e) => { apply({ riskScoreBuyAtOrBelow: Number(e.target.value) }); }} />
+        </Row>
+        <Row label="Min liquidity to buy (SOL)" hint="Skip thin pools — high slippage, easy to dump.">
+          <input type="number" style={numInput} defaultValue={s.minLiquiditySolForBuy}
+            onBlur={(e) => { apply({ minLiquiditySolForBuy: Number(e.target.value) }); }} />
+        </Row>
+        <Row label="Require a catalyst" hint="Demand a positive reason (momentum / clean deployer / social), not just absence of red flags.">
+          <Toggle on={s.requireBuyCatalyst} onClick={() => { apply({ requireBuyCatalyst: !s.requireBuyCatalyst }); }} />
+        </Row>
+      </div>
+
+      <p style={{ margin: 0, fontSize: '0.7rem', color: 'var(--text-dim)', lineHeight: 1.5 }}>
+        Tip: switch to <strong>Gather data</strong> to collect a sample quickly, then read the closed-trade
+        export and tighten back up once you can see the win rate.
+      </p>
     </div>
   );
 }
