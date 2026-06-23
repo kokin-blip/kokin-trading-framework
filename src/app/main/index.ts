@@ -110,6 +110,28 @@ const DEAD_MINT_GRACE = 3;
 /** Per-mint count of consecutive failed re-pricing fetches (for dead-mint markdown). */
 const repriceMisses = new Map<string, number>();
 
+/**
+ * Momentum re-evaluation queue. The feed hands us tokens seconds after launch —
+ * before DexScreener has a pair, so the momentum gate can't confirm demand yet.
+ * We park each fresh low-risk launch here and re-run the buy decision a few
+ * minutes later (once it has trading history), so the signal strategy can buy on
+ * CONFIRMED early momentum instead of never firing. Tokens that never gain
+ * traction simply expire — exactly the ones we don't want.
+ */
+const candidates = new Map<string, { firstSeen: number; lastTried: number; tries: number }>();
+/** Don't re-check before DexScreener has had time to index + accrue 5m activity. */
+const REEVAL_MIN_AGE_MS = 90_000;
+/** Stop chasing a launch that never developed momentum. */
+const REEVAL_MAX_AGE_MS = 15 * 60_000;
+/** Re-checks per candidate before giving up. */
+const REEVAL_MAX_TRIES = 3;
+/** Min gap between a candidate's re-checks. */
+const REEVAL_COOLDOWN_MS = 45_000;
+/** Candidates re-evaluated per timer tick (bounds RPC/HTTP load on the free tier). */
+const REEVAL_PER_TICK = 5;
+/** Cap the queue so a launch storm can't grow it without bound. */
+const MAX_CANDIDATES = 120;
+
 /** Concise, truthful description of the armed default exit ladder. */
 const AUTO_EXIT_DESC = 'Auto-exit: 50% @ 2× · rest @ 4× · trail 30% · hard stop −60%';
 
@@ -181,6 +203,77 @@ function closedTradesCsv(rows: ClosedTrade[]): string {
  * a sell closes one we hold. Re-uses `analyze` for both the fresh market (to fill
  * against) and the risk tier. Degrade-safe: any failure just skips the copy.
  */
+/** Enqueue a fresh low/medium-risk, not-yet-actioned launch for a later momentum re-check. */
+function trackCandidate(event: AppPipelineEvent): void {
+  const mint = event.snapshot.mint;
+  const tier = event.report.tier;
+  if (tier !== 'low' && tier !== 'medium') return;
+  if (event.signals.some((s) => s.type === 'buy' || s.type === 'avoid')) return; // already actioned at birth
+  if (candidates.has(mint) || signalSession?.account().positions.some((p) => p.mint === mint)) return;
+  candidates.set(mint, { firstSeen: Date.now(), lastTried: 0, tries: 0 });
+  if (candidates.size > MAX_CANDIDATES) {
+    let oldest: string | null = null;
+    let oldestAt = Infinity;
+    for (const [m, c] of candidates) {
+      if (c.firstSeen < oldestAt) {
+        oldestAt = c.firstSeen;
+        oldest = m;
+      }
+    }
+    if (oldest !== null) candidates.delete(oldest);
+  }
+}
+
+/**
+ * Re-run the buy decision on aged candidates via `analyze` (which now carries
+ * DexScreener momentum). When a token has developed confirmed demand and still
+ * clears the gates, buy it into the signal paper book. Bounded per tick.
+ */
+async function reevalCandidates(): Promise<void> {
+  if (!signalSession) return;
+  const now = Date.now();
+  const due: string[] = [];
+  for (const [mint, c] of candidates) {
+    if (now - c.firstSeen > REEVAL_MAX_AGE_MS) {
+      candidates.delete(mint);
+      continue;
+    }
+    if (now - c.firstSeen >= REEVAL_MIN_AGE_MS && now - c.lastTried >= REEVAL_COOLDOWN_MS && c.tries < REEVAL_MAX_TRIES) {
+      due.push(mint);
+    }
+  }
+
+  for (const mint of due.slice(0, REEVAL_PER_TICK)) {
+    const c = candidates.get(mint);
+    if (!c) continue;
+    if (signalSession.account().positions.some((p) => p.mint === mint)) {
+      candidates.delete(mint);
+      continue;
+    }
+    c.tries += 1;
+    c.lastTried = now;
+    try {
+      const { snapshot, report, signals } = await analyze(mint);
+      if (signals.some((s) => s.type === 'avoid')) {
+        candidates.delete(mint);
+        continue;
+      }
+      if (signals.some((s) => s.type === 'buy')) {
+        const trades = await signalSession.handleScore(snapshot, signals);
+        if (trades.length > 0) {
+          console.log(`[reeval-buy] ${mint.slice(0, 8)}… confirmed momentum (score ${report.score})`);
+          emitPaperUpdate();
+        }
+        candidates.delete(mint);
+      } else if (c.tries >= REEVAL_MAX_TRIES) {
+        candidates.delete(mint);
+      }
+    } catch {
+      // transient (RPC/HTTP) — leave it to retry or expire
+    }
+  }
+}
+
 async function handleCopyTrade(event: WalletTradeEvent): Promise<void> {
   if (!copySession) return;
   const mint = event.raw.mint;
@@ -418,6 +511,10 @@ async function initCore(): Promise<void> {
       const payload: AppPipelineEvent = event;
       pushRecent(payload);
       mainWindow?.webContents.send(IPC.FEED_EVENT, payload);
+      // Park fresh low-risk launches for a momentum re-check once they've traded
+      // a few minutes (DexScreener has no pair at birth → momentum gate can't
+      // confirm yet). This is what lets the signal strategy actually enter.
+      trackCandidate(payload);
       // Run the same scored token through the signal strategy; push an update
       // only when it actually traded (most scores produce no trade).
       void signalSession
@@ -514,6 +611,10 @@ async function initCore(): Promise<void> {
         }
       }
       if (changed) emitPaperUpdate();
+
+      // Re-check aged candidates for confirmed momentum and buy the ones that
+      // now qualify (this is how the signal strategy enters).
+      await reevalCandidates();
     })();
   }, MARK_INTERVAL_MS);
 
