@@ -10,6 +10,7 @@ import type {
   CuratedWallet,
   StrategySummary,
   WalletPerformance,
+  MajorCoin,
 } from '../../../ipc-types';
 
 // ---------------------------------------------------------------------------
@@ -533,6 +534,59 @@ function PaperCard({ strategies, autoTrade }: { strategies: StrategySummary[]; a
 }
 
 // ---------------------------------------------------------------------------
+// Blue-chip market ticker — broad-market context band
+// ---------------------------------------------------------------------------
+
+function fmtUsd(n: number): string {
+  if (n >= 1000) return `$${n.toLocaleString('en-US', { maximumFractionDigits: 0 })}`;
+  if (n >= 1) return `$${n.toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
+  return `$${n.toLocaleString('en-US', { maximumFractionDigits: 4 })}`;
+}
+
+function MarketTicker({ coins }: { coins: MajorCoin[] }) {
+  if (coins.length === 0) return null;
+  return (
+    <div
+      className="glass-card"
+      style={{
+        display: 'flex',
+        alignItems: 'stretch',
+        gap: 0,
+        padding: '0.5rem 0.25rem',
+        overflowX: 'auto',
+      }}
+    >
+      {coins.map((c, i) => {
+        const change = c.change24hPct;
+        const up = (change ?? 0) >= 0;
+        const changeColor = change === null ? 'var(--text-dim)' : up ? 'var(--tier-low)' : 'var(--tier-high)';
+        return (
+          <div
+            key={c.id}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.5rem',
+              padding: '0.15rem 1rem',
+              borderLeft: i === 0 ? 'none' : '1px solid var(--border)',
+              flexShrink: 0,
+            }}
+          >
+            <span style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text)', letterSpacing: '0.02em' }}>
+              {c.symbol}
+            </span>
+            <span style={{ fontSize: '0.72rem', fontWeight: 500, color: 'var(--text-muted)' }}>{fmtUsd(c.priceUsd)}</span>
+            <span style={{ fontSize: '0.68rem', fontWeight: 600, color: changeColor }}>
+              {change === null ? '—' : `${up ? '▲' : '▼'} ${Math.abs(change).toFixed(1)}%`}
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Dashboard
 // ---------------------------------------------------------------------------
 
@@ -545,6 +599,7 @@ export function DashboardPanel({ onAnalyze, autoTrade }: { onAnalyze: (mint: str
   const [curated, setCurated] = useState<CuratedWallet[]>([]);
   const [strategies, setStrategies] = useState<StrategySummary[]>([]);
   const [stats, setStats] = useState<WalletPerformance[]>([]);
+  const [markets, setMarkets] = useState<MajorCoin[]>([]);
   const [lens, setLens] = useState<'all' | 'politician'>('all');
 
   const refreshStats = useCallback(async () => {
@@ -573,7 +628,15 @@ export function DashboardPanel({ onAnalyze, autoTrade }: { onAnalyze: (mint: str
       void refreshStats(); // a new trade can change the leaderboard
     });
     const unsubPaper = window.pumpdeck.onPaperUpdate(setStrategies);
-    return () => { unsubEvent(); unsubStatus(); unsubHit(); unsubPaper(); };
+
+    // Blue-chip ticker: fetch now and refresh on a slow cadence (prices are
+    // cached in the main process; this just re-pulls the snapshot).
+    void window.pumpdeck.getMarketPrices().then(setMarkets);
+    const marketTimer = setInterval(() => {
+      void window.pumpdeck.getMarketPrices().then(setMarkets);
+    }, 60_000);
+
+    return () => { unsubEvent(); unsubStatus(); unsubHit(); unsubPaper(); clearInterval(marketTimer); };
   }, [refreshWallets, refreshStats]);
 
   const categoryByAddress = useMemo(() => {
@@ -635,6 +698,9 @@ export function DashboardPanel({ onAnalyze, autoTrade }: { onAnalyze: (mint: str
           What notable money is doing — right now.
         </h1>
       </div>
+
+      {/* Blue-chip market context */}
+      <MarketTicker coins={markets} />
 
       {/* Stat row */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '1rem' }}>

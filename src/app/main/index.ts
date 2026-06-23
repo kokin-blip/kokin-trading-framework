@@ -20,6 +20,7 @@ import {
 import { createPaperSession, DEFAULT_PAPER_EXIT, type PaperSession } from '../../core/execution';
 import { createSimAccount, summarizeSimAccount } from '../../core/simulation';
 import { POLITICIAN_WALLETS, rankWallets } from '../../core/wallets';
+import { fetchMajorCoins, COINGECKO_HOST, type MajorCoin } from '../../core/market';
 import {
   createDexScreenerEnricher,
   createPumpPortalFeed,
@@ -182,6 +183,23 @@ const DEXSCREENER_HOST = 'api.dexscreener.com';
 /** Mirrors the registry's default budget for DexScreener (300 req / 5 min). */
 const DEX_CAPACITY = 300;
 
+/** HTTP client for the (free, keyless) CoinGecko market ticker; set in initCore. */
+let marketHttp: HttpClient | null = null;
+/** Last good blue-chip prices + when fetched — served within the TTL and as a
+ * fallback when CoinGecko is briefly unreachable (so the ticker never blanks). */
+let marketCache: { coins: MajorCoin[]; at: number } | null = null;
+/** How long a market snapshot is fresh (prices don't need sub-minute updates). */
+const MARKET_TTL_MS = 60_000;
+
+/** Cached blue-chip ticker; refetches past the TTL, keeps last good on failure. */
+async function getMarketPrices(): Promise<MajorCoin[]> {
+  if (marketCache && Date.now() - marketCache.at < MARKET_TTL_MS) return marketCache.coins;
+  if (!marketHttp) return marketCache?.coins ?? [];
+  const coins = await fetchMajorCoins(marketHttp);
+  if (coins.length > 0) marketCache = { coins, at: Date.now() };
+  return marketCache?.coins ?? [];
+}
+
 /** Snapshot every tracked API's remaining budget for the Network usage tracker. */
 function collectApiStatus(): ApiStatus {
   const budgets: ApiBudget[] = [];
@@ -342,6 +360,9 @@ async function initCore(): Promise<void> {
     },
   };
   const enricher = createDexScreenerEnricher({ httpClient: countingDexHttp });
+
+  // Free, keyless market ticker (CoinGecko) on its own rate-limited client.
+  marketHttp = createFullHttpClient({ rateLimiter: rateRegistry.forDomain(COINGECKO_HOST) });
   const snapshotCache = createTokenSnapshotCache();
   const riskCache = createRiskReportCache();
   const semaphore = createSemaphore(5);
@@ -527,6 +548,8 @@ function registerIpc(): void {
   ipcMain.handle(IPC.PAPER_SUMMARY, () => paperStrategies());
 
   ipcMain.handle(IPC.EXEC_MODE, (): ExecutionMode => executionMode);
+
+  ipcMain.handle(IPC.MARKET_PRICES, () => getMarketPrices());
 
   ipcMain.handle(IPC.AUTO_TRADE_GET, () => autoTrade);
 

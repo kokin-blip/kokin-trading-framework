@@ -83,6 +83,9 @@ const api: PumpDeckAPI = {
 
   setAutoTrade: (enabled) =>
     ipcRenderer.invoke(IPC.AUTO_TRADE_SET, enabled) as ReturnType<PumpDeckAPI['setAutoTrade']>,
+
+  getMarketPrices: () =>
+    ipcRenderer.invoke(IPC.MARKET_PRICES) as ReturnType<PumpDeckAPI['getMarketPrices']>,
 };
 
 contextBridge.exposeInMainWorld('pumpdeck', api);

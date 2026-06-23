@@ -4,6 +4,7 @@ import type { DeployerProfile } from '../core/types/deployer';
 import type { TrackedWallet, WalletHit, WalletCategory } from '../core/types/wallet';
 import type { SimSummary } from '../core/types/simulation';
 import type { CuratedWallet, WalletPerformance } from '../core/wallets';
+import type { MajorCoin } from '../core/market';
 import type { FeedStatus } from '../core/ingestion/websocket';
 import type { TokenHistoryPoint } from '../core/storage';
 
@@ -17,6 +18,7 @@ export type {
   SimSummary,
   CuratedWallet,
   WalletPerformance,
+  MajorCoin,
 };
 
 /**
@@ -72,6 +74,7 @@ export const IPC = {
   EXEC_MODE: 'pumpdeck:exec:mode',
   AUTO_TRADE_GET: 'pumpdeck:autotrade:get',
   AUTO_TRADE_SET: 'pumpdeck:autotrade:set',
+  MARKET_PRICES: 'pumpdeck:market:prices',
 } as const;
 
 // ---------------------------------------------------------------------------
@@ -179,6 +182,8 @@ export interface PumpDeckAPI {
   getAutoTrade(): Promise<boolean>;
   /** Arm/disarm the auto-trader; returns the resulting state. */
   setAutoTrade(enabled: boolean): Promise<boolean>;
+  /** Blue-chip market ticker (BTC/ETH/SOL/…). Empty when the source is unreachable. */
+  getMarketPrices(): Promise<MajorCoin[]>;
 }
 
 // Augment the global Window type so the renderer gets full type safety.
