@@ -21,7 +21,7 @@ import {
 import { createPaperSession, DEFAULT_PAPER_EXIT, type PaperSession } from '../../core/execution';
 import { createSimAccount, summarizeSimAccount, closedTrades } from '../../core/simulation';
 import type { ClosedTrade } from '../../core/types/simulation';
-import { POLITICIAN_WALLETS, rankWallets } from '../../core/wallets';
+import { CURATED_WALLETS, rankWallets } from '../../core/wallets';
 import { fetchMajorCoins, COINGECKO_HOST, type MajorCoin } from '../../core/market';
 import {
   createDexScreenerEnricher,
@@ -822,7 +822,7 @@ function registerIpc(): void {
     return getRecentWalletHits(db, limit);
   });
 
-  ipcMain.handle(IPC.WALLET_CURATED, () => POLITICIAN_WALLETS);
+  ipcMain.handle(IPC.WALLET_CURATED, () => CURATED_WALLETS);
 
   ipcMain.handle(IPC.WALLET_STATS, () => {
     if (!db) return [];

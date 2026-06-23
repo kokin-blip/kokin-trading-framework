@@ -182,11 +182,11 @@ function CuratedSuggestions({
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
       <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between' }}>
-        <span className="eyebrow">Suggested · Politicians</span>
+        <span className="eyebrow">Suggested · Smart money &amp; figures</span>
       </div>
       <p style={{ margin: 0, fontSize: '0.7rem', color: 'var(--text-dim)', lineHeight: 1.45 }}>
-        Public-figure crypto entities. Politicians don&apos;t disclose Solana wallets, so these are
-        leads — open the source to find and confirm an address before tracking.
+        Leads, not endorsements. Top traders churn and politicians don&apos;t disclose wallets, so
+        open the source to copy a current address, paste it above, and let the leaderboard rank it.
       </p>
       <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
         {curated.map((c) => {

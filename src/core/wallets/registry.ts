@@ -74,3 +74,44 @@ export const POLITICIAN_WALLETS: CuratedWallet[] = [
     verified: false,
   },
 ];
+
+/**
+ * Smart-money leads. Top Solana memecoin traders churn and get burned, so a
+ * hardcoded address list would be stale (and unverifiable) within days — exactly
+ * what §8 warns against. Instead these point at the live, free leaderboards
+ * where you can copy a *current* top wallet's address; paste it via Manage
+ * (category Whale/Insider) and the copy strategy follows it while the
+ * smart-money leaderboard ranks it by the realized P&L it actually earns here.
+ */
+export const SMART_MONEY_WALLETS: CuratedWallet[] = [
+  {
+    label: 'Kolscan — top traders',
+    category: 'whale',
+    address: null,
+    twitter: null,
+    source: 'https://kolscan.io/',
+    note: 'Free live leaderboard of Solana traders ranked by realized P&L.',
+    verified: false,
+  },
+  {
+    label: 'GMGN — smart money',
+    category: 'insider',
+    address: null,
+    twitter: null,
+    source: 'https://gmgn.ai/',
+    note: 'Wallets labelled KOL / whale / smart-money by PnL + trade history.',
+    verified: false,
+  },
+  {
+    label: 'Dune — profitable wallets',
+    category: 'whale',
+    address: null,
+    twitter: null,
+    source: 'https://dune.com/maditim/solmemecoinstradewallets',
+    note: 'Community Dune board of profitable Solana memecoin wallets.',
+    verified: false,
+  },
+];
+
+/** All curated suggestions (politician + smart-money leads), for the UI. */
+export const CURATED_WALLETS: CuratedWallet[] = [...POLITICIAN_WALLETS, ...SMART_MONEY_WALLETS];
