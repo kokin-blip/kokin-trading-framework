@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { RiskBadge } from './RiskBadge';
+import { CoinPicker } from './CoinPicker';
 import type {
   AppPipelineEvent,
   FeedStatus,
@@ -56,7 +57,10 @@ function timeAgo(ms: number): string {
 
 function Stat({ label, value, accent }: { label: string; value: string; accent?: boolean }) {
   return (
-    <div className="glass-card" style={{ padding: '1rem 1.25rem', display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+    <div
+      className="glass-card"
+      style={{ padding: '1rem 1.25rem', display: 'flex', flexDirection: 'column', gap: '0.35rem' }}
+    >
       <span className="eyebrow">{label}</span>
       <span
         style={{
@@ -124,7 +128,9 @@ function HitRow({
 
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-          <span style={{ fontWeight: 650, fontSize: '0.8125rem', color: 'var(--text)' }}>{hit.label}</span>
+          <span style={{ fontWeight: 650, fontSize: '0.8125rem', color: 'var(--text)' }}>
+            {hit.label}
+          </span>
           <span
             style={{
               fontSize: '0.6rem',
@@ -142,12 +148,22 @@ function HitRow({
             {hit.tokenSymbol || truncate(hit.mint)}
           </span>
           {hit.marketCapSol !== null && (
-            <span style={{ fontSize: '0.7rem', color: 'var(--text-dim)' }}>MC {hit.marketCapSol.toFixed(1)} SOL</span>
+            <span style={{ fontSize: '0.7rem', color: 'var(--text-dim)' }}>
+              MC {hit.marketCapSol.toFixed(1)} SOL
+            </span>
           )}
         </div>
       </div>
 
-      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '0.15rem', flexShrink: 0 }}>
+      <div
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'flex-end',
+          gap: '0.15rem',
+          flexShrink: 0,
+        }}
+      >
         <span style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text)' }}>
           {hit.amountSol.toFixed(2)} SOL
         </span>
@@ -157,7 +173,9 @@ function HitRow({
       <button
         className="btn-ghost"
         style={{ padding: '0.3rem 0.6rem', fontSize: '0.7rem', flexShrink: 0 }}
-        onClick={() => { onAnalyze(hit.mint); }}
+        onClick={() => {
+          onAnalyze(hit.mint);
+        }}
       >
         Vet
       </button>
@@ -176,7 +194,12 @@ function CuratedSuggestions({
 }: {
   curated: CuratedWallet[];
   wallets: TrackedWallet[];
-  onAdd: (input: { address: string; label: string; category: WalletCategory; twitter: string }) => Promise<string | null>;
+  onAdd: (input: {
+    address: string;
+    label: string;
+    category: WalletCategory;
+    twitter: string;
+  }) => Promise<string | null>;
 }) {
   const tracked = useMemo(() => new Set(wallets.map((w) => w.address)), [wallets]);
   return (
@@ -205,10 +228,28 @@ function CuratedSuggestions({
                 border: '1px solid var(--border)',
               }}
             >
-              <span style={{ width: 6, height: 6, borderRadius: '50%', background: dotColor, flexShrink: 0 }} />
+              <span
+                style={{
+                  width: 6,
+                  height: 6,
+                  borderRadius: '50%',
+                  background: dotColor,
+                  flexShrink: 0,
+                }}
+              />
               <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--text)' }}>{c.label}</div>
-                <div style={{ fontSize: '0.68rem', color: 'var(--text-dim)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                <div style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--text)' }}>
+                  {c.label}
+                </div>
+                <div
+                  style={{
+                    fontSize: '0.68rem',
+                    color: 'var(--text-dim)',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
                   {c.note}
                 </div>
               </div>
@@ -218,7 +259,12 @@ function CuratedSuggestions({
                   style={{ padding: '0.3rem 0.6rem', fontSize: '0.7rem', flexShrink: 0 }}
                   disabled={alreadyTracked}
                   onClick={() => {
-                    void onAdd({ address: c.address as string, label: c.label, category: c.category, twitter: c.twitter ?? '' });
+                    void onAdd({
+                      address: c.address as string,
+                      label: c.label,
+                      category: c.category,
+                      twitter: c.twitter ?? '',
+                    });
                   }}
                 >
                   {alreadyTracked ? 'Tracking' : 'Track'}
@@ -227,7 +273,9 @@ function CuratedSuggestions({
                 <button
                   className="btn-ghost"
                   style={{ padding: '0.3rem 0.6rem', fontSize: '0.7rem', flexShrink: 0 }}
-                  onClick={() => { window.open(c.source, '_blank'); }}
+                  onClick={() => {
+                    window.open(c.source, '_blank');
+                  }}
                 >
                   Find ↗
                 </button>
@@ -252,7 +300,12 @@ function WalletManager({
 }: {
   wallets: TrackedWallet[];
   curated: CuratedWallet[];
-  onAdd: (input: { address: string; label: string; category: WalletCategory; twitter: string }) => Promise<string | null>;
+  onAdd: (input: {
+    address: string;
+    label: string;
+    category: WalletCategory;
+    twitter: string;
+  }) => Promise<string | null>;
   onRemove: (address: string) => void;
 }) {
   const [address, setAddress] = useState('');
@@ -266,7 +319,12 @@ function WalletManager({
     if (!address.trim() || !label.trim() || busy) return;
     setBusy(true);
     setError(null);
-    const err = await onAdd({ address: address.trim(), label: label.trim(), category, twitter: twitter.trim() });
+    const err = await onAdd({
+      address: address.trim(),
+      label: label.trim(),
+      category,
+      twitter: twitter.trim(),
+    });
     setBusy(false);
     if (err) {
       setError(err);
@@ -286,22 +344,30 @@ function WalletManager({
             type="text"
             placeholder="Wallet address (base58)"
             value={address}
-            onChange={(e) => { setAddress(e.target.value); }}
+            onChange={(e) => {
+              setAddress(e.target.value);
+            }}
             style={{ flex: 2 }}
           />
           <input
             type="text"
             placeholder="Label, e.g. Ansem"
             value={label}
-            onChange={(e) => { setLabel(e.target.value); }}
-            onKeyDown={(e) => { if (e.key === 'Enter') void submit(); }}
+            onChange={(e) => {
+              setLabel(e.target.value);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') void submit();
+            }}
             style={{ flex: 1 }}
           />
         </div>
         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
           <select
             value={category}
-            onChange={(e) => { setCategory(e.target.value as WalletCategory); }}
+            onChange={(e) => {
+              setCategory(e.target.value as WalletCategory);
+            }}
             style={{
               background: 'var(--surface-2)',
               border: '1px solid var(--border)',
@@ -314,18 +380,28 @@ function WalletManager({
             }}
           >
             {CATEGORY_ORDER.map((c) => (
-              <option key={c} value={c}>{CATEGORY_META[c].label}</option>
+              <option key={c} value={c}>
+                {CATEGORY_META[c].label}
+              </option>
             ))}
           </select>
           <input
             type="text"
             placeholder="@twitter (optional)"
             value={twitter}
-            onChange={(e) => { setTwitter(e.target.value); }}
-            onKeyDown={(e) => { if (e.key === 'Enter') void submit(); }}
+            onChange={(e) => {
+              setTwitter(e.target.value);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') void submit();
+            }}
             style={{ flex: 1 }}
           />
-          <button className="btn-primary" onClick={() => void submit()} disabled={busy || !address.trim() || !label.trim()}>
+          <button
+            className="btn-primary"
+            onClick={() => void submit()}
+            disabled={busy || !address.trim() || !label.trim()}
+          >
             {busy ? 'Adding…' : 'Add'}
           </button>
         </div>
@@ -357,11 +433,20 @@ function WalletManager({
                 padding: '0.2rem 0.4rem 0.2rem 0.6rem',
               }}
             >
-              <span style={{ width: 5, height: 5, borderRadius: '50%', background: CATEGORY_META[w.category].color }} />
+              <span
+                style={{
+                  width: 5,
+                  height: 5,
+                  borderRadius: '50%',
+                  background: CATEGORY_META[w.category].color,
+                }}
+              />
               {w.label}
               <button
                 aria-label={`Remove ${w.label}`}
-                onClick={() => { onRemove(w.address); }}
+                onClick={() => {
+                  onRemove(w.address);
+                }}
                 style={{
                   background: 'transparent',
                   border: 'none',
@@ -394,7 +479,10 @@ function Leaderboard({ stats }: { stats: WalletPerformance[] }) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
-      <span className="eyebrow" title="Realized P&L from trades observed after each wallet was added">
+      <span
+        className="eyebrow"
+        title="Realized P&L from trades observed after each wallet was added"
+      >
         Smart money · P&amp;L since tracked
       </span>
       <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
@@ -413,10 +501,29 @@ function Leaderboard({ stats }: { stats: WalletPerformance[] }) {
                 border: '1px solid var(--border)',
               }}
             >
-              <span style={{ fontSize: '0.65rem', fontWeight: 700, color: 'var(--text-dim)', width: 14, flexShrink: 0 }}>
+              <span
+                style={{
+                  fontSize: '0.65rem',
+                  fontWeight: 700,
+                  color: 'var(--text-dim)',
+                  width: 14,
+                  flexShrink: 0,
+                }}
+              >
                 {i + 1}
               </span>
-              <span style={{ flex: 1, minWidth: 0, fontSize: '0.78rem', fontWeight: 600, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              <span
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  fontSize: '0.78rem',
+                  fontWeight: 600,
+                  color: 'var(--text)',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+              >
                 {s.label}
               </span>
               <span style={{ fontSize: '0.68rem', color: 'var(--text-dim)', flexShrink: 0 }}>
@@ -456,32 +563,84 @@ function StrategyRow({ strat }: { strat: StrategySummary }) {
   const up = s.totalPnlSol >= 0;
   const pnlColor = !traded ? 'var(--text-muted)' : up ? 'var(--tier-low)' : 'var(--tier-high)';
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', padding: '0.75rem 0', borderTop: '1px solid var(--border)' }}>
-      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: '0.5rem' }}>
+    <div
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '0.4rem',
+        padding: '0.75rem 0',
+        borderTop: '1px solid var(--border)',
+      }}
+    >
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'baseline',
+          justifyContent: 'space-between',
+          gap: '0.5rem',
+        }}
+      >
         <div style={{ minWidth: 0 }}>
-          <div style={{ fontSize: '0.8125rem', fontWeight: 650, color: 'var(--text)' }}>{strat.label}</div>
-          <div style={{ fontSize: '0.66rem', color: 'var(--text-dim)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{strat.note}</div>
+          <div style={{ fontSize: '0.8125rem', fontWeight: 650, color: 'var(--text)' }}>
+            {strat.label}
+          </div>
+          <div
+            style={{
+              fontSize: '0.66rem',
+              color: 'var(--text-dim)',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {strat.note}
+          </div>
         </div>
         <div style={{ textAlign: 'right', flexShrink: 0 }}>
-          <div style={{ fontSize: '1.1rem', fontWeight: 700, letterSpacing: '-0.02em', color: pnlColor, lineHeight: 1.1 }}>
+          <div
+            style={{
+              fontSize: '1.1rem',
+              fontWeight: 700,
+              letterSpacing: '-0.02em',
+              color: pnlColor,
+              lineHeight: 1.1,
+            }}
+          >
             {signedSol(s.totalPnlSol)} SOL
           </div>
           <div style={{ fontSize: '0.7rem', fontWeight: 600, color: pnlColor }}>
-            {s.pnlPct >= 0 ? '+' : '−'}{Math.abs(s.pnlPct).toFixed(1)}%
+            {s.pnlPct >= 0 ? '+' : '−'}
+            {Math.abs(s.pnlPct).toFixed(1)}%
           </div>
         </div>
       </div>
       <div style={{ display: 'flex', gap: '1rem', fontSize: '0.66rem', color: 'var(--text-dim)' }}>
         <span>Equity {s.equitySol.toFixed(2)}</span>
         <span>Open {s.openPositions}</span>
-        <span>Trades {s.filledTrades} ({s.buyCount}B/{s.sellCount}S)</span>
+        <span>
+          Trades {s.filledTrades} ({s.buyCount}B/{s.sellCount}S)
+        </span>
       </div>
       {strat.autoExit !== null && (
         <div
           title="Open paper positions are auto-managed by this exit ladder"
-          style={{ fontSize: '0.6rem', color: 'var(--tier-low)', display: 'flex', alignItems: 'center', gap: '0.35rem' }}
+          style={{
+            fontSize: '0.6rem',
+            color: 'var(--tier-low)',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.35rem',
+          }}
         >
-          <span style={{ width: 5, height: 5, borderRadius: '50%', background: 'var(--tier-low)', flexShrink: 0 }} />
+          <span
+            style={{
+              width: 5,
+              height: 5,
+              borderRadius: '50%',
+              background: 'var(--tier-low)',
+              flexShrink: 0,
+            }}
+          />
           {strat.autoExit}
         </div>
       )}
@@ -489,7 +648,13 @@ function StrategyRow({ strat }: { strat: StrategySummary }) {
   );
 }
 
-function PaperCard({ strategies, autoTrade }: { strategies: StrategySummary[]; autoTrade: boolean }) {
+function PaperCard({
+  strategies,
+  autoTrade,
+}: {
+  strategies: StrategySummary[];
+  autoTrade: boolean;
+}) {
   const anyTraded = strategies.some((s) => s.summary.filledTrades > 0);
   const anySells = strategies.some((s) => s.summary.sellCount > 0);
   const [exportMsg, setExportMsg] = useState<string | null>(null);
@@ -503,8 +668,18 @@ function PaperCard({ strategies, autoTrade }: { strategies: StrategySummary[]; a
   }
 
   return (
-    <div className="glass-card" style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
+    <div
+      className="glass-card"
+      style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}
+    >
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '0.5rem',
+        }}
+      >
         <h3 className="section-title">Paper P&amp;L · Edge</h3>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
           <button
@@ -544,9 +719,10 @@ function PaperCard({ strategies, autoTrade }: { strategies: StrategySummary[]; a
 
       {!anyTraded ? (
         <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--text-dim)', lineHeight: 1.5 }}>
-          Nothing simulated yet. Each strategy runs a virtual 10 SOL book — even with auto-trade off — so you can see
-          what you <em>would</em> have made: the <strong>Signal</strong> strategy needs the Live Feed running;{' '}
-          <strong>Copy smart money</strong> reacts when a tracked wallet trades.
+          Nothing simulated yet. Each strategy runs a virtual 10 SOL book — even with auto-trade off
+          — so you can see what you <em>would</em> have made: the <strong>Signal</strong> strategy
+          needs the Live Feed running; <strong>Copy smart money</strong> reacts when a tracked
+          wallet trades.
         </p>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column' }}>
@@ -576,9 +752,18 @@ function FeedHealthBar({ health }: { health: FeedHealth | null }) {
   return (
     <div
       className="glass-card"
-      style={{ padding: '0.5rem 0.9rem', display: 'flex', flexWrap: 'wrap', gap: '0.5rem 1.25rem', fontSize: '0.66rem', alignItems: 'center' }}
+      style={{
+        padding: '0.5rem 0.9rem',
+        display: 'flex',
+        flexWrap: 'wrap',
+        gap: '0.5rem 1.25rem',
+        fontSize: '0.66rem',
+        alignItems: 'center',
+      }}
     >
-      <span className="eyebrow" style={{ marginRight: '0.25rem' }}>Signal funnel</span>
+      <span className="eyebrow" style={{ marginRight: '0.25rem' }}>
+        Signal funnel
+      </span>
       {item('scored', health.eventsProcessed)}
       {item('sampled-out', health.eventsDropped)}
       {item('queue', health.candidateQueue, 'var(--text)')}
@@ -587,7 +772,8 @@ function FeedHealthBar({ health }: { health: FeedHealth | null }) {
       {item('turned risky', f.rejectedRisk)}
       {item('no momentum', f.neverConfirmed)}
       {item('faded out', f.expired)}
-      {considered > 0 && item('entry rate', `${((f.bought / considered) * 100).toFixed(0)}%`, 'var(--accent)')}
+      {considered > 0 &&
+        item('entry rate', `${((f.bought / considered) * 100).toFixed(0)}%`, 'var(--accent)')}
     </div>
   );
 }
@@ -606,19 +792,19 @@ function MarketTicker({ coins }: { coins: MajorCoin[] }) {
   if (coins.length === 0) return null;
   return (
     <div
-      className="glass-card"
       style={{
         display: 'flex',
         alignItems: 'stretch',
         gap: 0,
-        padding: '0.5rem 0.25rem',
+        padding: '0.15rem 0',
         overflowX: 'auto',
       }}
     >
       {coins.map((c, i) => {
         const change = c.change24hPct;
         const up = (change ?? 0) >= 0;
-        const changeColor = change === null ? 'var(--text-dim)' : up ? 'var(--tier-low)' : 'var(--tier-high)';
+        const changeColor =
+          change === null ? 'var(--text-dim)' : up ? 'var(--tier-low)' : 'var(--tier-high)';
         return (
           <div
             key={c.id}
@@ -631,10 +817,19 @@ function MarketTicker({ coins }: { coins: MajorCoin[] }) {
               flexShrink: 0,
             }}
           >
-            <span style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text)', letterSpacing: '0.02em' }}>
+            <span
+              style={{
+                fontSize: '0.72rem',
+                fontWeight: 700,
+                color: 'var(--text)',
+                letterSpacing: '0.02em',
+              }}
+            >
               {c.symbol}
             </span>
-            <span style={{ fontSize: '0.72rem', fontWeight: 500, color: 'var(--text-muted)' }}>{fmtUsd(c.priceUsd)}</span>
+            <span style={{ fontSize: '0.72rem', fontWeight: 500, color: 'var(--text-muted)' }}>
+              {fmtUsd(c.priceUsd)}
+            </span>
             <span style={{ fontSize: '0.68rem', fontWeight: 600, color: changeColor }}>
               {change === null ? '—' : `${up ? '▲' : '▼'} ${Math.abs(change).toFixed(1)}%`}
             </span>
@@ -649,7 +844,13 @@ function MarketTicker({ coins }: { coins: MajorCoin[] }) {
 // Dashboard
 // ---------------------------------------------------------------------------
 
-export function DashboardPanel({ onAnalyze, autoTrade }: { onAnalyze: (mint: string) => void; autoTrade: boolean }) {
+export function DashboardPanel({
+  onAnalyze,
+  autoTrade,
+}: {
+  onAnalyze: (mint: string) => void;
+  autoTrade: boolean;
+}) {
   const [events, setEvents] = useState<AppPipelineEvent[]>([]);
   const [status, setStatus] = useState<FeedStatus>('disconnected');
   const [wallets, setWallets] = useState<TrackedWallet[]>([]);
@@ -661,6 +862,11 @@ export function DashboardPanel({ onAnalyze, autoTrade }: { onAnalyze: (mint: str
   const [markets, setMarkets] = useState<MajorCoin[]>([]);
   const [feedHealth, setFeedHealth] = useState<FeedHealth | null>(null);
   const [lens, setLens] = useState<'all' | 'politician'>('all');
+  const [showCoins, setShowCoins] = useState(false);
+
+  const refreshMarkets = useCallback(() => {
+    void window.pumpdeck.getMarketPrices().then(setMarkets);
+  }, []);
 
   const refreshStats = useCallback(async () => {
     setStats(await window.pumpdeck.getWalletStats());
@@ -702,7 +908,14 @@ export function DashboardPanel({ onAnalyze, autoTrade }: { onAnalyze: (mint: str
       void window.pumpdeck.getFeedHealth().then(setFeedHealth);
     }, 5_000);
 
-    return () => { unsubEvent(); unsubStatus(); unsubHit(); unsubPaper(); clearInterval(marketTimer); clearInterval(healthTimer); };
+    return () => {
+      unsubEvent();
+      unsubStatus();
+      unsubHit();
+      unsubPaper();
+      clearInterval(marketTimer);
+      clearInterval(healthTimer);
+    };
   }, [refreshWallets, refreshStats]);
 
   const categoryByAddress = useMemo(() => {
@@ -726,10 +939,7 @@ export function DashboardPanel({ onAnalyze, autoTrade }: { onAnalyze: (mint: str
 
   // Fresh, lower-risk launches — the "worth a look" column.
   const movers = useMemo(
-    () =>
-      events
-        .filter((e) => e.report.tier === 'low' || e.report.tier === 'medium')
-        .slice(0, 8),
+    () => events.filter((e) => e.report.tier === 'low' || e.report.tier === 'medium').slice(0, 8),
     [events],
   );
 
@@ -738,7 +948,12 @@ export function DashboardPanel({ onAnalyze, autoTrade }: { onAnalyze: (mint: str
     [events],
   );
 
-  async function handleAdd(input: { address: string; label: string; category: WalletCategory; twitter: string }) {
+  async function handleAdd(input: {
+    address: string;
+    label: string;
+    category: WalletCategory;
+    twitter: string;
+  }) {
     const res = await window.pumpdeck.addTrackedWallet({
       address: input.address,
       label: input.label,
@@ -756,48 +971,145 @@ export function DashboardPanel({ onAnalyze, autoTrade }: { onAnalyze: (mint: str
   }
 
   return (
-    <div style={{ maxWidth: '1200px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+    <div
+      style={{
+        maxWidth: '1200px',
+        margin: '0 auto',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '1.25rem',
+      }}
+    >
       {/* Header */}
       <div className="fade-up">
-        <p className="eyebrow" style={{ marginBottom: '0.4rem' }}>Command Center</p>
+        <p className="eyebrow" style={{ marginBottom: '0.4rem' }}>
+          Command Center
+        </p>
         <h1 className="display" style={{ margin: 0, fontSize: '1.75rem', lineHeight: 1.05 }}>
           What notable money is doing — right now.
         </h1>
       </div>
 
-      {/* Blue-chip market context */}
-      <MarketTicker coins={markets} />
+      {/* Tracked-coin market context + picker */}
+      <div
+        className="glass-card"
+        style={{ padding: '0.75rem 1rem', display: 'flex', flexDirection: 'column', gap: '0.6rem' }}
+      >
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '0.5rem',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.5rem' }}>
+            <span className="eyebrow">Your coins</span>
+            <span style={{ fontSize: '0.66rem', color: 'var(--text-dim)' }}>
+              live prices · drives Long-term &amp; Simulation
+            </span>
+          </div>
+          <button
+            className="btn-ghost"
+            style={{ padding: '0.3rem 0.7rem', fontSize: '0.7rem' }}
+            onClick={() => {
+              setShowCoins((v) => !v);
+            }}
+          >
+            {showCoins ? 'Done' : 'Edit coins'}
+          </button>
+        </div>
+
+        <AnimatePresence initial={false}>
+          {showCoins && (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              style={{ overflow: 'hidden' }}
+            >
+              <div style={{ padding: '0.5rem 0.1rem 0.25rem' }}>
+                <CoinPicker onChange={refreshMarkets} />
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {markets.length > 0 ? (
+          <MarketTicker coins={markets} />
+        ) : (
+          <p style={{ margin: 0, fontSize: '0.75rem', color: 'var(--text-dim)' }}>
+            {showCoins ? 'Pick coins above to populate the ticker.' : 'Loading prices…'}
+          </p>
+        )}
+      </div>
 
       {/* Feed health + signal entry funnel */}
       <FeedHealthBar health={feedHealth} />
 
       {/* Stat row */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '1rem' }}>
-        <Stat label="Feed" value={status === 'connected' ? 'Live' : status === 'connecting' ? 'Connecting' : 'Offline'} accent={status === 'connected'} />
+        <Stat
+          label="Feed"
+          value={
+            status === 'connected' ? 'Live' : status === 'connecting' ? 'Connecting' : 'Offline'
+          }
+          accent={status === 'connected'}
+        />
         <Stat label="Scored this session" value={String(events.length)} />
         <Stat label="High-risk flagged" value={String(flagged)} />
         <Stat label="Tracked wallets" value={String(wallets.length)} accent={wallets.length > 0} />
       </div>
 
       {/* Main two-column */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: '1.25rem', alignItems: 'start' }}>
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: '1.4fr 1fr',
+          gap: '1.25rem',
+          alignItems: 'start',
+        }}
+      >
         {/* ── Tracked wallets ── */}
-        <div className="glass-card" style={{ padding: '1.5rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
+        <div
+          className="glass-card"
+          style={{ padding: '1.5rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '0.5rem',
+            }}
+          >
             <h3 className="section-title">Tracked Wallets · Live</h3>
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
               {/* Politicians lens — only worth showing once politicians are tracked */}
               {politicianCount > 0 && (
-                <div style={{ display: 'flex', gap: '0.125rem', padding: '0.15rem', borderRadius: '0.6rem', background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    gap: '0.125rem',
+                    padding: '0.15rem',
+                    borderRadius: '0.6rem',
+                    background: 'var(--surface-2)',
+                    border: '1px solid var(--border)',
+                  }}
+                >
                   {(['all', 'politician'] as const).map((l) => {
                     const active = lens === l;
                     return (
                       <button
                         key={l}
-                        onClick={() => { setLens(l); }}
+                        onClick={() => {
+                          setLens(l);
+                        }}
                         style={{
                           background: active ? 'var(--accent-soft)' : 'transparent',
-                          border: active ? '1px solid var(--border-bright)' : '1px solid transparent',
+                          border: active
+                            ? '1px solid var(--border-bright)'
+                            : '1px solid transparent',
                           color: active ? 'var(--accent)' : 'var(--text-muted)',
                           borderRadius: '0.45rem',
                           padding: '0.2rem 0.5rem',
@@ -816,7 +1128,9 @@ export function DashboardPanel({ onAnalyze, autoTrade }: { onAnalyze: (mint: str
               <button
                 className="btn-ghost"
                 style={{ padding: '0.35rem 0.7rem', fontSize: '0.7rem' }}
-                onClick={() => { setShowManager((v) => !v); }}
+                onClick={() => {
+                  setShowManager((v) => !v);
+                }}
               >
                 {showManager ? 'Done' : 'Manage'}
               </button>
@@ -831,7 +1145,12 @@ export function DashboardPanel({ onAnalyze, autoTrade }: { onAnalyze: (mint: str
                 exit={{ opacity: 0, height: 0 }}
                 style={{ overflow: 'hidden' }}
               >
-                <WalletManager wallets={wallets} curated={curated} onAdd={handleAdd} onRemove={(a) => void handleRemove(a)} />
+                <WalletManager
+                  wallets={wallets}
+                  curated={curated}
+                  onAdd={handleAdd}
+                  onRemove={(a) => void handleRemove(a)}
+                />
               </motion.div>
             )}
           </AnimatePresence>
@@ -840,9 +1159,22 @@ export function DashboardPanel({ onAnalyze, autoTrade }: { onAnalyze: (mint: str
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', minHeight: 120 }}>
             {visibleHits.length === 0 ? (
-              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '0.6rem', padding: '2.5rem 1rem', textAlign: 'center', color: 'var(--text-dim)' }}>
+              <div
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '0.6rem',
+                  padding: '2.5rem 1rem',
+                  textAlign: 'center',
+                  color: 'var(--text-dim)',
+                }}
+              >
                 <span style={{ fontSize: '0.8125rem', color: 'var(--text-muted)' }}>
-                  {wallets.length === 0 ? 'No wallets tracked yet.' : 'Watching — no trades from your wallets yet.'}
+                  {wallets.length === 0
+                    ? 'No wallets tracked yet.'
+                    : 'Watching — no trades from your wallets yet.'}
                 </span>
                 <span style={{ fontSize: '0.75rem', maxWidth: 320 }}>
                   {wallets.length === 0
@@ -850,7 +1182,13 @@ export function DashboardPanel({ onAnalyze, autoTrade }: { onAnalyze: (mint: str
                     : 'A buy or sell by any tracked wallet shows up here the instant it lands on-chain.'}
                 </span>
                 {wallets.length === 0 && !showManager && (
-                  <button className="btn-primary" style={{ marginTop: '0.4rem' }} onClick={() => { setShowManager(true); }}>
+                  <button
+                    className="btn-primary"
+                    style={{ marginTop: '0.4rem' }}
+                    onClick={() => {
+                      setShowManager(true);
+                    }}
+                  >
                     Add a wallet
                   </button>
                 )}
@@ -876,24 +1214,39 @@ export function DashboardPanel({ onAnalyze, autoTrade }: { onAnalyze: (mint: str
           <PaperCard strategies={strategies} autoTrade={autoTrade} />
 
           {/* Quick analyze */}
-          <div className="glass-card" style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+          <div
+            className="glass-card"
+            style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}
+          >
             <h3 className="section-title">Vet a Mint</h3>
             <QuickAnalyze onAnalyze={onAnalyze} />
           </div>
 
           {/* Fresh low-risk launches */}
-          <div className="glass-card" style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.875rem' }}>
+          <div
+            className="glass-card"
+            style={{
+              padding: '1.25rem',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '0.875rem',
+            }}
+          >
             <h3 className="section-title">Fresh · Lower-Risk Launches</h3>
             {movers.length === 0 ? (
               <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--text-dim)' }}>
-                {status === 'connected' ? 'Scanning new launches…' : 'Feed offline — start it from the Live Feed tab.'}
+                {status === 'connected'
+                  ? 'Scanning new launches…'
+                  : 'Feed offline — start it from the Live Feed tab.'}
               </p>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
                 {movers.map((e) => (
                   <button
                     key={`${e.snapshot.mint}-${e.snapshot.observedAt}`}
-                    onClick={() => { onAnalyze(e.snapshot.mint); }}
+                    onClick={() => {
+                      onAnalyze(e.snapshot.mint);
+                    }}
                     style={{
                       display: 'flex',
                       alignItems: 'center',
@@ -909,9 +1262,25 @@ export function DashboardPanel({ onAnalyze, autoTrade }: { onAnalyze: (mint: str
                     }}
                   >
                     <RiskBadge tier={e.report.tier} score={e.report.score} size="sm" />
-                    <span style={{ flex: 1, minWidth: 0, fontSize: '0.8rem', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    <span
+                      style={{
+                        flex: 1,
+                        minWidth: 0,
+                        fontSize: '0.8rem',
+                        fontWeight: 600,
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
                       {e.snapshot.symbol || '???'}
-                      <span style={{ color: 'var(--text-muted)', fontWeight: 400, marginLeft: '0.4rem' }}>
+                      <span
+                        style={{
+                          color: 'var(--text-muted)',
+                          fontWeight: 400,
+                          marginLeft: '0.4rem',
+                        }}
+                      >
                         {e.snapshot.name || 'Unknown'}
                       </span>
                     </span>
@@ -937,11 +1306,21 @@ function QuickAnalyze({ onAnalyze }: { onAnalyze: (mint: string) => void }) {
         type="text"
         placeholder="Paste mint address…"
         value={mint}
-        onChange={(e) => { setMint(e.target.value); }}
-        onKeyDown={(e) => { if (e.key === 'Enter' && mint.trim()) onAnalyze(mint.trim()); }}
+        onChange={(e) => {
+          setMint(e.target.value);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && mint.trim()) onAnalyze(mint.trim());
+        }}
         style={{ flex: 1 }}
       />
-      <button className="btn-primary" disabled={!mint.trim()} onClick={() => { if (mint.trim()) onAnalyze(mint.trim()); }}>
+      <button
+        className="btn-primary"
+        disabled={!mint.trim()}
+        onClick={() => {
+          if (mint.trim()) onAnalyze(mint.trim());
+        }}
+      >
         Analyze
       </button>
     </div>

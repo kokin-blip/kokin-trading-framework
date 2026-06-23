@@ -27,19 +27,22 @@ const api: PumpDeckAPI = {
   getSignalsForMint: (mint) =>
     ipcRenderer.invoke(IPC.TOKEN_SIGNALS, mint) as ReturnType<PumpDeckAPI['getSignalsForMint']>,
 
-  getApiStatus: () =>
-    ipcRenderer.invoke(IPC.API_STATUS) as ReturnType<PumpDeckAPI['getApiStatus']>,
+  getApiStatus: () => ipcRenderer.invoke(IPC.API_STATUS) as ReturnType<PumpDeckAPI['getApiStatus']>,
 
   onFeedEvent: (cb) => {
     const listener = (_: Electron.IpcRendererEvent, event: AppPipelineEvent) => cb(event);
     ipcRenderer.on(IPC.FEED_EVENT, listener);
-    return () => { ipcRenderer.removeListener(IPC.FEED_EVENT, listener); };
+    return () => {
+      ipcRenderer.removeListener(IPC.FEED_EVENT, listener);
+    };
   },
 
   onFeedStatus: (cb) => {
     const listener = (_: Electron.IpcRendererEvent, status: FeedStatus) => cb(status);
     ipcRenderer.on(IPC.FEED_STATUS, listener);
-    return () => { ipcRenderer.removeListener(IPC.FEED_STATUS, listener); };
+    return () => {
+      ipcRenderer.removeListener(IPC.FEED_STATUS, listener);
+    };
   },
 
   listTrackedWallets: () =>
@@ -48,8 +51,7 @@ const api: PumpDeckAPI = {
   addTrackedWallet: (input) =>
     ipcRenderer.invoke(IPC.WALLET_ADD, input) as ReturnType<PumpDeckAPI['addTrackedWallet']>,
 
-  removeTrackedWallet: (address) =>
-    ipcRenderer.invoke(IPC.WALLET_REMOVE, address) as Promise<void>,
+  removeTrackedWallet: (address) => ipcRenderer.invoke(IPC.WALLET_REMOVE, address) as Promise<void>,
 
   getWalletHits: (limit) =>
     ipcRenderer.invoke(IPC.WALLET_HITS, limit) as ReturnType<PumpDeckAPI['getWalletHits']>,
@@ -57,7 +59,9 @@ const api: PumpDeckAPI = {
   onWalletHit: (cb) => {
     const listener = (_: Electron.IpcRendererEvent, hit: WalletHit) => cb(hit);
     ipcRenderer.on(IPC.WALLET_HIT, listener);
-    return () => { ipcRenderer.removeListener(IPC.WALLET_HIT, listener); };
+    return () => {
+      ipcRenderer.removeListener(IPC.WALLET_HIT, listener);
+    };
   },
 
   getCuratedWallets: () =>
@@ -70,9 +74,12 @@ const api: PumpDeckAPI = {
     ipcRenderer.invoke(IPC.PAPER_SUMMARY) as ReturnType<PumpDeckAPI['getPaperStrategies']>,
 
   onPaperUpdate: (cb) => {
-    const listener = (_: Electron.IpcRendererEvent, strategies: StrategySummary[]) => cb(strategies);
+    const listener = (_: Electron.IpcRendererEvent, strategies: StrategySummary[]) =>
+      cb(strategies);
     ipcRenderer.on(IPC.PAPER_UPDATE, listener);
-    return () => { ipcRenderer.removeListener(IPC.PAPER_UPDATE, listener); };
+    return () => {
+      ipcRenderer.removeListener(IPC.PAPER_UPDATE, listener);
+    };
   },
 
   getExecutionMode: () =>
@@ -87,11 +94,21 @@ const api: PumpDeckAPI = {
   getMarketPrices: () =>
     ipcRenderer.invoke(IPC.MARKET_PRICES) as ReturnType<PumpDeckAPI['getMarketPrices']>,
 
+  getCoins: () => ipcRenderer.invoke(IPC.COINS_GET) as ReturnType<PumpDeckAPI['getCoins']>,
+
+  setTrackedCoins: (coins) =>
+    ipcRenderer.invoke(IPC.COINS_SET, coins) as ReturnType<PumpDeckAPI['setTrackedCoins']>,
+
+  searchCoins: (query) =>
+    ipcRenderer.invoke(IPC.COINS_SEARCH, query) as ReturnType<PumpDeckAPI['searchCoins']>,
+
   getLongTermSignals: () =>
     ipcRenderer.invoke(IPC.LONG_TERM) as ReturnType<PumpDeckAPI['getLongTermSignals']>,
 
   runLongTermSim: (coinId, windowDays) =>
-    ipcRenderer.invoke(IPC.LONG_TERM_SIM, coinId, windowDays) as ReturnType<PumpDeckAPI['runLongTermSim']>,
+    ipcRenderer.invoke(IPC.LONG_TERM_SIM, coinId, windowDays) as ReturnType<
+      PumpDeckAPI['runLongTermSim']
+    >,
 
   exportClosedTrades: () =>
     ipcRenderer.invoke(IPC.EXPORT_CLOSED_TRADES) as ReturnType<PumpDeckAPI['exportClosedTrades']>,

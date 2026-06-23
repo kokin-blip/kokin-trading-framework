@@ -25,12 +25,17 @@ import { CURATED_WALLETS, rankWallets } from '../../core/wallets';
 import {
   fetchMajorCoins,
   fetchDailyCloses,
+  searchCoins,
+  isLongTermEligible,
   evaluateLongTerm,
   backtestLongTerm,
   DEFAULT_LONG_TERM_PARAMS,
   MAJOR_COINS,
+  COIN_CATALOG,
   COINGECKO_HOST,
   type MajorCoin,
+  type CoinMeta,
+  type CoinSearchResult,
 } from '../../core/market';
 import type { LongTermSignal, LongTermSim } from '../ipc-types';
 import {
@@ -132,7 +137,10 @@ const repriceMisses = new Map<string, number>();
  * CONFIRMED early momentum instead of never firing. Tokens that never gain
  * traction simply expire — exactly the ones we don't want.
  */
-const candidates = new Map<string, { event: AppPipelineEvent; firstSeen: number; lastTried: number; tries: number }>();
+const candidates = new Map<
+  string,
+  { event: AppPipelineEvent; firstSeen: number; lastTried: number; tries: number }
+>();
 /** Enricher captured in initCore for candidate re-evaluation. */
 let reevalEnricher: TokenEnricher | null = null;
 /**
@@ -248,8 +256,17 @@ function allClosedTrades(): ClosedTrade[] {
 /** Render closed trades as a CSV string (ISO timestamps, fixed-precision SOL). */
 function closedTradesCsv(rows: ClosedTrade[]): string {
   const header = [
-    'account', 'mint', 'opened_at', 'closed_at', 'hold_minutes',
-    'cost_sol', 'proceeds_sol', 'fee_sol', 'realized_pnl_sol', 'pnl_pct', 'full_close',
+    'account',
+    'mint',
+    'opened_at',
+    'closed_at',
+    'hold_minutes',
+    'cost_sol',
+    'proceeds_sol',
+    'fee_sol',
+    'realized_pnl_sol',
+    'pnl_pct',
+    'full_close',
   ];
   const lines = rows.map((r) =>
     [
@@ -281,7 +298,8 @@ function trackCandidate(event: AppPipelineEvent): void {
   const tier = event.report.tier;
   if (tier !== 'low' && tier !== 'medium') return;
   if (event.signals.some((s) => s.type === 'buy' || s.type === 'avoid')) return; // already actioned at birth
-  if (candidates.has(mint) || signalSession?.account().positions.some((p) => p.mint === mint)) return;
+  if (candidates.has(mint) || signalSession?.account().positions.some((p) => p.mint === mint))
+    return;
   candidates.set(mint, { event, firstSeen: Date.now(), lastTried: 0, tries: 0 });
   if (candidates.size > MAX_CANDIDATES) {
     let oldest: string | null = null;
@@ -315,7 +333,11 @@ async function reevalCandidates(): Promise<void> {
       reevalOutcomes.expired++; // never developed confirmed momentum in its window
       continue;
     }
-    if (now - c.firstSeen >= REEVAL_MIN_AGE_MS && now - c.lastTried >= REEVAL_COOLDOWN_MS && c.tries < REEVAL_MAX_TRIES) {
+    if (
+      now - c.firstSeen >= REEVAL_MIN_AGE_MS &&
+      now - c.lastTried >= REEVAL_COOLDOWN_MS &&
+      c.tries < REEVAL_MAX_TRIES
+    ) {
       due.push(mint);
     }
   }
@@ -362,7 +384,9 @@ async function reevalCandidates(): Promise<void> {
       if (signals.some((s) => s.type === 'buy')) {
         const trades = await signalSession.handleScore(snapshot, signals);
         if (trades.length > 0) {
-          console.log(`[reeval-buy] ${mint.slice(0, 8)}… confirmed momentum (m5 ${momentum?.priceChangePctM5 ?? '?'}%)`);
+          console.log(
+            `[reeval-buy] ${mint.slice(0, 8)}… confirmed momentum (m5 ${momentum?.priceChangePctM5 ?? '?'}%)`,
+          );
           emitPaperUpdate();
         }
         candidates.delete(mint);
@@ -426,11 +450,69 @@ let marketCache: { coins: MajorCoin[]; at: number } | null = null;
 /** How long a market snapshot is fresh (prices don't need sub-minute updates). */
 const MARKET_TTL_MS = 60_000;
 
+/** The coins the user has chosen to track (drives ticker + long-term + sim). */
+let trackedCoins: CoinMeta[] = MAJOR_COINS;
+/** The tracked subset eligible for the Long-term strategy (memecoins excluded). */
+function longTermCoins(): CoinMeta[] {
+  return trackedCoins.filter(isLongTermEligible);
+}
+/** Persisted-settings key — stores the full tracked CoinMeta list as JSON. */
+const TRACKED_COINS_KEY = 'tracked_coins';
+
+/** Validate one persisted/inbound coin record into a CoinMeta (or drop it). */
+function asCoinMeta(v: unknown): CoinMeta | null {
+  if (typeof v !== 'object' || v === null) return null;
+  const r = v as Record<string, unknown>;
+  if (typeof r.id !== 'string' || typeof r.symbol !== 'string' || typeof r.name !== 'string')
+    return null;
+  const kind = r.kind === 'major' || r.kind === 'meme' || r.kind === 'custom' ? r.kind : 'custom';
+  // Prefer the catalog's canonical entry (keeps kind/name authoritative) when known.
+  return (
+    COIN_CATALOG.find((c) => c.id === r.id) ?? { id: r.id, symbol: r.symbol, name: r.name, kind }
+  );
+}
+
+/** De-dupe by id, dropping invalid records; empty input falls back to defaults. */
+function resolveTrackedCoins(list: unknown[]): CoinMeta[] {
+  const seen = new Set<string>();
+  const picked: CoinMeta[] = [];
+  for (const v of list) {
+    const coin = asCoinMeta(v);
+    if (coin && !seen.has(coin.id)) {
+      seen.add(coin.id);
+      picked.push(coin);
+    }
+  }
+  return picked.length > 0 ? picked : MAJOR_COINS;
+}
+
+/** Load the persisted tracked set (called once at startup, after `db` is ready). */
+function loadTrackedCoins(): void {
+  if (!db) return;
+  const raw = getSetting(TRACKED_COINS_KEY, db);
+  if (!raw) return;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (Array.isArray(parsed)) trackedCoins = resolveTrackedCoins(parsed);
+  } catch {
+    /* keep defaults on malformed settings */
+  }
+}
+
+/** Apply a new tracked set: persist it and clear the now-stale market/LT caches. */
+function setTrackedCoins(list: unknown[]): CoinMeta[] {
+  trackedCoins = resolveTrackedCoins(list);
+  if (db) setSetting(TRACKED_COINS_KEY, JSON.stringify(trackedCoins), db);
+  marketCache = null;
+  longTermCache = null;
+  return trackedCoins;
+}
+
 /** Cached blue-chip ticker; refetches past the TTL, keeps last good on failure. */
 async function getMarketPrices(): Promise<MajorCoin[]> {
   if (marketCache && Date.now() - marketCache.at < MARKET_TTL_MS) return marketCache.coins;
   if (!marketHttp) return marketCache?.coins ?? [];
-  const coins = await fetchMajorCoins(marketHttp);
+  const coins = await fetchMajorCoins(marketHttp, trackedCoins);
   if (coins.length > 0) marketCache = { coins, at: Date.now() };
   return marketCache?.coins ?? [];
 }
@@ -471,13 +553,14 @@ async function getLongTermSignals(): Promise<LongTermSignal[]> {
   }
   if (!marketHttp) return longTermCache?.signals ?? [];
 
+  const coins = longTermCoins();
   const ticker = await getMarketPrices();
   const byId = new Map(ticker.map((c) => [c.id, c]));
   const now = Date.now();
   const signals: LongTermSignal[] = [];
 
-  for (let i = 0; i < MAJOR_COINS.length; i++) {
-    const coin = MAJOR_COINS[i]!;
+  for (let i = 0; i < coins.length; i++) {
+    const coin = coins[i]!;
     const cached = closesCache.get(coin.id);
     const fresh = cached !== undefined && Date.now() - cached.at < LONG_TERM_TTL_MS;
     if (i > 0 && !fresh) await sleep(LONG_TERM_FETCH_GAP_MS); // space only real fetches
@@ -503,12 +586,15 @@ async function getLongTermSignals(): Promise<LongTermSignal[]> {
   }
 
   // Merge this pass over any prior cache (new wins per coin) so partial fetches
-  // accumulate toward a complete set instead of clobbering each other.
+  // accumulate toward a complete set instead of clobbering each other. Restrict
+  // to the current eligible set so a just-removed coin drops out of the cache too.
   const merged = new Map<string, LongTermSignal>();
   for (const s of longTermCache?.signals ?? []) merged.set(s.id, s);
   for (const s of signals) merged.set(s.id, s);
-  const ordered = MAJOR_COINS.map((c) => merged.get(c.id)).filter((s): s is LongTermSignal => s !== undefined);
-  const complete = ordered.length === MAJOR_COINS.length;
+  const ordered = coins
+    .map((c) => merged.get(c.id))
+    .filter((s): s is LongTermSignal => s !== undefined);
+  const complete = ordered.length === coins.length;
 
   if (ordered.length > 0) longTermCache = { signals: ordered, at: now, complete };
   return longTermCache?.signals ?? [];
@@ -516,14 +602,16 @@ async function getLongTermSignals(): Promise<LongTermSignal[]> {
 
 /** Run a windowed backtest for one coin (the Simulation tab). Uses cached closes. */
 async function runLongTermSim(coinId: string, windowDays: number): Promise<LongTermSim> {
-  const coin = MAJOR_COINS.find((c) => c.id === coinId) ?? MAJOR_COINS[0]!;
+  const eligible = longTermCoins();
+  const coin = eligible.find((c) => c.id === coinId) ?? eligible[0] ?? MAJOR_COINS[0]!;
   const closes = await getClosesCached(coin.id);
   return {
     id: coin.id,
     symbol: coin.symbol,
     name: coin.name,
     windowDays,
-    backtest: closes.length > 0 ? backtestLongTerm(closes, DEFAULT_LONG_TERM_PARAMS, { windowDays }) : null,
+    backtest:
+      closes.length > 0 ? backtestLongTerm(closes, DEFAULT_LONG_TERM_PARAMS, { windowDays }) : null,
     asOf: Date.now(),
   };
 }
@@ -654,9 +742,14 @@ async function initCore(): Promise<void> {
   // config the moment it is.
   executionMode = config.paperTradingDefault ? 'paper' : 'live';
   autoTrade = getSetting(AUTO_TRADE_KEY, db) === 'true';
+  loadTrackedCoins();
   const signalAccount =
     loadSimAccount(SIGNAL_ACCOUNT_ID, db) ??
-    createSimAccount({ id: SIGNAL_ACCOUNT_ID, mode: 'forward', startingBalanceSol: PAPER_STARTING_BALANCE_SOL });
+    createSimAccount({
+      id: SIGNAL_ACCOUNT_ID,
+      mode: 'forward',
+      startingBalanceSol: PAPER_STARTING_BALANCE_SOL,
+    });
   signalSession = createPaperSession({
     account: signalAccount,
     buySizeSol: config.tradeLimits.maxSolPerTrade,
@@ -665,7 +758,11 @@ async function initCore(): Promise<void> {
   });
   const copyAccount =
     loadSimAccount(COPY_ACCOUNT_ID, db) ??
-    createSimAccount({ id: COPY_ACCOUNT_ID, mode: 'forward', startingBalanceSol: PAPER_STARTING_BALANCE_SOL });
+    createSimAccount({
+      id: COPY_ACCOUNT_ID,
+      mode: 'forward',
+      startingBalanceSol: PAPER_STARTING_BALANCE_SOL,
+    });
   copySession = createPaperSession({
     account: copyAccount,
     buySizeSol: config.tradeLimits.maxSolPerTrade,
@@ -733,7 +830,9 @@ async function initCore(): Promise<void> {
           if (trades.length > 0) emitPaperUpdate();
         })
         .catch((err: unknown) => {
-          console.error(`[paper] ${event.snapshot.mint}: ${err instanceof Error ? err.message : String(err)}`);
+          console.error(
+            `[paper] ${event.snapshot.mint}: ${err instanceof Error ? err.message : String(err)}`,
+          );
         });
     },
     onError: (err, mint) => {
@@ -939,6 +1038,19 @@ function registerIpc(): void {
 
   ipcMain.handle(IPC.MARKET_PRICES, () => getMarketPrices());
 
+  // ── Tracked-coin selection (drives ticker + long-term + simulation) ──
+  ipcMain.handle(IPC.COINS_GET, () => ({ catalog: COIN_CATALOG, tracked: trackedCoins }));
+
+  ipcMain.handle(IPC.COINS_SET, (_event, list: unknown[]): CoinMeta[] =>
+    setTrackedCoins(Array.isArray(list) ? list : []),
+  );
+
+  ipcMain.handle(
+    IPC.COINS_SEARCH,
+    (_event, query: string): Promise<CoinSearchResult[]> =>
+      marketHttp ? searchCoins(marketHttp, query) : Promise.resolve([]),
+  );
+
   ipcMain.handle(IPC.FEED_HEALTH, () => getFeedHealth());
 
   ipcMain.handle(IPC.LONG_TERM, () => getLongTermSignals());
@@ -952,11 +1064,16 @@ function registerIpc(): void {
   ipcMain.handle(IPC.STRATEGY_SET, (_event, patch: Partial<StrategySettings>): StrategySettings => {
     if (activeThresholds) {
       // Mutate in place so the pipeline + re-eval (same reference) pick it up live.
-      if (typeof patch.requireMomentumForBuy === 'boolean') activeThresholds.requireMomentumForBuy = patch.requireMomentumForBuy;
-      if (typeof patch.minPriceChangePctM5 === 'number') activeThresholds.minPriceChangePctM5 = patch.minPriceChangePctM5;
-      if (typeof patch.riskScoreBuyAtOrBelow === 'number') activeThresholds.riskScoreBuyAtOrBelow = patch.riskScoreBuyAtOrBelow;
-      if (typeof patch.minLiquiditySolForBuy === 'number') activeThresholds.minLiquiditySolForBuy = patch.minLiquiditySolForBuy;
-      if (typeof patch.requireBuyCatalyst === 'boolean') activeThresholds.requireBuyCatalyst = patch.requireBuyCatalyst;
+      if (typeof patch.requireMomentumForBuy === 'boolean')
+        activeThresholds.requireMomentumForBuy = patch.requireMomentumForBuy;
+      if (typeof patch.minPriceChangePctM5 === 'number')
+        activeThresholds.minPriceChangePctM5 = patch.minPriceChangePctM5;
+      if (typeof patch.riskScoreBuyAtOrBelow === 'number')
+        activeThresholds.riskScoreBuyAtOrBelow = patch.riskScoreBuyAtOrBelow;
+      if (typeof patch.minLiquiditySolForBuy === 'number')
+        activeThresholds.minLiquiditySolForBuy = patch.minLiquiditySolForBuy;
+      if (typeof patch.requireBuyCatalyst === 'boolean')
+        activeThresholds.requireBuyCatalyst = patch.requireBuyCatalyst;
     }
     const view = strategySettingsView();
     if (db) setSetting(STRATEGY_KEY, JSON.stringify(view), db);
@@ -965,7 +1082,12 @@ function registerIpc(): void {
 
   ipcMain.handle(IPC.EXPORT_CLOSED_TRADES, async () => {
     const rows = allClosedTrades();
-    if (rows.length === 0) return { ok: false, count: 0, error: 'No closed trades yet — the strategies haven’t exited a position.' };
+    if (rows.length === 0)
+      return {
+        ok: false,
+        count: 0,
+        error: 'No closed trades yet — the strategies haven’t exited a position.',
+      };
     const opts = {
       title: 'Export closed trades',
       defaultPath: `pumpdeck-closed-trades-${new Date().toISOString().slice(0, 10)}.csv`,

@@ -1,4 +1,16 @@
-export { fetchMajorCoins, fetchDailyCloses, MAJOR_COINS, COINGECKO_HOST, type MajorCoin } from './prices';
+export {
+  fetchMajorCoins,
+  fetchDailyCloses,
+  searchCoins,
+  isLongTermEligible,
+  MAJOR_COINS,
+  COIN_CATALOG,
+  COINGECKO_HOST,
+  type MajorCoin,
+  type CoinMeta,
+  type CoinKind,
+  type CoinSearchResult,
+} from './prices';
 export { sma, rsi } from './indicators';
 export {
   evaluateLongTerm,

@@ -4,7 +4,14 @@ import type { DeployerProfile } from '../core/types/deployer';
 import type { TrackedWallet, WalletHit, WalletCategory } from '../core/types/wallet';
 import type { SimSummary } from '../core/types/simulation';
 import type { CuratedWallet, WalletPerformance } from '../core/wallets';
-import type { MajorCoin, LongTermAction, LongTermBacktest } from '../core/market';
+import type {
+  MajorCoin,
+  LongTermAction,
+  LongTermBacktest,
+  CoinMeta,
+  CoinKind,
+  CoinSearchResult,
+} from '../core/market';
 import type { FeedStatus } from '../core/ingestion/websocket';
 import type { TokenHistoryPoint } from '../core/storage';
 
@@ -21,7 +28,18 @@ export type {
   MajorCoin,
   LongTermAction,
   LongTermBacktest,
+  CoinMeta,
+  CoinKind,
+  CoinSearchResult,
 };
+
+/** The coin-selection state for the picker: the full catalog + the chosen set. */
+export interface CoinSelection {
+  /** Every coin the user can pick from a list (majors then memecoins). */
+  catalog: CoinMeta[];
+  /** The coins currently tracked (ticker + long-term + simulation). */
+  tracked: CoinMeta[];
+}
 
 /** A long-term majors read for the dashboard — strategy advice on one blue-chip. */
 export interface LongTermSignal {
@@ -167,6 +185,9 @@ export const IPC = {
   AUTO_TRADE_GET: 'pumpdeck:autotrade:get',
   AUTO_TRADE_SET: 'pumpdeck:autotrade:set',
   MARKET_PRICES: 'pumpdeck:market:prices',
+  COINS_GET: 'pumpdeck:coins:get',
+  COINS_SET: 'pumpdeck:coins:set',
+  COINS_SEARCH: 'pumpdeck:coins:search',
   EXPORT_CLOSED_TRADES: 'pumpdeck:export:closed-trades',
   FEED_HEALTH: 'pumpdeck:feed:health',
   STRATEGY_GET: 'pumpdeck:strategy:get',
@@ -282,6 +303,12 @@ export interface PumpDeckAPI {
   setAutoTrade(enabled: boolean): Promise<boolean>;
   /** Blue-chip market ticker (BTC/ETH/SOL/…). Empty when the source is unreachable. */
   getMarketPrices(): Promise<MajorCoin[]>;
+  /** The coin catalog + the user's currently-tracked set (for the coin picker). */
+  getCoins(): Promise<CoinSelection>;
+  /** Replace the tracked set (ticker + long-term + sim); returns the saved set. */
+  setTrackedCoins(coins: CoinMeta[]): Promise<CoinMeta[]>;
+  /** Search CoinGecko for a lesser-known coin to add by hand. */
+  searchCoins(query: string): Promise<CoinSearchResult[]>;
   /** Long-term majors strategy signals (trend + buy-the-dip on daily closes). */
   getLongTermSignals(): Promise<LongTermSignal[]>;
   /** Run a windowed backtest for one coin (Simulation tab). */
