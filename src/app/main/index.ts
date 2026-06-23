@@ -27,11 +27,12 @@ import {
   fetchDailyCloses,
   evaluateLongTerm,
   backtestLongTerm,
+  DEFAULT_LONG_TERM_PARAMS,
   MAJOR_COINS,
   COINGECKO_HOST,
   type MajorCoin,
 } from '../../core/market';
-import type { LongTermSignal } from '../ipc-types';
+import type { LongTermSignal, LongTermSim } from '../ipc-types';
 import {
   createDexScreenerEnricher,
   createPumpPortalFeed,
@@ -434,6 +435,19 @@ async function getMarketPrices(): Promise<MajorCoin[]> {
   return marketCache?.coins ?? [];
 }
 
+/** Full daily-close history per coin, cached an hour — shared by signals + sim. */
+const closesCache = new Map<string, { closes: number[]; at: number }>();
+
+/** Cached daily closes for one coin; fetches (and caches) if stale/absent. */
+async function getClosesCached(id: string): Promise<number[]> {
+  const c = closesCache.get(id);
+  if (c && Date.now() - c.at < LONG_TERM_TTL_MS) return c.closes;
+  if (!marketHttp) return c?.closes ?? [];
+  const closes = await fetchDailyCloses(marketHttp, id, 365);
+  if (closes.length > 0) closesCache.set(id, { closes, at: Date.now() });
+  return closesCache.get(id)?.closes ?? [];
+}
+
 /** Long-term signals are computed off DAILY closes — cache an hour when complete. */
 let longTermCache: { signals: LongTermSignal[]; at: number; complete: boolean } | null = null;
 const LONG_TERM_TTL_MS = 60 * 60 * 1000;
@@ -464,8 +478,10 @@ async function getLongTermSignals(): Promise<LongTermSignal[]> {
 
   for (let i = 0; i < MAJOR_COINS.length; i++) {
     const coin = MAJOR_COINS[i]!;
-    if (i > 0) await sleep(LONG_TERM_FETCH_GAP_MS); // be gentle on the free tier
-    const closes = await fetchDailyCloses(marketHttp, coin.id, 365);
+    const cached = closesCache.get(coin.id);
+    const fresh = cached !== undefined && Date.now() - cached.at < LONG_TERM_TTL_MS;
+    if (i > 0 && !fresh) await sleep(LONG_TERM_FETCH_GAP_MS); // space only real fetches
+    const closes = await getClosesCached(coin.id);
     if (closes.length === 0) continue;
     const a = evaluateLongTerm(closes);
     const live = byId.get(coin.id);
@@ -496,6 +512,20 @@ async function getLongTermSignals(): Promise<LongTermSignal[]> {
 
   if (ordered.length > 0) longTermCache = { signals: ordered, at: now, complete };
   return longTermCache?.signals ?? [];
+}
+
+/** Run a windowed backtest for one coin (the Simulation tab). Uses cached closes. */
+async function runLongTermSim(coinId: string, windowDays: number): Promise<LongTermSim> {
+  const coin = MAJOR_COINS.find((c) => c.id === coinId) ?? MAJOR_COINS[0]!;
+  const closes = await getClosesCached(coin.id);
+  return {
+    id: coin.id,
+    symbol: coin.symbol,
+    name: coin.name,
+    windowDays,
+    backtest: closes.length > 0 ? backtestLongTerm(closes, DEFAULT_LONG_TERM_PARAMS, { windowDays }) : null,
+    asOf: Date.now(),
+  };
 }
 
 /** Snapshot every tracked API's remaining budget for the Network usage tracker. */
@@ -912,6 +942,10 @@ function registerIpc(): void {
   ipcMain.handle(IPC.FEED_HEALTH, () => getFeedHealth());
 
   ipcMain.handle(IPC.LONG_TERM, () => getLongTermSignals());
+
+  ipcMain.handle(IPC.LONG_TERM_SIM, (_event, coinId: string, windowDays: number) =>
+    runLongTermSim(coinId, windowDays),
+  );
 
   ipcMain.handle(IPC.STRATEGY_GET, (): StrategySettings => strategySettingsView());
 

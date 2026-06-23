@@ -56,13 +56,26 @@ function pct(a: number, b: number): number {
   return ((a - b) / b) * 100;
 }
 
-/** Target invested fraction per action — drives the backtest's allocation. */
-const ACTION_TARGET: Record<LongTermAction, number | null> = {
-  accumulate: 1, // fully invested on a dip
-  trim: 0.5, // half off when overbought
-  exit: 0, // flat in a bear regime
-  hold: null, // carry the previous allocation
-};
+/** Map an action to a target invested fraction; `hold` keeps you in when bullish. */
+function actionTarget(action: LongTermAction, prevTarget: number): number {
+  switch (action) {
+    case 'accumulate':
+      return 1; // fully invested on a dip
+    case 'trim':
+      return 0.5; // half off when overbought
+    case 'exit':
+      return 0; // flat in a bear regime
+    case 'hold':
+      // 'hold' only fires in a bull regime → stay invested (or enter if flat).
+      return prevTarget > 0 ? prevTarget : 1;
+  }
+}
+
+/** A buy/sell point on the simulated run (index relative to the window start). */
+export interface BacktestMark {
+  i: number;
+  kind: 'buy' | 'sell';
+}
 
 /** Result of replaying the strategy over a daily-close history. */
 export interface LongTermBacktest {
@@ -78,28 +91,36 @@ export interface LongTermBacktest {
   trades: number;
   /** Percent of round-trips that ended above their entry equity. */
   winRatePct: number;
-  /** Normalized strategy equity curve (starts at 1), for a sparkline. */
+  /** Normalized strategy equity curve (starts at 1). */
   equityCurve: number[];
-  /** Number of days in the testable window. */
+  /** Normalized buy-and-hold equity curve over the same window (starts at 1). */
+  holdCurve: number[];
+  /** Close prices over the window (for a price line). */
+  priceWindow: number[];
+  /** Entry/exit markers, indices relative to the window start. */
+  marks: BacktestMark[];
+  /** Number of days in the measured window. */
   days: number;
 }
 
 /**
  * Replay the trend + buy-the-dip model over a daily-close history as a long/flat
- * allocation backtest: each day, recompute the action from the data up to that
- * day and rebalance to its target allocation (accumulate=100%, trim=50%, exit=0,
- * hold=carry), charging `commissionPct` on turnover. Reports the strategy's
- * return, drawdown, exposure and round-trip win rate against a buy-and-hold
- * benchmark over the same window. Returns null without enough history.
+ * allocation backtest: each day, recompute the action from the data UP TO that
+ * day (look-ahead free) and rebalance to its target (accumulate=100%, trim=50%,
+ * exit=0, hold=stay-in), charging `commissionPct` on turnover.
  *
- * Look-ahead free: day i's decision uses only closes[0..i].
+ * `windowDays` measures only the most recent N days (still warming the 200-day
+ * trend from the full prior history) — that's how the Simulation tab does
+ * "last week / month / year". Returns null without enough history.
  */
 export function backtestLongTerm(
   closes: number[],
   params: LongTermParams = DEFAULT_LONG_TERM_PARAMS,
-  opts: { commissionPct?: number } = {},
+  opts: { commissionPct?: number; windowDays?: number } = {},
 ): LongTermBacktest | null {
-  const start = params.trendPeriod;
+  const minStart = params.trendPeriod;
+  if (closes.length <= minStart + 1) return null;
+  const start = opts.windowDays !== undefined ? Math.max(minStart, closes.length - opts.windowDays) : minStart;
   if (closes.length <= start + 1) return null;
   const commission = (opts.commissionPct ?? 0.1) / 100;
 
@@ -114,11 +135,15 @@ export function backtestLongTerm(
   let peak = 1;
   let maxDD = 0;
   const equityCurve: number[] = [];
+  const holdCurve: number[] = [];
+  const priceWindow: number[] = [];
+  const marks: BacktestMark[] = [];
+  const startPrice = closes[start]!;
 
   for (let i = start; i < closes.length; i++) {
     const price = closes[i]!;
     const action = evaluateLongTerm(closes.slice(0, i + 1), params).action;
-    const target = ACTION_TARGET[action] ?? targetPrev;
+    const target = actionTarget(action, targetPrev);
 
     const eqBefore = cash + units * price;
     const delta = target * eqBefore - units * price; // +buy / −sell, in equity terms
@@ -130,15 +155,19 @@ export function backtestLongTerm(
         inPosition = true;
         entryEquity = eqBefore;
         trades++;
+        marks.push({ i: i - start, kind: 'buy' });
       } else if (inPosition && target === 0) {
         inPosition = false;
         if (cash + units * price > entryEquity) wins++;
+        marks.push({ i: i - start, kind: 'sell' });
       }
     }
     targetPrev = target;
 
     const eq = cash + units * price;
     equityCurve.push(eq);
+    holdCurve.push(price / startPrice);
+    priceWindow.push(price);
     if (units > 0) investedDays++;
     if (eq > peak) peak = eq;
     const dd = (eq - peak) / peak;
@@ -149,12 +178,15 @@ export function backtestLongTerm(
   const finalEq = equityCurve[equityCurve.length - 1] ?? 1;
   return {
     totalReturnPct: (finalEq - 1) * 100,
-    buyHoldReturnPct: pct(closes[closes.length - 1]!, closes[start]!),
+    buyHoldReturnPct: pct(closes[closes.length - 1]!, startPrice),
     maxDrawdownPct: Math.abs(maxDD) * 100,
     exposurePct: (investedDays / days) * 100,
     trades,
     winRatePct: trades > 0 ? (wins / trades) * 100 : 0,
     equityCurve,
+    holdCurve,
+    priceWindow,
+    marks,
     days,
   };
 }

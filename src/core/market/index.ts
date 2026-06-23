@@ -8,4 +8,5 @@ export {
   type LongTermAssessment,
   type LongTermParams,
   type LongTermBacktest,
+  type BacktestMark,
 } from './longterm';

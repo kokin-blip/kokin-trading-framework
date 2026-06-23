@@ -4,12 +4,13 @@ import { DashboardPanel } from './components/DashboardPanel';
 import { AnalyzePanel } from './components/AnalyzePanel';
 import { FeedPanel } from './components/FeedPanel';
 import { LongTermPanel } from './components/LongTermPanel';
+import { SimulationPanel } from './components/SimulationPanel';
 import { SettingsPanel } from './components/SettingsPanel';
 import type { ExecutionMode } from '../../ipc-types';
 
-type Tab = 'home' | 'analyze' | 'feed' | 'longterm' | 'charts' | 'settings';
+type Tab = 'home' | 'analyze' | 'feed' | 'longterm' | 'simulation' | 'charts' | 'settings';
 
-const ORDER: Tab[] = ['home', 'analyze', 'feed', 'longterm', 'charts', 'settings'];
+const ORDER: Tab[] = ['home', 'analyze', 'feed', 'longterm', 'simulation', 'charts', 'settings'];
 
 /** Ultra-light 1.6px line icons (no thick Lucide / emoji). */
 function Icon({ id }: { id: Tab }) {
@@ -53,6 +54,14 @@ function Icon({ id }: { id: Tab }) {
         <path d="M16 5h4v4" />
       </svg>
     );
+  if (id === 'simulation')
+    return (
+      <svg {...common}>
+        <path d="M12 3a9 9 0 1 0 9 9" />
+        <path d="M21 3v5h-5" />
+        <path d="M12 8v4l3 2" />
+      </svg>
+    );
   return (
     <svg {...common}>
       <path d="M4 19V5M4 19h16" opacity="0.45" />
@@ -66,6 +75,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'analyze', label: 'Analyze' },
   { id: 'feed', label: 'Live Feed' },
   { id: 'longterm', label: 'Long-term' },
+  { id: 'simulation', label: 'Simulation' },
   { id: 'charts', label: 'Charts' },
 ];
 
@@ -343,6 +353,7 @@ export function App() {
             {tab === 'analyze' && <AnalyzePanel initialMint={analyzeMint} />}
             {tab === 'feed' && <FeedPanel />}
             {tab === 'longterm' && <LongTermPanel />}
+            {tab === 'simulation' && <SimulationPanel />}
             {tab === 'charts' && <ChartsEmpty />}
             {tab === 'settings' && <SettingsPanel />}
           </motion.div>

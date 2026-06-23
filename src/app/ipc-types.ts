@@ -50,6 +50,18 @@ export interface LongTermSignal {
   asOf: number;
 }
 
+/** A windowed backtest run for the Simulation tab. */
+export interface LongTermSim {
+  id: string;
+  symbol: string;
+  name: string;
+  /** Lookback window measured, in days. */
+  windowDays: number;
+  /** The backtest over that window, or null without enough history. */
+  backtest: LongTermBacktest | null;
+  asOf: number;
+}
+
 /**
  * Active execution mode, surfaced as a persistent header indicator so it is
  * always unambiguous whether trades are simulated or real. Live trading
@@ -160,6 +172,7 @@ export const IPC = {
   STRATEGY_GET: 'pumpdeck:strategy:get',
   STRATEGY_SET: 'pumpdeck:strategy:set',
   LONG_TERM: 'pumpdeck:longterm:signals',
+  LONG_TERM_SIM: 'pumpdeck:longterm:sim',
 } as const;
 
 // ---------------------------------------------------------------------------
@@ -271,6 +284,8 @@ export interface PumpDeckAPI {
   getMarketPrices(): Promise<MajorCoin[]>;
   /** Long-term majors strategy signals (trend + buy-the-dip on daily closes). */
   getLongTermSignals(): Promise<LongTermSignal[]>;
+  /** Run a windowed backtest for one coin (Simulation tab). */
+  runLongTermSim(coinId: string, windowDays: number): Promise<LongTermSim>;
   /** Export every closed paper round-trip to a CSV the user picks. */
   exportClosedTrades(): Promise<ExportResult>;
   /** Feed/ingestion health + the signal-strategy entry funnel. */

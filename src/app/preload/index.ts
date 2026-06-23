@@ -90,6 +90,9 @@ const api: PumpDeckAPI = {
   getLongTermSignals: () =>
     ipcRenderer.invoke(IPC.LONG_TERM) as ReturnType<PumpDeckAPI['getLongTermSignals']>,
 
+  runLongTermSim: (coinId, windowDays) =>
+    ipcRenderer.invoke(IPC.LONG_TERM_SIM, coinId, windowDays) as ReturnType<PumpDeckAPI['runLongTermSim']>,
+
   exportClosedTrades: () =>
     ipcRenderer.invoke(IPC.EXPORT_CLOSED_TRADES) as ReturnType<PumpDeckAPI['exportClosedTrades']>,
 
