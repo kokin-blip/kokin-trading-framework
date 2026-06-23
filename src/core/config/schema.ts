@@ -52,6 +52,15 @@ export const thresholdsSchema = z.object({
    * the absence of red flags. Set false to buy any token that clears the gates.
    */
   requireBuyCatalyst: z.boolean(),
+  /**
+   * When true, a `buy` requires *confirmed early demand*: recent (5-min) price
+   * momentum at/above {@link minPriceChangePctM5} AND net buy pressure (more buys
+   * than sells). A fresh mint with no market data yet counts as unconfirmed → no
+   * buy. This is what stops the strategy from buying launches that are dumping.
+   */
+  requireMomentumForBuy: z.boolean(),
+  /** Minimum 5-minute price change (percent) to allow a `buy`. */
+  minPriceChangePctM5: z.number(),
 });
 
 export const configSchema = z.object({

@@ -131,6 +131,14 @@ export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
         parseBoolean(env.PUMPDECK_REQUIRE_BUY_CATALYST) ??
         file.thresholds?.requireBuyCatalyst ??
         defaultConfig.thresholds.requireBuyCatalyst,
+      requireMomentumForBuy:
+        parseBoolean(env.PUMPDECK_REQUIRE_MOMENTUM_FOR_BUY) ??
+        file.thresholds?.requireMomentumForBuy ??
+        defaultConfig.thresholds.requireMomentumForBuy,
+      minPriceChangePctM5:
+        parseNumber(env.PUMPDECK_MIN_PRICE_CHANGE_PCT_M5) ??
+        file.thresholds?.minPriceChangePctM5 ??
+        defaultConfig.thresholds.minPriceChangePctM5,
     },
   };
 

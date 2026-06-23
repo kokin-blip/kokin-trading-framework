@@ -54,6 +54,41 @@ describe('DexScreener enricher', () => {
     });
   });
 
+  it('reads momentum (5m change, txns, volume) from the picked pair', async () => {
+    const payload = {
+      pairs: [
+        {
+          baseToken: { address: MINT, name: 'Sample', symbol: 'SMPL' },
+          quoteToken: { address: WSOL },
+          priceNative: '0.002',
+          liquidity: { usd: 5000, quote: 250 },
+          priceChange: { m5: 12.5, h1: -3.2 },
+          txns: { m5: { buys: 40, sells: 12 } },
+          volume: { m5: 8000 },
+        },
+      ],
+    };
+    const enricher = createDexScreenerEnricher({ fetch: vi.fn(async () => jsonResponse(payload)) });
+    expect(await enricher.fetchMomentum!(MINT)).toEqual({
+      priceChangePctM5: 12.5,
+      priceChangePctH1: -3.2,
+      buysM5: 40,
+      sellsM5: 12,
+      volumeM5Usd: 8000,
+    });
+  });
+
+  it('returns null momentum fields when the activity data is absent', async () => {
+    const enricher = createDexScreenerEnricher({ fetch: vi.fn(async () => jsonResponse(samplePayload)) });
+    expect(await enricher.fetchMomentum!(MINT)).toEqual({
+      priceChangePctM5: null,
+      priceChangePctH1: null,
+      buysM5: null,
+      sellsM5: null,
+      volumeM5Usd: null,
+    });
+  });
+
   it('dedupes concurrent loads into a single fetch', async () => {
     const fetchFn = vi.fn(async () => jsonResponse(samplePayload));
     const enricher = createDexScreenerEnricher({ fetch: fetchFn });

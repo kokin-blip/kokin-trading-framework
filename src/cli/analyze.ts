@@ -34,10 +34,11 @@ export async function analyze(mint: string, deps: AnalyzeDeps = {}): Promise<Ana
   const rugCheck = createRugCheckClient();
   const sentiment = createLunarCrushClient();
 
-  const [snapshot, holders, rugCheckReport] = await Promise.all([
+  const [snapshot, holders, rugCheckReport, momentum] = await Promise.all([
     fetchTokenSnapshot(mint, { rpc, enricher }),
     rpc.getTokenHolders(mint).catch((): TokenHolder[] => []),
     rugCheck.fetchReport(mint),
+    enricher.fetchMomentum ? enricher.fetchMomentum(mint).catch(() => null) : Promise.resolve(null),
   ]);
 
   const report = assessRisk(snapshot, {
@@ -54,7 +55,7 @@ export async function analyze(mint: string, deps: AnalyzeDeps = {}): Promise<Ana
     : null;
 
   const signals = evaluate(
-    { snapshot, report, deployer: null, sentiment: sentimentScore },
+    { snapshot, report, deployer: null, sentiment: sentimentScore, momentum },
     { thresholds: config.thresholds },
   );
 

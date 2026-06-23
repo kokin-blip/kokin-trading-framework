@@ -120,12 +120,18 @@ export function createPipeline(options: PipelineOptions): Pipeline {
         ? await sentimentClient.fetchSentiment(snapshot.symbol).catch(() => null)
         : null;
 
+      // Early-demand momentum (DexScreener recent activity), for the entry gate.
+      const momentum = enricher?.fetchMomentum
+        ? await enricher.fetchMomentum(mint).catch(() => null)
+        : null;
+
       const signals = evaluate(
         {
           snapshot,
           report,
           deployer: snapshot.deployerWallet ? deployer : null,
           sentiment,
+          momentum,
         },
         {
           thresholds: thresholds ?? {
@@ -135,6 +141,8 @@ export function createPipeline(options: PipelineOptions): Pipeline {
             riskScoreBuyAtOrBelow: 15,
             minLiquiditySolForBuy: 30,
             requireBuyCatalyst: true,
+            requireMomentumForBuy: true,
+            minPriceChangePctM5: 0,
           },
         },
       );

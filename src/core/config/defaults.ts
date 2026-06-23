@@ -34,5 +34,9 @@ export const defaultConfig: Config = {
     riskScoreBuyAtOrBelow: 15,
     minLiquiditySolForBuy: 30,
     requireBuyCatalyst: true,
+    // Demand confirmation: only buy launches showing early momentum + net buying,
+    // never ones already fading. This is the strategy's actual entry edge.
+    requireMomentumForBuy: true,
+    minPriceChangePctM5: 0,
   },
 };

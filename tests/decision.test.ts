@@ -4,6 +4,7 @@ import type { DecisionInput, DecisionOptions } from '../src/core/decision';
 import type { TokenSnapshot } from '../src/core/types/token';
 import type { RiskReport, RiskCheck } from '../src/core/types/risk';
 import type { DeployerProfile } from '../src/core/types/deployer';
+import type { TokenMomentum } from '../src/core/ingestion/enricher';
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -18,6 +19,8 @@ const THRESHOLDS = {
   riskScoreBuyAtOrBelow: 15,
   minLiquiditySolForBuy: 30,
   requireBuyCatalyst: true,
+  requireMomentumForBuy: false,
+  minPriceChangePctM5: 0,
 };
 
 const OPTIONS: DecisionOptions = { thresholds: THRESHOLDS };
@@ -392,6 +395,62 @@ describe('ruleLowRiskBuy', () => {
     });
     const sigs = evaluate(input, OPTIONS, NOW);
     expect(sigs.some((s) => s.type === 'buy')).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Momentum / early-demand entry gate
+// ---------------------------------------------------------------------------
+
+describe('momentum entry gate', () => {
+  // Same thresholds, but with the demand gate armed.
+  const MOM_OPTIONS: DecisionOptions = {
+    thresholds: { ...THRESHOLDS, requireMomentumForBuy: true, minPriceChangePctM5: 0 },
+  };
+
+  function momentum(over: Partial<TokenMomentum> = {}): TokenMomentum {
+    return { priceChangePctM5: 10, priceChangePctH1: 25, buysM5: 40, sellsM5: 12, volumeM5Usd: 8000, ...over };
+  }
+
+  // A token that clears every conviction gate; only momentum is in question.
+  function qualified(momentumIn: TokenMomentum | null | undefined): DecisionInput {
+    return makeInput({
+      report: makeReport({ score: 10, tier: 'low' }),
+      snapshot: makeSnapshot({ liquiditySol: 40 }),
+      deployer: makeDeployer({ tokensLaunched: 1, knownRugs: 0 }), // no deployer catalyst
+      momentum: momentumIn,
+    });
+  }
+
+  it('buys on confirmed early demand even with no other catalyst', () => {
+    const sigs = evaluate(qualified(momentum()), MOM_OPTIONS, NOW);
+    const buy = sigs.find((s) => s.type === 'buy');
+    expect(buy).toBeTruthy();
+    expect(buy?.reason).toContain('early demand');
+  });
+
+  it('does NOT buy when momentum data is absent (fresh mint, unconfirmed)', () => {
+    expect(evaluate(qualified(null), MOM_OPTIONS, NOW).some((s) => s.type === 'buy')).toBe(false);
+  });
+
+  it('does NOT buy a launch that is fading (negative 5-min change)', () => {
+    const sigs = evaluate(qualified(momentum({ priceChangePctM5: -8 })), MOM_OPTIONS, NOW);
+    expect(sigs.some((s) => s.type === 'buy')).toBe(false);
+  });
+
+  it('does NOT buy without net buy pressure (sells ≥ buys)', () => {
+    const sigs = evaluate(qualified(momentum({ buysM5: 10, sellsM5: 25 })), MOM_OPTIONS, NOW);
+    expect(sigs.some((s) => s.type === 'buy')).toBe(false);
+  });
+
+  it('still buys without momentum when the gate is disabled (default OPTIONS)', () => {
+    // OPTIONS has requireMomentumForBuy:false; a clean repeat deployer is the catalyst.
+    const input = makeInput({
+      report: makeReport({ score: 10, tier: 'low' }),
+      snapshot: makeSnapshot({ liquiditySol: 40 }),
+      deployer: makeDeployer({ tokensLaunched: 3, knownRugs: 0 }),
+    });
+    expect(evaluate(input, OPTIONS, NOW).some((s) => s.type === 'buy')).toBe(true);
   });
 });
 

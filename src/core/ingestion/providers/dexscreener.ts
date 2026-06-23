@@ -1,4 +1,4 @@
-import type { MarketData, TokenEnricher, TokenMetadata } from '../enricher';
+import type { MarketData, TokenEnricher, TokenMetadata, TokenMomentum } from '../enricher';
 import { createHttpClient, type HttpClient } from '../../http/client';
 
 /** Wrapped SOL mint — used to recognize SOL-quoted pairs. */
@@ -43,6 +43,12 @@ interface DexScreenerPair {
   quoteToken?: { address?: string; symbol?: string };
   priceNative?: string;
   liquidity?: { usd?: number; base?: number; quote?: number };
+  /** Percent price change by window, e.g. `{ m5: 12.3, h1: -4 }`. */
+  priceChange?: { m5?: number; h1?: number; h6?: number; h24?: number };
+  /** Buy/sell transaction counts by window. */
+  txns?: { m5?: { buys?: number; sells?: number }; h1?: { buys?: number; sells?: number } };
+  /** Traded volume (USD) by window. */
+  volume?: { m5?: number; h1?: number; h24?: number };
 }
 interface DexScreenerResponse {
   pairs?: DexScreenerPair[] | null;
@@ -130,6 +136,17 @@ export function createDexScreenerEnricher(options: DexScreenerOptions = {}): Tok
         priceSol: isSolQuoted ? toNumber(pair?.priceNative) : null,
         marketCapSol: null,
         liquiditySol: isSolQuoted ? toNumber(pair?.liquidity?.quote) : null,
+      };
+    },
+
+    async fetchMomentum(mint: string): Promise<TokenMomentum> {
+      const pair = pickPair(await load(mint), mint);
+      return {
+        priceChangePctM5: toNumber(pair?.priceChange?.m5),
+        priceChangePctH1: toNumber(pair?.priceChange?.h1),
+        buysM5: toNumber(pair?.txns?.m5?.buys),
+        sellsM5: toNumber(pair?.txns?.m5?.sells),
+        volumeM5Usd: toNumber(pair?.volume?.m5),
       };
     },
   };

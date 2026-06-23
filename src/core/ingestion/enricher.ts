@@ -28,6 +28,27 @@ export interface MarketData {
   liquiditySol: number | null;
 }
 
+/**
+ * Early-demand / momentum signals for a mint, from a market data provider's
+ * recent-activity fields (DexScreener `priceChange` / `txns` / `volume`). Used
+ * by the decision layer to require *confirmed demand* before a buy — fresh
+ * launches that are already fading, or have no real buy pressure, are skipped.
+ * Every field is nullable: a brand-new mint with no pair yet has no momentum,
+ * which the decision layer treats as "unconfirmed" (no buy).
+ */
+export interface TokenMomentum {
+  /** Price change over the last 5 minutes, in percent (e.g. 12 = +12%). */
+  priceChangePctM5: number | null;
+  /** Price change over the last hour, in percent. */
+  priceChangePctH1: number | null;
+  /** Buy transactions in the last 5 minutes. */
+  buysM5: number | null;
+  /** Sell transactions in the last 5 minutes. */
+  sellsM5: number | null;
+  /** Traded volume in the last 5 minutes (USD — provider-denominated). */
+  volumeM5Usd: number | null;
+}
+
 /** Creation provenance for a mint. */
 export interface TokenCreation {
   /** Deployer / creator wallet, or `null` if unresolved. */
@@ -44,5 +65,6 @@ export interface TokenCreation {
 export interface TokenEnricher {
   fetchMetadata?(mint: string): Promise<TokenMetadata>;
   fetchMarketData?(mint: string): Promise<MarketData>;
+  fetchMomentum?(mint: string): Promise<TokenMomentum>;
   fetchCreation?(mint: string): Promise<TokenCreation>;
 }

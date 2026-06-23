@@ -14,6 +14,7 @@ import type { TokenSnapshot } from '../types/token';
 import type { RiskReport } from '../types/risk';
 import type { DeployerProfile } from '../types/deployer';
 import type { SentimentScore } from '../types/sentiment';
+import type { TokenMomentum } from '../ingestion/enricher';
 import type { Signal } from '../types/signal';
 import type { Thresholds } from '../config/schema';
 
@@ -35,6 +36,8 @@ export interface DecisionInput {
   deployer: DeployerProfile | null;
   /** Phase 4.2 — optional; ignored when absent. */
   sentiment?: SentimentScore | null;
+  /** Early-demand signals (DexScreener recent activity); absent ⇒ unconfirmed. */
+  momentum?: TokenMomentum | null;
 }
 
 export interface DecisionOptions {
@@ -188,7 +191,10 @@ const ruleUnknownDeployer: Rule = ({ snapshot, deployer }, _opts, now) => {
  *  - genuine social velocity (≥50 mentions/hr at ≥65% authenticity).
  * This is what separates a real entry from "just isn't an obvious scam".
  */
-function buyCatalyst({ deployer, sentiment }: DecisionInput): string | null {
+function buyCatalyst({ deployer, sentiment, momentum }: DecisionInput): string | null {
+  if (momentum && hasConfirmedDemand(momentum, 0)) {
+    return `early demand: ${momentum.priceChangePctM5!.toFixed(0)}% / 5m, ${momentum.buysM5}↑ vs ${momentum.sellsM5}↓ buys`;
+  }
   if (deployer && deployer.tokensLaunched > 1 && deployer.knownRugs === 0) {
     return `deployer has ${deployer.tokensLaunched} clean launches`;
   }
@@ -196,6 +202,18 @@ function buyCatalyst({ deployer, sentiment }: DecisionInput): string | null {
     return `social velocity ${sentiment.velocity.toFixed(0)}/hr at ${(sentiment.authenticityScore * 100).toFixed(0)}% authenticity`;
   }
   return null;
+}
+
+/**
+ * Confirmed early demand = recent price momentum at/above `minPctM5` AND net buy
+ * pressure (more buys than sells in the last 5 min). Requires both the 5-min
+ * change and the txn counts to be present — a fresh mint with no pair yet has
+ * neither, so it reads as unconfirmed (caller declines the buy).
+ */
+function hasConfirmedDemand(m: TokenMomentum, minPctM5: number): boolean {
+  if (m.priceChangePctM5 === null || m.priceChangePctM5 < minPctM5) return false;
+  if (m.buysM5 === null || m.sellsM5 === null) return false;
+  return m.buysM5 > m.sellsM5;
 }
 
 /**
@@ -224,6 +242,13 @@ const ruleLowRiskBuy: Rule = (input, { thresholds }, now) => {
   if (conc && (conc.status === 'fail' || conc.status === 'warn')) return null;
   // Never buy from a confirmed rugger.
   if (deployer && deployer.knownRugs > 0) return null;
+  // Demand confirmation: only buy launches showing early momentum + net buying,
+  // never ones already fading (or with no market data yet). The real entry edge.
+  if (thresholds.requireMomentumForBuy) {
+    if (!input.momentum || !hasConfirmedDemand(input.momentum, thresholds.minPriceChangePctM5)) {
+      return null;
+    }
+  }
   // Require a positive catalyst unless explicitly disabled.
   const catalyst = buyCatalyst(input);
   if (thresholds.requireBuyCatalyst && catalyst === null) return null;
