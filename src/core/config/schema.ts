@@ -34,6 +34,24 @@ export const thresholdsSchema = z.object({
   minLiquiditySol: z.number().min(0),
   /** Risk score (0–100) at/above which the decision layer leans "avoid". */
   riskScoreAvoidAtOrAbove: z.number().min(0).max(100),
+  /**
+   * Buy-quality gate: the decision layer emits a `buy` only when the risk score
+   * is at/below this. Distinct from (and well under) the avoid floor — "not a
+   * scam" (low tier) is not the same as "good entry". Keeps buys selective.
+   */
+  riskScoreBuyAtOrBelow: z.number().min(0).max(100),
+  /**
+   * Buy-quality gate: minimum pool liquidity (SOL) to emit a `buy`. Deliberately
+   * higher than {@link minLiquiditySol} (the bare watchlist floor) — thin-but-
+   * passable liquidity is still a poor, high-slippage, easily-dumped entry.
+   */
+  minLiquiditySolForBuy: z.number().min(0),
+  /**
+   * When true, a `buy` also requires a positive catalyst (a clean repeat-deployer
+   * track record or genuine social velocity) — buy on evidence FOR, not merely
+   * the absence of red flags. Set false to buy any token that clears the gates.
+   */
+  requireBuyCatalyst: z.boolean(),
 });
 
 export const configSchema = z.object({

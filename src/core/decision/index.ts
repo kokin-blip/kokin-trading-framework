@@ -182,48 +182,73 @@ const ruleUnknownDeployer: Rule = ({ snapshot, deployer }, _opts, now) => {
 };
 
 /**
- * All conditions are favorable: low risk tier, no critical/high failures,
- * liquidity above threshold, deployer not a known rugger.
+ * A positive *reason to buy*, not merely the absence of red flags. Returns the
+ * catalyst note when one is present:
+ *  - a clean repeat-deployer track record (≥2 launches, no known rugs), or
+ *  - genuine social velocity (≥50 mentions/hr at ≥65% authenticity).
+ * This is what separates a real entry from "just isn't an obvious scam".
  */
-const ruleLowRiskBuy: Rule = ({ snapshot, report, deployer }, { thresholds }, now) => {
-  if (report.tier !== 'low') return null;
-  // Bail if any critical or high check failed
-  const hasBadFail = report.checks.some(
-    (c) => c.status === 'fail' && (c.severity === 'critical' || c.severity === 'high'),
-  );
-  if (hasBadFail) return null;
-  // Bail if liquidity is known and thin
-  if (
-    snapshot.liquiditySol !== null &&
-    snapshot.liquiditySol < thresholds.minLiquiditySol
-  )
-    return null;
-  // Bail if deployer is a confirmed rugger
-  if (deployer && deployer.knownRugs > 0) return null;
+function buyCatalyst({ deployer, sentiment }: DecisionInput): string | null {
+  if (deployer && deployer.tokensLaunched > 1 && deployer.knownRugs === 0) {
+    return `deployer has ${deployer.tokensLaunched} clean launches`;
+  }
+  if (sentiment && sentiment.velocity >= 50 && sentiment.authenticityScore >= 0.65) {
+    return `social velocity ${sentiment.velocity.toFixed(0)}/hr at ${(sentiment.authenticityScore * 100).toFixed(0)}% authenticity`;
+  }
+  return null;
+}
 
-  const deployerNote =
-    deployer && deployer.tokensLaunched > 1
-      ? `; deployer has ${deployer.tokensLaunched} clean launches`
-      : '';
+/**
+ * A genuine entry — not just "not a rug". A buy requires positive conviction on
+ * every axis: a comfortably-low score (not merely low tier), real liquidity
+ * depth (well above the bare watchlist floor — thin liquidity is a bad,
+ * easily-dumped entry), non-concentrated supply, a deployer with no known rugs,
+ * and (when `requireBuyCatalyst`) an actual catalyst. Tokens that are low-risk
+ * but fail these gates are left to the `watch` rules, not bought.
+ */
+const ruleLowRiskBuy: Rule = (input, { thresholds }, now) => {
+  const { snapshot, report, deployer } = input;
+  if (report.tier !== 'low') return null;
+  // Comfortably low score, not just inside the low tier.
+  if (report.score > thresholds.riskScoreBuyAtOrBelow) return null;
+  // No critical/high check failures.
+  if (report.checks.some((c) => c.status === 'fail' && (c.severity === 'critical' || c.severity === 'high'))) {
+    return null;
+  }
+  // Liquidity must be KNOWN and deep enough for a sane entry.
+  if (snapshot.liquiditySol === null || snapshot.liquiditySol < thresholds.minLiquiditySolForBuy) {
+    return null;
+  }
+  // Don't buy into concentrated supply — whales can dump on you.
+  const conc = report.checks.find((c) => c.id === 'holder_concentration');
+  if (conc && (conc.status === 'fail' || conc.status === 'warn')) return null;
+  // Never buy from a confirmed rugger.
+  if (deployer && deployer.knownRugs > 0) return null;
+  // Require a positive catalyst unless explicitly disabled.
+  const catalyst = buyCatalyst(input);
+  if (thresholds.requireBuyCatalyst && catalyst === null) return null;
+
+  const note = catalyst !== null ? `; ${catalyst}` : '';
   return {
     type: 'buy',
     mint: snapshot.mint,
-    reason: `Low risk score ${report.score}/100${deployerNote} — risk checks pass and conditions appear favorable`,
+    reason: `Low risk ${report.score}/100, ${snapshot.liquiditySol.toFixed(0)} SOL liquidity${note} — favorable entry`,
     confidence: 0.65,
     createdAt: now,
   };
 };
 
 /**
- * High authentic social velocity (>50 mentions/hr, galaxy score >65) alongside
- * a token that already passes on-chain checks is a soft buy modifier.
- * Only fires when sentiment data is available and no avoid signal is expected.
+ * High authentic social velocity (≥50 mentions/hr, ≥65% authenticity) is genuine
+ * community interest worth *watching* — but on its own it is not a buy (hype is
+ * not edge). It feeds {@link buyCatalyst}; a buy still requires the full
+ * {@link ruleLowRiskBuy} gate to clear.
  */
 const ruleSentimentPositive: Rule = ({ snapshot, sentiment }, _opts, now) => {
   if (!sentiment) return null;
   if (sentiment.velocity < 50 || sentiment.authenticityScore < 0.65) return null;
   return {
-    type: 'buy',
+    type: 'watch',
     mint: snapshot.mint,
     reason: `${sentiment.subject} social velocity ${sentiment.velocity.toFixed(0)}/hr with ${(sentiment.authenticityScore * 100).toFixed(0)}% authenticity score — genuine community interest`,
     confidence: Math.min(0.70, 0.45 + sentiment.authenticityScore * 0.35),

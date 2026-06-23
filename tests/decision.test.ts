@@ -15,6 +15,9 @@ const THRESHOLDS = {
   holderConcentrationHighPct: 35,
   minLiquiditySol: 5,
   riskScoreAvoidAtOrAbove: 70,
+  riskScoreBuyAtOrBelow: 15,
+  minLiquiditySolForBuy: 30,
+  requireBuyCatalyst: true,
 };
 
 const OPTIONS: DecisionOptions = { thresholds: THRESHOLDS };
@@ -273,19 +276,20 @@ describe('ruleUnknownDeployer', () => {
 // ---------------------------------------------------------------------------
 
 describe('ruleLowRiskBuy', () => {
-  it('emits buy for genuinely low-risk token', () => {
+  it('emits buy for a low-score, deep-liquidity token with a clean-deployer catalyst', () => {
     const input = makeInput({
-      report: makeReport({ score: 15, tier: 'low', checks: [] }),
-      snapshot: makeSnapshot({ liquiditySol: 20 }),
+      report: makeReport({ score: 12, tier: 'low', checks: [] }),
+      snapshot: makeSnapshot({ liquiditySol: 40 }),
       deployer: makeDeployer({ tokensLaunched: 3, knownRugs: 0 }),
     });
     const sigs = evaluate(input, OPTIONS, NOW);
     expect(sigs.some((s) => s.type === 'buy')).toBe(true);
   });
 
-  it('includes deployer history in reason when clean repeat deployer', () => {
+  it('includes the catalyst in the reason when clean repeat deployer', () => {
     const input = makeInput({
       report: makeReport({ score: 10, tier: 'low' }),
+      snapshot: makeSnapshot({ liquiditySol: 40 }),
       deployer: makeDeployer({ tokensLaunched: 4, knownRugs: 0 }),
     });
     const sigs = evaluate(input, OPTIONS, NOW);
@@ -308,9 +312,70 @@ describe('ruleLowRiskBuy', () => {
     expect(sigs.some((s) => s.type === 'buy')).toBe(false);
   });
 
+  // NEW conviction gates ------------------------------------------------------
+
+  it('does NOT emit buy when the score is low-tier but above the buy ceiling', () => {
+    const input = makeInput({
+      report: makeReport({ score: 18, tier: 'low' }), // low tier, but > riskScoreBuyAtOrBelow (15)
+      snapshot: makeSnapshot({ liquiditySol: 40 }),
+      deployer: makeDeployer({ tokensLaunched: 3, knownRugs: 0 }),
+    });
+    expect(evaluate(input, OPTIONS, NOW).some((s) => s.type === 'buy')).toBe(false);
+  });
+
+  it('does NOT emit buy when liquidity clears the watchlist floor but not the buy floor', () => {
+    const input = makeInput({
+      report: makeReport({ score: 10, tier: 'low' }),
+      snapshot: makeSnapshot({ liquiditySol: 20 }), // > minLiquiditySol (5), < minLiquiditySolForBuy (30)
+      deployer: makeDeployer({ tokensLaunched: 3, knownRugs: 0 }),
+    });
+    expect(evaluate(input, OPTIONS, NOW).some((s) => s.type === 'buy')).toBe(false);
+  });
+
+  it('does NOT emit buy without a catalyst when one is required', () => {
+    const input = makeInput({
+      report: makeReport({ score: 10, tier: 'low' }),
+      snapshot: makeSnapshot({ liquiditySol: 40 }),
+      deployer: makeDeployer({ tokensLaunched: 1, knownRugs: 0 }), // no track record
+    });
+    const sigs = evaluate(input, OPTIONS, NOW);
+    expect(sigs.some((s) => s.type === 'buy')).toBe(false);
+    expect(sigs.some((s) => s.type === 'watch')).toBe(true); // still surfaced, just not bought
+  });
+
+  it('emits buy on a sentiment catalyst even with no deployer track record', () => {
+    const input = makeInput({
+      report: makeReport({ score: 10, tier: 'low' }),
+      snapshot: makeSnapshot({ liquiditySol: 40 }),
+      deployer: makeDeployer({ tokensLaunched: 1, knownRugs: 0 }),
+      sentiment: {
+        subject: 'TEST',
+        velocity: 80,
+        authenticityScore: 0.8,
+        sampleSize: 400,
+        computedAt: NOW,
+      },
+    });
+    expect(evaluate(input, OPTIONS, NOW).some((s) => s.type === 'buy')).toBe(true);
+  });
+
+  it('does NOT emit buy into concentrated supply', () => {
+    const input = makeInput({
+      report: makeReport({
+        score: 10,
+        tier: 'low',
+        checks: [makeCheck('holder_concentration', 'warn', 'medium')],
+      }),
+      snapshot: makeSnapshot({ liquiditySol: 40 }),
+      deployer: makeDeployer({ tokensLaunched: 3, knownRugs: 0 }),
+    });
+    expect(evaluate(input, OPTIONS, NOW).some((s) => s.type === 'buy')).toBe(false);
+  });
+
   it('does NOT emit buy when deployer is a known rugger', () => {
     const input = makeInput({
       report: makeReport({ score: 10, tier: 'low' }),
+      snapshot: makeSnapshot({ liquiditySol: 40 }),
       deployer: makeDeployer({ tokensLaunched: 3, knownRugs: 1 }),
     });
     const sigs = evaluate(input, OPTIONS, NOW);
@@ -350,14 +415,15 @@ describe('multi-signal scenarios', () => {
     expect(hasAvoidSignal(sigs)).toBe(true);
   });
 
-  it('low-risk token with unknown deployer emits buy + watch', () => {
+  it('low-risk token with unknown deployer and no catalyst watches, does not buy', () => {
     const input = makeInput({
       report: makeReport({ score: 10, tier: 'low' }),
       deployer: null,
-      snapshot: makeSnapshot({ liquiditySol: 30 }),
+      snapshot: makeSnapshot({ liquiditySol: 40 }),
     });
     const sigs = evaluate(input, OPTIONS, NOW);
-    expect(sigs.some((s) => s.type === 'buy')).toBe(true);
+    // No track record and no sentiment → the absence of red flags is not enough.
+    expect(sigs.some((s) => s.type === 'buy')).toBe(false);
     expect(sigs.some((s) => s.type === 'watch')).toBe(true);
     expect(hasAvoidSignal(sigs)).toBe(false);
   });

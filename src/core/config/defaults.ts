@@ -29,5 +29,10 @@ export const defaultConfig: Config = {
     holderConcentrationHighPct: 35,
     minLiquiditySol: 5,
     riskScoreAvoidAtOrAbove: 70,
+    // Buy-quality gates: selective by default — a buy needs a genuinely low
+    // score, real liquidity depth, and a positive catalyst, not just "not a rug".
+    riskScoreBuyAtOrBelow: 15,
+    minLiquiditySolForBuy: 30,
+    requireBuyCatalyst: true,
   },
 };

@@ -132,6 +132,9 @@ export function createPipeline(options: PipelineOptions): Pipeline {
             holderConcentrationHighPct: 35,
             minLiquiditySol: 5,
             riskScoreAvoidAtOrAbove: 70,
+            riskScoreBuyAtOrBelow: 15,
+            minLiquiditySolForBuy: 30,
+            requireBuyCatalyst: true,
           },
         },
       );

@@ -119,6 +119,18 @@ export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
         parseNumber(env.PUMPDECK_RISK_SCORE_AVOID_AT_OR_ABOVE) ??
         file.thresholds?.riskScoreAvoidAtOrAbove ??
         defaultConfig.thresholds.riskScoreAvoidAtOrAbove,
+      riskScoreBuyAtOrBelow:
+        parseNumber(env.PUMPDECK_RISK_SCORE_BUY_AT_OR_BELOW) ??
+        file.thresholds?.riskScoreBuyAtOrBelow ??
+        defaultConfig.thresholds.riskScoreBuyAtOrBelow,
+      minLiquiditySolForBuy:
+        parseNumber(env.PUMPDECK_MIN_LIQUIDITY_SOL_FOR_BUY) ??
+        file.thresholds?.minLiquiditySolForBuy ??
+        defaultConfig.thresholds.minLiquiditySolForBuy,
+      requireBuyCatalyst:
+        parseBoolean(env.PUMPDECK_REQUIRE_BUY_CATALYST) ??
+        file.thresholds?.requireBuyCatalyst ??
+        defaultConfig.thresholds.requireBuyCatalyst,
     },
   };
 
