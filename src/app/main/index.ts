@@ -439,7 +439,7 @@ const LONG_TERM_TTL_MS = 60 * 60 * 1000;
 /** Short TTL when a fetch was incomplete (some coins 429'd) — retry soon. */
 const LONG_TERM_RETRY_TTL_MS = 2 * 60 * 1000;
 /** Gap between CoinGecko history calls so the free tier doesn't 429. */
-const LONG_TERM_FETCH_GAP_MS = 700;
+const LONG_TERM_FETCH_GAP_MS = 1200;
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
@@ -484,12 +484,15 @@ async function getLongTermSignals(): Promise<LongTermSignal[]> {
     });
   }
 
-  const complete = signals.length === MAJOR_COINS.length;
-  // Cache a complete set for an hour; a partial set briefly (so missing coins
-  // retry). Never overwrite a complete cache with a worse partial one.
-  if (signals.length > 0 && (complete || !longTermCache || !longTermCache.complete)) {
-    longTermCache = { signals, at: now, complete };
-  }
+  // Merge this pass over any prior cache (new wins per coin) so partial fetches
+  // accumulate toward a complete set instead of clobbering each other.
+  const merged = new Map<string, LongTermSignal>();
+  for (const s of longTermCache?.signals ?? []) merged.set(s.id, s);
+  for (const s of signals) merged.set(s.id, s);
+  const ordered = MAJOR_COINS.map((c) => merged.get(c.id)).filter((s): s is LongTermSignal => s !== undefined);
+  const complete = ordered.length === MAJOR_COINS.length;
+
+  if (ordered.length > 0) longTermCache = { signals: ordered, at: now, complete };
   return longTermCache?.signals ?? [];
 }
 
