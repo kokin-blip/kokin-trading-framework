@@ -8,7 +8,8 @@ import type {
   WalletHit,
   WalletCategory,
   CuratedWallet,
-  SimSummary,
+  StrategySummary,
+  WalletPerformance,
 } from '../../../ipc-types';
 
 // ---------------------------------------------------------------------------
@@ -380,6 +381,66 @@ function WalletManager({
 }
 
 // ---------------------------------------------------------------------------
+// Smart-money leaderboard — tracked wallets ranked by realized P&L since tracked
+// ---------------------------------------------------------------------------
+
+function Leaderboard({ stats }: { stats: WalletPerformance[] }) {
+  // Only worth showing once at least one wallet has a scored round-trip.
+  const scored = useMemo(() => stats.filter((s) => s.closedSells > 0), [stats]);
+  if (scored.length === 0) return null;
+  const top = scored.slice(0, 5);
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+      <span className="eyebrow" title="Realized P&L from trades observed after each wallet was added">
+        Smart money · P&amp;L since tracked
+      </span>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
+        {top.map((s, i) => {
+          const up = s.realizedPnlSol >= 0;
+          return (
+            <div
+              key={s.address}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.5rem',
+                padding: '0.3rem 0.5rem',
+                borderRadius: '0.5rem',
+                background: 'var(--surface-2)',
+                border: '1px solid var(--border)',
+              }}
+            >
+              <span style={{ fontSize: '0.65rem', fontWeight: 700, color: 'var(--text-dim)', width: 14, flexShrink: 0 }}>
+                {i + 1}
+              </span>
+              <span style={{ flex: 1, minWidth: 0, fontSize: '0.78rem', fontWeight: 600, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {s.label}
+              </span>
+              <span style={{ fontSize: '0.68rem', color: 'var(--text-dim)', flexShrink: 0 }}>
+                {Math.round(s.winRate * 100)}% · {s.closedSells}
+              </span>
+              <span
+                style={{
+                  fontSize: '0.78rem',
+                  fontWeight: 700,
+                  color: up ? 'var(--tier-low)' : 'var(--tier-high)',
+                  flexShrink: 0,
+                  minWidth: 64,
+                  textAlign: 'right',
+                }}
+              >
+                {signedSol(s.realizedPnlSol)}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Paper-trading P&L card
 // ---------------------------------------------------------------------------
 
@@ -387,15 +448,51 @@ function signedSol(n: number): string {
   return `${n >= 0 ? '+' : '−'}${Math.abs(n).toFixed(3)}`;
 }
 
-function PaperCard({ summary }: { summary: SimSummary | null }) {
-  const hasTraded = summary !== null && summary.filledTrades > 0;
-  const up = (summary?.totalPnlSol ?? 0) >= 0;
-  const pnlColor = !hasTraded ? 'var(--text)' : up ? 'var(--tier-low)' : 'var(--tier-high)';
-
+function StrategyRow({ strat }: { strat: StrategySummary }) {
+  const s = strat.summary;
+  const traded = s.filledTrades > 0;
+  const up = s.totalPnlSol >= 0;
+  const pnlColor = !traded ? 'var(--text-muted)' : up ? 'var(--tier-low)' : 'var(--tier-high)';
   return (
-    <div className="glass-card" style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.875rem' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', padding: '0.75rem 0', borderTop: '1px solid var(--border)' }}>
+      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: '0.5rem' }}>
+        <div style={{ minWidth: 0 }}>
+          <div style={{ fontSize: '0.8125rem', fontWeight: 650, color: 'var(--text)' }}>{strat.label}</div>
+          <div style={{ fontSize: '0.66rem', color: 'var(--text-dim)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{strat.note}</div>
+        </div>
+        <div style={{ textAlign: 'right', flexShrink: 0 }}>
+          <div style={{ fontSize: '1.1rem', fontWeight: 700, letterSpacing: '-0.02em', color: pnlColor, lineHeight: 1.1 }}>
+            {signedSol(s.totalPnlSol)} SOL
+          </div>
+          <div style={{ fontSize: '0.7rem', fontWeight: 600, color: pnlColor }}>
+            {s.pnlPct >= 0 ? '+' : '−'}{Math.abs(s.pnlPct).toFixed(1)}%
+          </div>
+        </div>
+      </div>
+      <div style={{ display: 'flex', gap: '1rem', fontSize: '0.66rem', color: 'var(--text-dim)' }}>
+        <span>Equity {s.equitySol.toFixed(2)}</span>
+        <span>Open {s.openPositions}</span>
+        <span>Trades {s.filledTrades} ({s.buyCount}B/{s.sellCount}S)</span>
+      </div>
+      {strat.autoExit !== null && (
+        <div
+          title="Open paper positions are auto-managed by this exit ladder"
+          style={{ fontSize: '0.6rem', color: 'var(--tier-low)', display: 'flex', alignItems: 'center', gap: '0.35rem' }}
+        >
+          <span style={{ width: 5, height: 5, borderRadius: '50%', background: 'var(--tier-low)', flexShrink: 0 }} />
+          {strat.autoExit}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function PaperCard({ strategies }: { strategies: StrategySummary[] }) {
+  const anyTraded = strategies.some((s) => s.summary.filledTrades > 0);
+  return (
+    <div className="glass-card" style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <h3 className="section-title">Paper P&amp;L</h3>
+        <h3 className="section-title">Paper P&amp;L · Edge</h3>
         <span
           style={{
             fontSize: '0.6rem',
@@ -413,41 +510,19 @@ function PaperCard({ summary }: { summary: SimSummary | null }) {
         </span>
       </div>
 
-      {!hasTraded ? (
+      {!anyTraded ? (
         <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--text-dim)', lineHeight: 1.5 }}>
-          No paper trades yet. Start the Live Feed — the strategy trades a virtual{' '}
-          {summary ? summary.startingBalanceSol : 10} SOL book so you can see how much it would have won, with nothing at risk.
+          No paper trades yet. Each strategy trades a virtual 10 SOL book so you can compare edges with nothing at risk —
+          the <strong>Signal</strong> strategy needs the Live Feed running; <strong>Copy smart money</strong> trades when a
+          tracked wallet does.
         </p>
       ) : (
-        <>
-          <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.6rem' }}>
-            <span style={{ fontSize: '1.6rem', fontWeight: 700, letterSpacing: '-0.02em', color: pnlColor, lineHeight: 1 }}>
-              {signedSol(summary.totalPnlSol)} SOL
-            </span>
-            <span style={{ fontSize: '0.85rem', fontWeight: 600, color: pnlColor }}>
-              {summary.pnlPct >= 0 ? '+' : '−'}{Math.abs(summary.pnlPct).toFixed(1)}%
-            </span>
-          </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '0.5rem 1rem' }}>
-            <MiniStat label="Equity" value={`${summary.equitySol.toFixed(3)} SOL`} />
-            <MiniStat label="Cash" value={`${summary.cashSol.toFixed(3)} SOL`} />
-            <MiniStat label="Realized" value={`${signedSol(summary.realizedPnlSol)} SOL`} />
-            <MiniStat label="Unrealized" value={`${signedSol(summary.unrealizedPnlSol)} SOL`} />
-            <MiniStat label="Open positions" value={String(summary.openPositions)} />
-            <MiniStat label="Trades" value={`${summary.filledTrades} (${summary.buyCount}B/${summary.sellCount}S)`} />
-          </div>
-        </>
+        <div style={{ display: 'flex', flexDirection: 'column' }}>
+          {strategies.map((s) => (
+            <StrategyRow key={s.key} strat={s} />
+          ))}
+        </div>
       )}
-    </div>
-  );
-}
-
-function MiniStat({ label, value }: { label: string; value: string }) {
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.1rem' }}>
-      <span style={{ fontSize: '0.62rem', textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--text-dim)' }}>{label}</span>
-      <span style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text)' }}>{value}</span>
     </div>
   );
 }
@@ -463,19 +538,25 @@ export function DashboardPanel({ onAnalyze }: { onAnalyze: (mint: string) => voi
   const [hits, setHits] = useState<WalletHit[]>([]);
   const [showManager, setShowManager] = useState(false);
   const [curated, setCurated] = useState<CuratedWallet[]>([]);
-  const [paper, setPaper] = useState<SimSummary | null>(null);
+  const [strategies, setStrategies] = useState<StrategySummary[]>([]);
+  const [stats, setStats] = useState<WalletPerformance[]>([]);
   const [lens, setLens] = useState<'all' | 'politician'>('all');
+
+  const refreshStats = useCallback(async () => {
+    setStats(await window.pumpdeck.getWalletStats());
+  }, []);
 
   const refreshWallets = useCallback(async () => {
     setWallets(await window.pumpdeck.listTrackedWallets());
-  }, []);
+    await refreshStats();
+  }, [refreshStats]);
 
   useEffect(() => {
     void window.pumpdeck.getRecentEvents(200).then(setEvents);
     void window.pumpdeck.getFeedStatus().then(setStatus);
     void window.pumpdeck.getWalletHits(60).then(setHits);
     void window.pumpdeck.getCuratedWallets().then(setCurated);
-    void window.pumpdeck.getPaperSummary().then(setPaper);
+    void window.pumpdeck.getPaperStrategies().then(setStrategies);
     void refreshWallets();
 
     const unsubEvent = window.pumpdeck.onFeedEvent((event) => {
@@ -484,10 +565,11 @@ export function DashboardPanel({ onAnalyze }: { onAnalyze: (mint: string) => voi
     const unsubStatus = window.pumpdeck.onFeedStatus(setStatus);
     const unsubHit = window.pumpdeck.onWalletHit((hit) => {
       setHits((prev) => [hit, ...prev].slice(0, 60));
+      void refreshStats(); // a new trade can change the leaderboard
     });
-    const unsubPaper = window.pumpdeck.onPaperUpdate(setPaper);
+    const unsubPaper = window.pumpdeck.onPaperUpdate(setStrategies);
     return () => { unsubEvent(); unsubStatus(); unsubHit(); unsubPaper(); };
-  }, [refreshWallets]);
+  }, [refreshWallets, refreshStats]);
 
   const categoryByAddress = useMemo(() => {
     const m = new Map<string, WalletCategory>();
@@ -614,6 +696,8 @@ export function DashboardPanel({ onAnalyze }: { onAnalyze: (mint: string) => voi
             )}
           </AnimatePresence>
 
+          {!showManager && <Leaderboard stats={stats} />}
+
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', minHeight: 120 }}>
             {visibleHits.length === 0 ? (
               <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '0.6rem', padding: '2.5rem 1rem', textAlign: 'center', color: 'var(--text-dim)' }}>
@@ -648,8 +732,8 @@ export function DashboardPanel({ onAnalyze }: { onAnalyze: (mint: string) => voi
 
         {/* ── Right column ── */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-          {/* Paper-trading P&L */}
-          <PaperCard summary={paper} />
+          {/* Paper-trading P&L — strategy edge comparison */}
+          <PaperCard strategies={strategies} />
 
           {/* Quick analyze */}
           <div className="glass-card" style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>

@@ -3,7 +3,7 @@ import type { Signal } from '../core/types/signal';
 import type { DeployerProfile } from '../core/types/deployer';
 import type { TrackedWallet, WalletHit, WalletCategory } from '../core/types/wallet';
 import type { SimSummary } from '../core/types/simulation';
-import type { CuratedWallet } from '../core/wallets';
+import type { CuratedWallet, WalletPerformance } from '../core/wallets';
 import type { FeedStatus } from '../core/ingestion/websocket';
 import type { TokenHistoryPoint } from '../core/storage';
 
@@ -16,6 +16,7 @@ export type {
   WalletCategory,
   SimSummary,
   CuratedWallet,
+  WalletPerformance,
 };
 
 /**
@@ -25,6 +26,24 @@ export type {
  * indicator is wired now so it flips correctly the moment live is opted into.
  */
 export type ExecutionMode = 'paper' | 'live';
+
+/**
+ * One named paper-trading strategy's current standing, for the edge dashboard
+ * that compares approaches (e.g. the signal-driven book vs copying smart money).
+ * The strategy ran the SAME engine/fill model, so the books are comparable.
+ */
+export interface StrategySummary {
+  /** Stable key, e.g. `'signal'` or `'copy'`. */
+  key: string;
+  /** Display label, e.g. "Signal strategy". */
+  label: string;
+  /** One-line description of what the strategy does. */
+  note: string;
+  /** Human description of the armed auto-exit policy, or null if none. */
+  autoExit: string | null;
+  /** The portfolio standing. */
+  summary: SimSummary;
+}
 
 // ---------------------------------------------------------------------------
 // IPC channel constants — shared between main, preload, and renderer
@@ -47,6 +66,7 @@ export const IPC = {
   WALLET_HITS: 'pumpdeck:wallet:hits',
   WALLET_HIT: 'pumpdeck:wallet:hit',
   WALLET_CURATED: 'pumpdeck:wallet:curated',
+  WALLET_STATS: 'pumpdeck:wallet:stats',
   PAPER_SUMMARY: 'pumpdeck:paper:summary',
   PAPER_UPDATE: 'pumpdeck:paper:update',
   EXEC_MODE: 'pumpdeck:exec:mode',
@@ -141,9 +161,11 @@ export interface PumpDeckAPI {
   onWalletHit(cb: (hit: WalletHit) => void): () => void;
   /** Suggested wallets to track (the politician/public-figure starter list). */
   getCuratedWallets(): Promise<CuratedWallet[]>;
-  // Paper-trading portfolio (the shared "paper-live" SimAccount)
-  getPaperSummary(): Promise<SimSummary | null>;
-  onPaperUpdate(cb: (summary: SimSummary) => void): () => void;
+  /** Smart-money leaderboard — tracked wallets ranked by realized P&L since tracked. */
+  getWalletStats(): Promise<WalletPerformance[]>;
+  // Paper-trading strategies (signal-driven + copy-smart-money), for the edge dashboard
+  getPaperStrategies(): Promise<StrategySummary[]>;
+  onPaperUpdate(cb: (strategies: StrategySummary[]) => void): () => void;
   /** Whether execution is simulated ('paper') or real ('live'). */
   getExecutionMode(): Promise<ExecutionMode>;
 }

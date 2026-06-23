@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { createPaperSession } from '../src/core/execution';
+import { createPaperSession, DEFAULT_PAPER_EXIT } from '../src/core/execution';
 import { createSimAccount } from '../src/core/simulation';
 import { openDatabase, loadSimAccount } from '../src/core/storage';
 import type { TokenSnapshot } from '../src/core/types/token';
@@ -105,5 +105,77 @@ describe('createPaperSession', () => {
     } finally {
       db.close();
     }
+  });
+});
+
+describe('createPaperSession exit policy (A3)', () => {
+  function exitSession() {
+    let id = 0;
+    return createPaperSession({
+      account: createSimAccount({ id: 'paper-live', mode: 'forward', startingBalanceSol: 100 }),
+      buySizeSol: 1,
+      fillModel: FRICTIONLESS,
+      exitPolicy: DEFAULT_PAPER_EXIT,
+      now: () => 1000,
+      generateId: () => `t-${++id}`,
+    });
+  }
+
+  it('does nothing while no exit threshold is reached', async () => {
+    const s = exitSession();
+    await s.handleScore(snapshot({ priceSol: 0.001 }), [signal('buy')]);
+    await s.handleScore(snapshot({ priceSol: 0.0012 }), []); // +20%, below the 2× rung
+    const trades = await s.runExits();
+    expect(trades).toHaveLength(0);
+    expect(s.account().positions).toHaveLength(1);
+  });
+
+  it('takes partial profit at 2× and does not refire the same rung', async () => {
+    const s = exitSession();
+    await s.handleScore(snapshot({ priceSol: 0.001 }), [signal('buy')]);
+    const openTokens = Number(s.account().positions[0]?.tokenAmount);
+
+    await s.handleScore(snapshot({ priceSol: 0.0025 }), []); // > 2× entry
+    const first = await s.runExits();
+    expect(first).toHaveLength(1);
+    expect(first[0]?.side).toBe('sell');
+    const remaining = Number(s.account().positions[0]?.tokenAmount);
+    expect(remaining).toBeGreaterThan(0); // only half sold
+    expect(remaining).toBeLessThan(openTokens);
+
+    // Same price again → the 2× rung is spent, nothing new fires.
+    const second = await s.runExits();
+    expect(second).toHaveLength(0);
+  });
+
+  it('closes the rest at 4× via the final take-profit rung', async () => {
+    const s = exitSession();
+    await s.handleScore(snapshot({ priceSol: 0.001 }), [signal('buy')]);
+    await s.handleScore(snapshot({ priceSol: 0.0025 }), []);
+    await s.runExits(); // 2× → sell half
+    await s.handleScore(snapshot({ priceSol: 0.005 }), []); // > 4× entry
+    const trades = await s.runExits();
+    expect(trades).toHaveLength(1);
+    expect(s.account().positions).toHaveLength(0); // fully exited
+    expect(s.account().realizedPnlSol).toBeGreaterThan(0);
+  });
+
+  it('hard-stops the full position on a deep drawdown', async () => {
+    const s = exitSession();
+    await s.handleScore(snapshot({ priceSol: 0.001 }), [signal('buy')]);
+    await s.handleScore(snapshot({ priceSol: 0.0003 }), []); // ~−70%, past the −60% hard stop
+    const trades = await s.runExits();
+    expect(trades).toHaveLength(1);
+    expect(s.account().positions).toHaveLength(0);
+    expect(s.account().realizedPnlSol).toBeLessThan(0);
+  });
+
+  it('is a no-op when no exit policy is armed', async () => {
+    const s = session(); // the default factory arms no exit policy
+    await s.handleScore(snapshot({ priceSol: 0.001 }), [signal('buy')]);
+    await s.handleScore(snapshot({ priceSol: 0.01 }), []);
+    const trades = await s.runExits();
+    expect(trades).toHaveLength(0);
+    expect(s.account().positions).toHaveLength(1);
   });
 });

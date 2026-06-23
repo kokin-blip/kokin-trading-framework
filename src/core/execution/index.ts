@@ -55,8 +55,10 @@ export {
 
 export {
   createPaperSession,
+  DEFAULT_PAPER_EXIT,
   type PaperSession,
   type PaperSessionOptions,
+  type ExitPolicy,
 } from './session';
 
 /**

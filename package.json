@@ -20,6 +20,7 @@
     "cli": "tsx src/cli/index.ts",
     "analyze": "tsx src/cli/index.ts analyze",
     "app:rebuild": "electron-rebuild -f -w better-sqlite3,keytar",
+    "pumpdeck": "pnpm app:dev",
     "app:dev": "pnpm app:rebuild && electron-vite dev",
     "app:build": "pnpm app:rebuild && electron-vite build",
     "app:preview": "electron-vite preview"

@@ -12,11 +12,12 @@ import {
   removeTrackedWallet,
   insertWalletHit,
   getRecentWalletHits,
+  getAllWalletHits,
   loadSimAccount,
 } from '../../core/storage';
-import { createPaperSession, type PaperSession } from '../../core/execution';
+import { createPaperSession, DEFAULT_PAPER_EXIT, type PaperSession } from '../../core/execution';
 import { createSimAccount, summarizeSimAccount } from '../../core/simulation';
-import { POLITICIAN_WALLETS } from '../../core/wallets';
+import { POLITICIAN_WALLETS, rankWallets } from '../../core/wallets';
 import {
   createDexScreenerEnricher,
   createPumpPortalFeed,
@@ -25,8 +26,9 @@ import {
   createRpcWalletWatcherDeps,
 } from '../../core/ingestion';
 import type { TokenFeed, FeedStatus } from '../../core/ingestion/websocket';
-import type { WalletWatcher } from '../../core/ingestion';
+import type { WalletWatcher, WalletTradeEvent } from '../../core/ingestion';
 import type { TrackedWallet } from '../../core/types/wallet';
+import type { Signal } from '../../core/types/signal';
 import { createTokenSnapshotCache, createRiskReportCache } from '../../core/cache';
 import { createSemaphore } from '../../core/concurrency';
 import { createFullHttpClient, createRateLimiterRegistry } from '../../core/http';
@@ -42,6 +44,7 @@ import {
   type AddWalletInput,
   type AddWalletResult,
   type ExecutionMode,
+  type StrategySummary,
 } from '../ipc-types';
 import type { Db } from '../../core/storage';
 
@@ -65,28 +68,94 @@ let walletWatcher: WalletWatcher | null = null;
 /** Last known feed status — kept in sync so the UI can seed itself on mount. */
 let feedStatus: FeedStatus = 'disconnected';
 /**
- * Shared "paper-live" forward paper-trading session — the same SimAccount the
- * `pumpdeck paper` CLI persists, so app and CLI accumulate one portfolio. It is
- * driven from the pipeline's `onScore` and marked to market on a timer; it only
- * accrues while the live feed is running (no feed ⇒ no scores ⇒ no trades).
+ * Two parallel paper-trading strategies for the edge dashboard, both running the
+ * SAME engine/fill model so their books are comparable:
+ *  - `signalSession` — the shared "paper-live" SimAccount the `pumpdeck paper`
+ *    CLI persists; driven by the scoring pipeline's `onScore` (new launches).
+ *  - `copySession` — "paper-copy"; mirrors low-risk buys/sells from tracked
+ *    wallets (copy smart money). Driven by the wallet watcher's trade events.
+ * Both only accrue while their source is active (feed on / wallets tracked).
  */
-let paperSession: PaperSession | null = null;
+let signalSession: PaperSession | null = null;
+let copySession: PaperSession | null = null;
 /** Marks open positions to market periodically so equity/P&L stay current. */
 let markTimer: ReturnType<typeof setInterval> | null = null;
 /** Whether execution is simulated ('paper') or real ('live') — from config. */
 let executionMode: ExecutionMode = 'paper';
 
-/** The shared paper account id, matching the `pumpdeck paper` CLI default. */
-const PAPER_ACCOUNT_ID = 'paper-live';
+/** Signal strategy account id, matching the `pumpdeck paper` CLI default. */
+const SIGNAL_ACCOUNT_ID = 'paper-live';
+/** Copy-smart-money strategy account id. */
+const COPY_ACCOUNT_ID = 'paper-copy';
 /** Starting virtual balance for a brand-new paper session, in SOL. */
 const PAPER_STARTING_BALANCE_SOL = 10;
 /** How often to mark open positions to market (ms). */
 const MARK_INTERVAL_MS = 30_000;
 
-/** Push the current paper-portfolio summary to the renderer. */
+/** Concise, truthful description of the armed default exit ladder. */
+const AUTO_EXIT_DESC = 'Auto-exit: 50% @ 2× · rest @ 4× · trail 30% · hard stop −60%';
+
+/** Build comparable standings for every active paper strategy. */
+function paperStrategies(): StrategySummary[] {
+  const out: StrategySummary[] = [];
+  if (signalSession) {
+    out.push({
+      key: 'signal',
+      label: 'Signal strategy',
+      note: 'Trades the risk/decision engine on fresh launches.',
+      autoExit: AUTO_EXIT_DESC,
+      summary: summarizeSimAccount(signalSession.account()),
+    });
+  }
+  if (copySession) {
+    out.push({
+      key: 'copy',
+      label: 'Copy smart money',
+      note: 'Mirrors low-risk buys/sells from your tracked wallets.',
+      autoExit: AUTO_EXIT_DESC,
+      summary: summarizeSimAccount(copySession.account()),
+    });
+  }
+  return out;
+}
+
+/** Push current paper-strategy standings to the renderer. */
 function emitPaperUpdate(): void {
-  if (!paperSession) return;
-  mainWindow?.webContents.send(IPC.PAPER_UPDATE, summarizeSimAccount(paperSession.account()));
+  mainWindow?.webContents.send(IPC.PAPER_UPDATE, paperStrategies());
+}
+
+/**
+ * Copy-trade a tracked wallet's move into the `copySession`: a buy opens a paper
+ * position (only past the risk gate — never copy into a high/critical-risk mint),
+ * a sell closes one we hold. Re-uses `analyze` for both the fresh market (to fill
+ * against) and the risk tier. Degrade-safe: any failure just skips the copy.
+ */
+async function handleCopyTrade(event: WalletTradeEvent): Promise<void> {
+  if (!copySession) return;
+  const mint = event.raw.mint;
+  const side = event.raw.txType;
+  const held = copySession.account().positions.some((p) => p.mint === mint);
+  if (side === 'buy' && held) return; // already mirrored this position
+  if (side === 'sell' && !held) return; // nothing to exit
+  try {
+    const { snapshot, report } = await analyze(mint);
+    if (side === 'buy' && (report.tier === 'high' || report.tier === 'critical')) return;
+    const who = `${event.address.slice(0, 4)}…${event.address.slice(-4)}`;
+    const sig: Signal = {
+      type: side === 'buy' ? 'buy' : 'sell',
+      mint,
+      reason:
+        side === 'buy'
+          ? `Copy: tracked wallet ${who} bought (${report.tier} risk)`
+          : `Copy exit: tracked wallet ${who} sold`,
+      confidence: 0.7,
+      createdAt: Date.now(),
+    };
+    await copySession.handleScore(snapshot, [sig]);
+    emitPaperUpdate();
+  } catch (err) {
+    console.error(`[copy] ${mint}: ${err instanceof Error ? err.message : String(err)}`);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -227,12 +296,22 @@ async function initCore(): Promise<void> {
   // not enabled, so we're always in paper mode today; the indicator flips with
   // config the moment it is.
   executionMode = config.paperTradingDefault ? 'paper' : 'live';
-  const paperAccount =
-    loadSimAccount(PAPER_ACCOUNT_ID, db) ??
-    createSimAccount({ id: PAPER_ACCOUNT_ID, mode: 'forward', startingBalanceSol: PAPER_STARTING_BALANCE_SOL });
-  paperSession = createPaperSession({
-    account: paperAccount,
+  const signalAccount =
+    loadSimAccount(SIGNAL_ACCOUNT_ID, db) ??
+    createSimAccount({ id: SIGNAL_ACCOUNT_ID, mode: 'forward', startingBalanceSol: PAPER_STARTING_BALANCE_SOL });
+  signalSession = createPaperSession({
+    account: signalAccount,
     buySizeSol: config.tradeLimits.maxSolPerTrade,
+    exitPolicy: DEFAULT_PAPER_EXIT,
+    db,
+  });
+  const copyAccount =
+    loadSimAccount(COPY_ACCOUNT_ID, db) ??
+    createSimAccount({ id: COPY_ACCOUNT_ID, mode: 'forward', startingBalanceSol: PAPER_STARTING_BALANCE_SOL });
+  copySession = createPaperSession({
+    account: copyAccount,
+    buySizeSol: config.tradeLimits.maxSolPerTrade,
+    exitPolicy: DEFAULT_PAPER_EXIT,
     db,
   });
 
@@ -267,9 +346,9 @@ async function initCore(): Promise<void> {
       const payload: AppPipelineEvent = event;
       pushRecent(payload);
       mainWindow?.webContents.send(IPC.FEED_EVENT, payload);
-      // Run the same scored token through the paper strategy; push an update
+      // Run the same scored token through the signal strategy; push an update
       // only when it actually traded (most scores produce no trade).
-      void paperSession
+      void signalSession
         ?.handleScore(event.snapshot, event.signals)
         .then((trades) => {
           if (trades.length > 0) emitPaperUpdate();
@@ -311,6 +390,8 @@ async function initCore(): Promise<void> {
       const hit = walletHitFromTrade(event, wallet);
       insertWalletHit(hit, db);
       mainWindow?.webContents.send(IPC.WALLET_HIT, hit);
+      // Mirror the move into the copy-smart-money paper strategy.
+      void handleCopyTrade(event);
     },
     onError: (err) => {
       console.error(`[wallet-watcher] ${err.message}`);
@@ -322,9 +403,20 @@ async function initCore(): Promise<void> {
   // stay live. Skipped when flat — nothing to mark, and it avoids growing the
   // persisted equity curve while idle.
   markTimer = setInterval(() => {
-    if (!paperSession || paperSession.account().positions.length === 0) return;
-    paperSession.mark();
-    emitPaperUpdate();
+    void (async () => {
+      let changed = false;
+      for (const s of [signalSession, copySession]) {
+        if (!s || s.account().positions.length === 0) continue;
+        s.mark();
+        // Marking refreshes prices; now let armed exit plans act on them.
+        const exits = await s.runExits();
+        changed = true;
+        if (exits.length > 0) {
+          for (const t of exits) console.log(`[exit] ${t.side} ${t.mint.slice(0, 8)}… ${t.amountSol.toFixed(4)} SOL`);
+        }
+      }
+      if (changed) emitPaperUpdate();
+    })();
   }, MARK_INTERVAL_MS);
 
   // The token feed does NOT auto-start: on free data tiers, idle streaming burns
@@ -414,10 +506,13 @@ function registerIpc(): void {
 
   ipcMain.handle(IPC.WALLET_CURATED, () => POLITICIAN_WALLETS);
 
-  // ── Paper-trading portfolio + execution mode ──
-  ipcMain.handle(IPC.PAPER_SUMMARY, () =>
-    paperSession ? summarizeSimAccount(paperSession.account()) : null,
-  );
+  ipcMain.handle(IPC.WALLET_STATS, () => {
+    if (!db) return [];
+    return rankWallets(listTrackedWallets(db), getAllWalletHits(db));
+  });
+
+  // ── Paper-trading strategies + execution mode ──
+  ipcMain.handle(IPC.PAPER_SUMMARY, () => paperStrategies());
 
   ipcMain.handle(IPC.EXEC_MODE, (): ExecutionMode => executionMode);
 }

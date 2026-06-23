@@ -542,6 +542,48 @@ export function getRecentWalletHits(db: Db, limit = 100): WalletHit[] {
   }));
 }
 
+/**
+ * All recorded wallet hits, oldest-first — the input to the wallet-performance
+ * ledger (chronological order so average-cost netting is correct).
+ */
+export function getAllWalletHits(db: Db): WalletHit[] {
+  const rows = db
+    .prepare(
+      `SELECT id, address, label, mint, token_name, token_symbol, side, amount_sol,
+              token_amount, market_cap_sol, tx_signature, at
+       FROM wallet_hits ORDER BY at ASC`,
+    )
+    .all() as {
+    id: string;
+    address: string;
+    label: string;
+    mint: string;
+    token_name: string | null;
+    token_symbol: string | null;
+    side: string;
+    amount_sol: number;
+    token_amount: number | null;
+    market_cap_sol: number | null;
+    tx_signature: string | null;
+    at: number;
+  }[];
+
+  return rows.map((r) => ({
+    id: r.id,
+    address: r.address,
+    label: r.label,
+    mint: r.mint,
+    tokenName: r.token_name,
+    tokenSymbol: r.token_symbol,
+    side: r.side as WalletTradeSide,
+    amountSol: r.amount_sol,
+    tokenAmount: r.token_amount,
+    marketCapSol: r.market_cap_sol,
+    txSignature: r.tx_signature,
+    at: r.at,
+  }));
+}
+
 /** Fetch up to `limit` most-recent history points for a mint, oldest-first. */
 export function getTokenHistory(mint: string, db: Db, limit = 200): TokenHistoryPoint[] {
   const rows = db

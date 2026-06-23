@@ -16,9 +16,34 @@ import type { TokenSnapshot } from '../types/token';
 import type { Signal } from '../types/signal';
 import type { Trade } from '../types/trade';
 import type { SimAccount, FillModel } from '../types/simulation';
+import type { ExitPlan, ExitRung } from '../types/exit';
 import type { Db } from '../storage';
 import { createPaperTradeAdapter } from './paper';
 import { marketStateFromSnapshot, PUMP_FUN_DECIMALS, type MarketState } from './fill';
+import { evaluateExitPlan, type PositionMark } from '../decision';
+
+/** What arms automatic exit-plan management on a paper session. */
+export interface ExitPolicy {
+  /** Laddered take-profit / trailing rungs, evaluated in order. */
+  rungs: ExitRung[];
+  /** Hard stop-loss as a %-move (negative, e.g. -60), or null for none. */
+  hardStopLossSol: number | null;
+}
+
+/**
+ * A sensible default exit ladder for paper memecoin positions: take half off at
+ * 2×, the rest at 4×, bail on a 30% fade from the peak, and hard-stop a −60%
+ * drawdown. Disciplined exits are where most realized edge actually comes from
+ * (BUILD_PLAN A3); tune per strategy later.
+ */
+export const DEFAULT_PAPER_EXIT: ExitPolicy = {
+  rungs: [
+    { trigger: 'take_profit', threshold: 2, sellFraction: 0.5 },
+    { trigger: 'take_profit', threshold: 4, sellFraction: 1 },
+    { trigger: 'trailing_stop', threshold: 0.3, sellFraction: 1 },
+  ],
+  hardStopLossSol: -60,
+};
 
 export interface PaperSessionOptions {
   /** Initial portfolio — a fresh `createSimAccount` or a resumed `loadSimAccount`. */
@@ -31,6 +56,8 @@ export interface PaperSessionOptions {
   db?: Db;
   /** Mint decimals for market construction; defaults to pump.fun's 6. */
   decimals?: number;
+  /** Arms automatic exit-plan management on `runExits`. Omit to disable. */
+  exitPolicy?: ExitPolicy;
   now?: () => number;
   generateId?: () => string;
 }
@@ -40,12 +67,19 @@ export interface PaperSession {
   handleScore(snapshot: TokenSnapshot, signals: Signal[]): Promise<Trade[]>;
   /** Mark all open positions to last-seen prices and append an equity point. */
   mark(t?: number): void;
+  /**
+   * Evaluate the armed exit policy against every open position's last-seen price
+   * and execute the partial/full sells that fire (take-profit ladder, trailing
+   * stop, hard stop). No-op when no exit policy is armed. Returns the exit trades.
+   */
+  runExits(t?: number): Promise<Trade[]>;
   /** The current virtual portfolio. */
   account(): SimAccount;
 }
 
 export function createPaperSession(opts: PaperSessionOptions): PaperSession {
   const decimals = opts.decimals ?? PUMP_FUN_DECIMALS;
+  const now = opts.now ?? Date.now;
   const markets = new Map<string, MarketState>();
   const adapter = createPaperTradeAdapter({
     account: opts.account,
@@ -57,6 +91,51 @@ export function createPaperSession(opts: PaperSessionOptions): PaperSession {
     ...(opts.generateId !== undefined && { generateId: opts.generateId }),
   });
 
+  const exitPolicy = opts.exitPolicy;
+  /** Per-mint exit bookkeeping the evaluator expects the caller to own. */
+  const exitState = new Map<string, { peak: number; fired: Set<number> }>();
+
+  async function runExits(t = now()): Promise<Trade[]> {
+    if (!exitPolicy) return [];
+    const trades: Trade[] = [];
+    // Snapshot the mints to evaluate; positions mutate as we sell.
+    for (const mint of adapter.getAccount().positions.map((p) => p.mint)) {
+      const market = markets.get(mint);
+      if (market === undefined) continue; // unpriced → can't evaluate this tick
+      const price = market.spotPriceSol;
+      const pos = adapter.getAccount().positions.find((p) => p.mint === mint);
+      if (pos === undefined) continue;
+
+      const st = exitState.get(mint) ?? { peak: price, fired: new Set<number>() };
+      if (price > st.peak) st.peak = price;
+      exitState.set(mint, st);
+
+      const plan: ExitPlan = {
+        mint,
+        rungs: exitPolicy.rungs,
+        hardStopLossPct: exitPolicy.hardStopLossSol,
+        active: true,
+        createdAt: t,
+      };
+      const mark: PositionMark = { avgEntrySol: pos.avgEntrySol, remainingFraction: 1, peakPriceSol: st.peak };
+      const ev = evaluateExitPlan(plan, mark, price, st.fired, t);
+
+      // Execute each fired action against the CURRENT remaining tokens, in order.
+      for (const action of ev.actions) {
+        const held = adapter.getAccount().positions.find((p) => p.mint === mint);
+        if (held === undefined) break;
+        const heldRaw = BigInt(held.tokenAmount);
+        const sellRaw =
+          action.sellFraction >= 1 ? heldRaw : BigInt(Math.floor(Number(heldRaw) * action.sellFraction));
+        if (sellRaw <= 0n) continue;
+        trades.push(await adapter.execute({ side: 'sell', mint, amountSol: 0, tokenAmount: sellRaw.toString() }));
+      }
+      for (const r of ev.firedRungs) st.fired.add(r);
+      if (ev.hardStopFired) exitState.delete(mint);
+    }
+    return trades;
+  }
+
   return {
     handleScore(snapshot, signals) {
       const market = marketStateFromSnapshot(snapshot, decimals);
@@ -66,6 +145,7 @@ export function createPaperSession(opts: PaperSessionOptions): PaperSession {
     mark(t) {
       adapter.markToMarket(t);
     },
+    runExits,
     account: () => adapter.getAccount(),
   };
 }
