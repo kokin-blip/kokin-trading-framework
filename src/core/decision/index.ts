@@ -193,7 +193,9 @@ const ruleUnknownDeployer: Rule = ({ snapshot, deployer }, _opts, now) => {
  */
 function buyCatalyst({ deployer, sentiment, momentum }: DecisionInput): string | null {
   if (momentum && hasConfirmedDemand(momentum, 0)) {
-    return `early demand: ${momentum.priceChangePctM5!.toFixed(0)}% / 5m, ${momentum.buysM5}↑ vs ${momentum.sellsM5}↓ buys`;
+    const change = momentum.priceChangePctM5 ?? momentum.priceChangePctH1 ?? 0;
+    const window = momentum.priceChangePctM5 !== null ? '5m' : '1h';
+    return `early demand: ${change.toFixed(0)}% / ${window}, ${momentum.buysM5}↑ vs ${momentum.sellsM5}↓ buys`;
   }
   if (deployer && deployer.tokensLaunched > 1 && deployer.knownRugs === 0) {
     return `deployer has ${deployer.tokensLaunched} clean launches`;
@@ -211,7 +213,11 @@ function buyCatalyst({ deployer, sentiment, momentum }: DecisionInput): string |
  * neither, so it reads as unconfirmed (caller declines the buy).
  */
 function hasConfirmedDemand(m: TokenMomentum, minPctM5: number): boolean {
-  if (m.priceChangePctM5 === null || m.priceChangePctM5 < minPctM5) return false;
+  // Prefer the 5-min change; fall back to the 1-hour change when the provider
+  // omits m5 (common right after launch). Either way demand must be rising.
+  const change = m.priceChangePctM5 ?? m.priceChangePctH1;
+  if (change === null || change < minPctM5) return false;
+  // Net buy pressure over the last 5 minutes — requires the txn counts.
   if (m.buysM5 === null || m.sellsM5 === null) return false;
   return m.buysM5 > m.sellsM5;
 }

@@ -443,6 +443,18 @@ describe('momentum entry gate', () => {
     expect(sigs.some((s) => s.type === 'buy')).toBe(false);
   });
 
+  it('falls back to the 1-hour change when m5 is absent', () => {
+    // No 5-min change reported (common just after launch), but up over the hour
+    // with net buying → still confirmed demand.
+    const sigs = evaluate(qualified(momentum({ priceChangePctM5: null, priceChangePctH1: 18 })), MOM_OPTIONS, NOW);
+    expect(sigs.some((s) => s.type === 'buy')).toBe(true);
+  });
+
+  it('does NOT buy when both m5 is absent and the 1-hour change is negative', () => {
+    const sigs = evaluate(qualified(momentum({ priceChangePctM5: null, priceChangePctH1: -20 })), MOM_OPTIONS, NOW);
+    expect(sigs.some((s) => s.type === 'buy')).toBe(false);
+  });
+
   it('still buys without momentum when the gate is disabled (default OPTIONS)', () => {
     // OPTIONS has requireMomentumForBuy:false; a clean repeat deployer is the catalyst.
     const input = makeInput({

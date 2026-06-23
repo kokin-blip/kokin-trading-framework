@@ -40,6 +40,9 @@ import { createFullHttpClient, createRateLimiterRegistry } from '../../core/http
 import type { HttpClient, RateLimiterRegistry } from '../../core/http';
 import { getLunarCrushUsage } from '../../core/sentiment';
 import { createPipeline, type PipelineEvent } from '../../core/pipeline';
+import { evaluate } from '../../core/decision';
+import type { Thresholds } from '../../core/config/schema';
+import type { TokenEnricher } from '../../core/ingestion';
 import { analyze } from '../../cli/analyze';
 import {
   IPC,
@@ -118,7 +121,10 @@ const repriceMisses = new Map<string, number>();
  * CONFIRMED early momentum instead of never firing. Tokens that never gain
  * traction simply expire — exactly the ones we don't want.
  */
-const candidates = new Map<string, { firstSeen: number; lastTried: number; tries: number }>();
+const candidates = new Map<string, { event: AppPipelineEvent; firstSeen: number; lastTried: number; tries: number }>();
+/** Enricher + thresholds captured in initCore for candidate re-evaluation. */
+let reevalEnricher: TokenEnricher | null = null;
+let reevalThresholds: Thresholds | null = null;
 /** Don't re-check before DexScreener has had time to index + accrue 5m activity. */
 const REEVAL_MIN_AGE_MS = 90_000;
 /** Stop chasing a launch that never developed momentum. */
@@ -210,7 +216,7 @@ function trackCandidate(event: AppPipelineEvent): void {
   if (tier !== 'low' && tier !== 'medium') return;
   if (event.signals.some((s) => s.type === 'buy' || s.type === 'avoid')) return; // already actioned at birth
   if (candidates.has(mint) || signalSession?.account().positions.some((p) => p.mint === mint)) return;
-  candidates.set(mint, { firstSeen: Date.now(), lastTried: 0, tries: 0 });
+  candidates.set(mint, { event, firstSeen: Date.now(), lastTried: 0, tries: 0 });
   if (candidates.size > MAX_CANDIDATES) {
     let oldest: string | null = null;
     let oldestAt = Infinity;
@@ -225,12 +231,16 @@ function trackCandidate(event: AppPipelineEvent): void {
 }
 
 /**
- * Re-run the buy decision on aged candidates via `analyze` (which now carries
- * DexScreener momentum). When a token has developed confirmed demand and still
- * clears the gates, buy it into the signal paper book. Bounded per tick.
+ * Re-evaluate aged candidates for confirmed momentum. DexScreener gives no
+ * liquidity for pump.fun bonding-curve pairs, so we can't rebuild a snapshot
+ * from scratch (liquidity would be null and the buy gate would always fail).
+ * Instead we refresh the BIRTH snapshot (which carries the seed liquidity) with
+ * the live price + momentum, reuse the birth risk report/deployer, and re-run
+ * the decision. When a token now shows confirmed demand and still clears the
+ * gates, buy it into the signal paper book. Bounded per tick.
  */
 async function reevalCandidates(): Promise<void> {
-  if (!signalSession) return;
+  if (!signalSession || !reevalEnricher || !reevalThresholds) return;
   const now = Date.now();
   const due: string[] = [];
   for (const [mint, c] of candidates) {
@@ -253,7 +263,30 @@ async function reevalCandidates(): Promise<void> {
     c.tries += 1;
     c.lastTried = now;
     try {
-      const { snapshot, report, signals } = await analyze(mint);
+      const [market, momentum] = await Promise.all([
+        reevalEnricher.fetchMarketData?.(mint) ?? Promise.resolve(null),
+        reevalEnricher.fetchMomentum?.(mint) ?? Promise.resolve(null),
+      ]);
+      // Refresh the birth snapshot with the live price; keep its (seed) liquidity
+      // when DexScreener omits one — a conservative, non-null fill basis.
+      const birth = c.event.snapshot;
+      const snapshot = {
+        ...birth,
+        priceSol: market?.priceSol ?? birth.priceSol,
+        liquiditySol: market?.liquiditySol ?? birth.liquiditySol,
+        marketCapSol: market?.marketCapSol ?? birth.marketCapSol,
+        observedAt: now,
+      };
+      const signals = evaluate(
+        {
+          snapshot,
+          report: c.event.report,
+          deployer: birth.deployerWallet ? c.event.deployer : null,
+          momentum,
+        },
+        { thresholds: reevalThresholds },
+        now,
+      );
       if (signals.some((s) => s.type === 'avoid')) {
         candidates.delete(mint);
         continue;
@@ -261,7 +294,7 @@ async function reevalCandidates(): Promise<void> {
       if (signals.some((s) => s.type === 'buy')) {
         const trades = await signalSession.handleScore(snapshot, signals);
         if (trades.length > 0) {
-          console.log(`[reeval-buy] ${mint.slice(0, 8)}… confirmed momentum (score ${report.score})`);
+          console.log(`[reeval-buy] ${mint.slice(0, 8)}… confirmed momentum (m5 ${momentum?.priceChangePctM5 ?? '?'}%)`);
           emitPaperUpdate();
         }
         candidates.delete(mint);
@@ -495,6 +528,10 @@ async function initCore(): Promise<void> {
 
   // Free, keyless market ticker (CoinGecko) on its own rate-limited client.
   marketHttp = createFullHttpClient({ rateLimiter: rateRegistry.forDomain(COINGECKO_HOST) });
+
+  // Captured for candidate momentum re-evaluation.
+  reevalEnricher = enricher;
+  reevalThresholds = config.thresholds;
   const snapshotCache = createTokenSnapshotCache();
   const riskCache = createRiskReportCache();
   const semaphore = createSemaphore(5);
