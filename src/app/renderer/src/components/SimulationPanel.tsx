@@ -108,11 +108,20 @@ export function SimulationPanel() {
   const [sim, setSim] = useState<LongTermSim | null>(null);
   const [loading, setLoading] = useState(false);
 
-  // Populate the coin picker from the signals (already cached in main).
+  // Populate the coin picker from the signals. They may not be cached yet on a
+  // fresh launch (CoinGecko is rate-limited), so poll until they arrive, then stop.
   useEffect(() => {
-    void window.pumpdeck.getLongTermSignals().then((s: LongTermSignal[]) => {
-      if (s.length > 0) setCoins(s.map((c) => ({ label: c.symbol, value: c.id })));
-    });
+    let alive = true;
+    let timer: ReturnType<typeof setInterval> | null = null;
+    const load = async () => {
+      const s: LongTermSignal[] = await window.pumpdeck.getLongTermSignals();
+      if (!alive || s.length === 0) return;
+      setCoins(s.map((c) => ({ label: c.symbol, value: c.id })));
+      if (timer) { clearInterval(timer); timer = null; }
+    };
+    void load();
+    timer = setInterval(() => void load(), 4000);
+    return () => { alive = false; if (timer) clearInterval(timer); };
   }, []);
 
   const run = useCallback((id: string, days: number) => {
