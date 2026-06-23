@@ -11,6 +11,7 @@ import type {
   StrategySummary,
   WalletPerformance,
   MajorCoin,
+  FeedHealth,
 } from '../../../ipc-types';
 
 // ---------------------------------------------------------------------------
@@ -559,6 +560,39 @@ function PaperCard({ strategies, autoTrade }: { strategies: StrategySummary[]; a
 }
 
 // ---------------------------------------------------------------------------
+// Feed health + signal-strategy entry funnel
+// ---------------------------------------------------------------------------
+
+function FeedHealthBar({ health }: { health: FeedHealth | null }) {
+  if (!health) return null;
+  const f = health.funnel;
+  const considered = f.bought + f.rejectedRisk + f.neverConfirmed + f.expired;
+  const item = (label: string, value: string | number, color?: string) => (
+    <span style={{ display: 'inline-flex', gap: '0.3rem', alignItems: 'baseline' }}>
+      <span style={{ color: 'var(--text-dim)' }}>{label}</span>
+      <span style={{ color: color ?? 'var(--text-muted)', fontWeight: 600 }}>{value}</span>
+    </span>
+  );
+  return (
+    <div
+      className="glass-card"
+      style={{ padding: '0.5rem 0.9rem', display: 'flex', flexWrap: 'wrap', gap: '0.5rem 1.25rem', fontSize: '0.66rem', alignItems: 'center' }}
+    >
+      <span className="eyebrow" style={{ marginRight: '0.25rem' }}>Signal funnel</span>
+      {item('scored', health.eventsProcessed)}
+      {item('sampled-out', health.eventsDropped)}
+      {item('queue', health.candidateQueue, 'var(--text)')}
+      <span style={{ color: 'var(--border-bright)' }}>·</span>
+      {item('entered', f.bought, f.bought > 0 ? 'var(--tier-low)' : 'var(--text-muted)')}
+      {item('turned risky', f.rejectedRisk)}
+      {item('no momentum', f.neverConfirmed)}
+      {item('faded out', f.expired)}
+      {considered > 0 && item('entry rate', `${((f.bought / considered) * 100).toFixed(0)}%`, 'var(--accent)')}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Blue-chip market ticker — broad-market context band
 // ---------------------------------------------------------------------------
 
@@ -625,6 +659,7 @@ export function DashboardPanel({ onAnalyze, autoTrade }: { onAnalyze: (mint: str
   const [strategies, setStrategies] = useState<StrategySummary[]>([]);
   const [stats, setStats] = useState<WalletPerformance[]>([]);
   const [markets, setMarkets] = useState<MajorCoin[]>([]);
+  const [feedHealth, setFeedHealth] = useState<FeedHealth | null>(null);
   const [lens, setLens] = useState<'all' | 'politician'>('all');
 
   const refreshStats = useCallback(async () => {
@@ -661,7 +696,13 @@ export function DashboardPanel({ onAnalyze, autoTrade }: { onAnalyze: (mint: str
       void window.pumpdeck.getMarketPrices().then(setMarkets);
     }, 60_000);
 
-    return () => { unsubEvent(); unsubStatus(); unsubHit(); unsubPaper(); clearInterval(marketTimer); };
+    // Feed health + entry funnel, polled on a brisk cadence while on the dashboard.
+    void window.pumpdeck.getFeedHealth().then(setFeedHealth);
+    const healthTimer = setInterval(() => {
+      void window.pumpdeck.getFeedHealth().then(setFeedHealth);
+    }, 5_000);
+
+    return () => { unsubEvent(); unsubStatus(); unsubHit(); unsubPaper(); clearInterval(marketTimer); clearInterval(healthTimer); };
   }, [refreshWallets, refreshStats]);
 
   const categoryByAddress = useMemo(() => {
@@ -726,6 +767,9 @@ export function DashboardPanel({ onAnalyze, autoTrade }: { onAnalyze: (mint: str
 
       {/* Blue-chip market context */}
       <MarketTicker coins={markets} />
+
+      {/* Feed health + signal entry funnel */}
+      <FeedHealthBar health={feedHealth} />
 
       {/* Stat row */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '1rem' }}>

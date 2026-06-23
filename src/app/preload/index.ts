@@ -89,6 +89,9 @@ const api: PumpDeckAPI = {
 
   exportClosedTrades: () =>
     ipcRenderer.invoke(IPC.EXPORT_CLOSED_TRADES) as ReturnType<PumpDeckAPI['exportClosedTrades']>,
+
+  getFeedHealth: () =>
+    ipcRenderer.invoke(IPC.FEED_HEALTH) as ReturnType<PumpDeckAPI['getFeedHealth']>,
 };
 
 contextBridge.exposeInMainWorld('pumpdeck', api);

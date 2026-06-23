@@ -29,6 +29,25 @@ export type {
  */
 export type ExecutionMode = 'paper' | 'live';
 
+/** Feed/ingestion health + the signal-strategy entry funnel, for the dashboard. */
+export interface FeedHealth {
+  status: FeedStatus;
+  /** Unix ms the current connection opened, or null when not connected. */
+  connectedSince: number | null;
+  /** New-token events actually scored this session. */
+  eventsProcessed: number;
+  /** Events dropped by the ingestion sampler (free-tier throttle). */
+  eventsDropped: number;
+  /** Unix ms of the last processed event, or null. */
+  lastEventAt: number | null;
+  /** Min ms between processed events (the sampling interval). */
+  sampleIntervalMs: number;
+  /** Tokens currently parked awaiting a momentum re-check. */
+  candidateQueue: number;
+  /** Where candidates ended up (the entry funnel). */
+  funnel: { bought: number; rejectedRisk: number; neverConfirmed: number; expired: number };
+}
+
 /** Outcome of a closed-trades CSV export. */
 export interface ExportResult {
   /** True when a file was written. */
@@ -90,6 +109,7 @@ export const IPC = {
   AUTO_TRADE_SET: 'pumpdeck:autotrade:set',
   MARKET_PRICES: 'pumpdeck:market:prices',
   EXPORT_CLOSED_TRADES: 'pumpdeck:export:closed-trades',
+  FEED_HEALTH: 'pumpdeck:feed:health',
 } as const;
 
 // ---------------------------------------------------------------------------
@@ -201,6 +221,8 @@ export interface PumpDeckAPI {
   getMarketPrices(): Promise<MajorCoin[]>;
   /** Export every closed paper round-trip to a CSV the user picks. */
   exportClosedTrades(): Promise<ExportResult>;
+  /** Feed/ingestion health + the signal-strategy entry funnel. */
+  getFeedHealth(): Promise<FeedHealth>;
 }
 
 // Augment the global Window type so the renderer gets full type safety.

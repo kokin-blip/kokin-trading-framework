@@ -138,6 +138,41 @@ const REEVAL_PER_TICK = 5;
 /** Cap the queue so a launch storm can't grow it without bound. */
 const MAX_CANDIDATES = 120;
 
+/**
+ * Ingestion throttle. pump.fun launches faster than the free RPC/DexScreener
+ * tiers can be queried (every launch = an RPC mint read + holder lookup +
+ * DexScreener fetch), which floods the logs with 429s and stalls scoring. We
+ * sample the firehose to a sustainable rate instead — plenty of tokens to find
+ * momentum entries, without burning the free quota. Tunable via env.
+ */
+const INGEST_MIN_INTERVAL_MS = (() => {
+  const n = Number(process.env['PUMPDECK_INGEST_MIN_INTERVAL_MS']);
+  return Number.isFinite(n) && n >= 0 ? n : 1500;
+})();
+let lastIngestAt = 0;
+/** Feed-health counters, surfaced for diagnosis (see getFeedHealth). */
+let feedEventsProcessed = 0;
+let feedEventsDropped = 0;
+let feedLastEventAt = 0;
+let feedConnectedSince: number | null = null;
+
+/** Why candidates left the queue — the signal-strategy entry funnel. */
+const reevalOutcomes = { bought: 0, rejectedRisk: 0, neverConfirmed: 0, expired: 0 };
+
+/** A snapshot of feed/ingestion health + the entry funnel for the dashboard. */
+function getFeedHealth() {
+  return {
+    status: feedStatus,
+    connectedSince: feedConnectedSince,
+    eventsProcessed: feedEventsProcessed,
+    eventsDropped: feedEventsDropped,
+    lastEventAt: feedLastEventAt || null,
+    sampleIntervalMs: INGEST_MIN_INTERVAL_MS,
+    candidateQueue: candidates.size,
+    funnel: { ...reevalOutcomes },
+  };
+}
+
 /** Concise, truthful description of the armed default exit ladder. */
 const AUTO_EXIT_DESC = 'Auto-exit: 50% @ 2× · rest @ 4× · trail 30% · hard stop −60%';
 
@@ -246,6 +281,7 @@ async function reevalCandidates(): Promise<void> {
   for (const [mint, c] of candidates) {
     if (now - c.firstSeen > REEVAL_MAX_AGE_MS) {
       candidates.delete(mint);
+      reevalOutcomes.expired++; // never developed confirmed momentum in its window
       continue;
     }
     if (now - c.firstSeen >= REEVAL_MIN_AGE_MS && now - c.lastTried >= REEVAL_COOLDOWN_MS && c.tries < REEVAL_MAX_TRIES) {
@@ -289,6 +325,7 @@ async function reevalCandidates(): Promise<void> {
       );
       if (signals.some((s) => s.type === 'avoid')) {
         candidates.delete(mint);
+        reevalOutcomes.rejectedRisk++; // turned risky on a fresh look
         continue;
       }
       if (signals.some((s) => s.type === 'buy')) {
@@ -298,8 +335,10 @@ async function reevalCandidates(): Promise<void> {
           emitPaperUpdate();
         }
         candidates.delete(mint);
+        reevalOutcomes.bought++;
       } else if (c.tries >= REEVAL_MAX_TRIES) {
         candidates.delete(mint);
+        reevalOutcomes.neverConfirmed++; // exhausted re-checks without confirmed demand
       }
     } catch {
       // transient (RPC/HTTP) — leave it to retry or expire
@@ -571,6 +610,16 @@ async function initCore(): Promise<void> {
   feed = createPumpPortalFeed({
     feedUrl: config.feedUrl,
     onEvent: (event) => {
+      // Sample the firehose: drop events that arrive faster than the free APIs
+      // can be queried, so RPC/DexScreener stop 429-ing and scoring keeps up.
+      const now = Date.now();
+      if (now - lastIngestAt < INGEST_MIN_INTERVAL_MS) {
+        feedEventsDropped++;
+        return;
+      }
+      lastIngestAt = now;
+      feedEventsProcessed++;
+      feedLastEventAt = now;
       void pipeline.handleFeedEvent(event);
     },
     onError: (err) => {
@@ -578,6 +627,8 @@ async function initCore(): Promise<void> {
     },
     onStatusChange: (status) => {
       feedStatus = status;
+      feedConnectedSince = status === 'connected' ? Date.now() : null;
+      console.log(`[feed] ${status}`);
       mainWindow?.webContents.send(IPC.FEED_STATUS, status);
     },
   });
@@ -753,6 +804,8 @@ function registerIpc(): void {
   ipcMain.handle(IPC.EXEC_MODE, (): ExecutionMode => executionMode);
 
   ipcMain.handle(IPC.MARKET_PRICES, () => getMarketPrices());
+
+  ipcMain.handle(IPC.FEED_HEALTH, () => getFeedHealth());
 
   ipcMain.handle(IPC.EXPORT_CLOSED_TRADES, async () => {
     const rows = allClosedTrades();
