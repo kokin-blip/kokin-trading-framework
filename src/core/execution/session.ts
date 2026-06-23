@@ -68,6 +68,14 @@ export interface PaperSession {
   /** Mark all open positions to last-seen prices and append an equity point. */
   mark(t?: number): void;
   /**
+   * Update a held mint's market from a fresh off-chain quote (spot price + SOL-
+   * side liquidity), so {@link mark}/{@link runExits} act on CURRENT prices even
+   * when the live feed never re-scores that mint. A delisted/rugged mint should
+   * be passed `priceSol: 0` so the loss is reflected honestly rather than frozen
+   * at entry. Uses the held position's decimals.
+   */
+  refreshPrice(mint: string, priceSol: number, liquiditySol: number): void;
+  /**
    * Evaluate the armed exit policy against every open position's last-seen price
    * and execute the partial/full sells that fire (take-profit ladder, trailing
    * stop, hard stop). No-op when no exit policy is armed. Returns the exit trades.
@@ -101,7 +109,9 @@ export function createPaperSession(opts: PaperSessionOptions): PaperSession {
     // Snapshot the mints to evaluate; positions mutate as we sell.
     for (const mint of adapter.getAccount().positions.map((p) => p.mint)) {
       const market = markets.get(mint);
-      if (market === undefined) continue; // unpriced → can't evaluate this tick
+      // Unpriced, or no liquidity to sell into (a delisted/rugged mint) → can't
+      // exit. The position stays a stuck bag; mark() still reflects its value.
+      if (market === undefined || market.liquiditySol <= 0) continue;
       const price = market.spotPriceSol;
       const pos = adapter.getAccount().positions.find((p) => p.mint === mint);
       if (pos === undefined) continue;
@@ -144,6 +154,10 @@ export function createPaperSession(opts: PaperSessionOptions): PaperSession {
     },
     mark(t) {
       adapter.markToMarket(t);
+    },
+    refreshPrice(mint, priceSol, liquiditySol) {
+      const pos = adapter.getAccount().positions.find((p) => p.mint === mint);
+      markets.set(mint, { spotPriceSol: priceSol, liquiditySol, decimals: pos?.decimals ?? decimals });
     },
     runExits,
     account: () => adapter.getAccount(),

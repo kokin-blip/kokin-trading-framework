@@ -29,7 +29,7 @@ import {
   createRpcWalletWatcherDeps,
 } from '../../core/ingestion';
 import type { TokenFeed, FeedStatus } from '../../core/ingestion/websocket';
-import type { WalletWatcher, WalletTradeEvent } from '../../core/ingestion';
+import type { WalletWatcher, WalletTradeEvent, MarketData } from '../../core/ingestion';
 import type { TrackedWallet } from '../../core/types/wallet';
 import type { Signal } from '../../core/types/signal';
 import { createTokenSnapshotCache, createRiskReportCache } from '../../core/cache';
@@ -101,8 +101,12 @@ const SIGNAL_ACCOUNT_ID = 'paper-live';
 const COPY_ACCOUNT_ID = 'paper-copy';
 /** Starting virtual balance for a brand-new paper session, in SOL. */
 const PAPER_STARTING_BALANCE_SOL = 10;
-/** How often to mark open positions to market (ms). */
+/** How often to re-price open positions, mark to market, and run exits (ms). */
 const MARK_INTERVAL_MS = 30_000;
+/** Consecutive no-data re-pricing cycles before a held mint is treated as dead. */
+const DEAD_MINT_GRACE = 3;
+/** Per-mint count of consecutive failed re-pricing fetches (for dead-mint markdown). */
+const repriceMisses = new Map<string, number>();
 
 /** Concise, truthful description of the armed default exit ladder. */
 const AUTO_EXIT_DESC = 'Auto-exit: 50% @ 2× · rest @ 4× · trail 30% · hard stop −60%';
@@ -432,20 +436,46 @@ async function initCore(): Promise<void> {
   });
   walletWatcher.start();
 
-  // Mark open paper positions to market on a timer so equity/unrealized P&L
-  // stay live. Skipped when flat — nothing to mark, and it avoids growing the
-  // persisted equity curve while idle.
+  // Every cycle: re-price each OPEN paper position from a fresh DexScreener
+  // quote (so marks move and the exit ladder can fire even when the feed never
+  // re-scores that mint), then mark to market and run exits. A held mint with no
+  // market data for DEAD_MINT_GRACE cycles is treated as delisted/rugged and
+  // marked toward zero — the loss is honest, not frozen at entry.
   markTimer = setInterval(() => {
     void (async () => {
+      const sessions = [signalSession, copySession].filter((s): s is PaperSession => s !== null);
+      if (sessions.length === 0) return;
+
+      const heldMints = new Set<string>();
+      for (const s of sessions) for (const p of s.account().positions) heldMints.add(p.mint);
+
+      for (const mint of heldMints) {
+        let md: MarketData | undefined;
+        try {
+          md = await enricher.fetchMarketData?.(mint);
+        } catch {
+          md = undefined;
+        }
+        if (md && md.priceSol !== null && md.liquiditySol !== null) {
+          repriceMisses.delete(mint);
+          for (const s of sessions) s.refreshPrice(mint, md.priceSol, md.liquiditySol);
+        } else {
+          const misses = (repriceMisses.get(mint) ?? 0) + 1;
+          repriceMisses.set(mint, misses);
+          if (misses >= DEAD_MINT_GRACE) {
+            for (const s of sessions) s.refreshPrice(mint, 0, 0); // mark the bag to zero
+          }
+        }
+      }
+
       let changed = false;
-      for (const s of [signalSession, copySession]) {
-        if (!s || s.account().positions.length === 0) continue;
+      for (const s of sessions) {
+        if (s.account().positions.length === 0) continue;
         s.mark();
-        // Marking refreshes prices; now let armed exit plans act on them.
         const exits = await s.runExits();
         changed = true;
-        if (exits.length > 0) {
-          for (const t of exits) console.log(`[exit] ${t.side} ${t.mint.slice(0, 8)}… ${t.amountSol.toFixed(4)} SOL`);
+        for (const t of exits) {
+          console.log(`[exit] ${t.side} ${t.mint.slice(0, 8)}… ${t.amountSol.toFixed(4)} SOL`);
         }
       }
       if (changed) emitPaperUpdate();

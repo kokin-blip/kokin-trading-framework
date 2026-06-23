@@ -178,4 +178,25 @@ describe('createPaperSession exit policy (A3)', () => {
     expect(trades).toHaveLength(0);
     expect(s.account().positions).toHaveLength(1);
   });
+
+  it('refreshPrice updates the market so exits fire without a feed re-score', async () => {
+    const s = exitSession();
+    await s.handleScore(snapshot({ priceSol: 0.001 }), [signal('buy')]);
+    // No second handleScore — push the price via the re-pricing seam instead.
+    s.refreshPrice(MINT, 0.0025, 1000); // > 2× entry
+    const trades = await s.runExits();
+    expect(trades).toHaveLength(1);
+    expect(trades[0]?.side).toBe('sell');
+  });
+
+  it('marks a dead (zero-liquidity) mint to a loss but does not try to sell it', async () => {
+    const s = exitSession();
+    await s.handleScore(snapshot({ priceSol: 0.001 }), [signal('buy')]);
+    s.refreshPrice(MINT, 0, 0); // delisted / rugged
+    s.mark(2000);
+    const trades = await s.runExits();
+    expect(trades).toHaveLength(0); // can't sell into no liquidity — no failed-sell spam
+    expect(s.account().positions).toHaveLength(1); // still a stuck bag
+    expect(s.account().unrealizedPnlSol).toBeLessThan(0); // but the loss is honest
+  });
 });
