@@ -70,6 +70,8 @@ export const IPC = {
   PAPER_SUMMARY: 'pumpdeck:paper:summary',
   PAPER_UPDATE: 'pumpdeck:paper:update',
   EXEC_MODE: 'pumpdeck:exec:mode',
+  AUTO_TRADE_GET: 'pumpdeck:autotrade:get',
+  AUTO_TRADE_SET: 'pumpdeck:autotrade:set',
 } as const;
 
 // ---------------------------------------------------------------------------
@@ -168,6 +170,15 @@ export interface PumpDeckAPI {
   onPaperUpdate(cb: (strategies: StrategySummary[]) => void): () => void;
   /** Whether execution is simulated ('paper') or real ('live'). */
   getExecutionMode(): Promise<ExecutionMode>;
+  /**
+   * Whether the auto-trader is armed. When OFF, the app still runs the paper
+   * strategies so the dashboard shows what you *would* have made/lost — it just
+   * isn't acting. When ON, the strategies are armed (paper today; real orders
+   * only once live mode is enabled, BUILD_PLAN 5.8). Persisted.
+   */
+  getAutoTrade(): Promise<boolean>;
+  /** Arm/disarm the auto-trader; returns the resulting state. */
+  setAutoTrade(enabled: boolean): Promise<boolean>;
 }
 
 // Augment the global Window type so the renderer gets full type safety.

@@ -610,3 +610,23 @@ export function getTokenHistory(mint: string, db: Db, limit = 200): TokenHistory
       riskScore: r.risk_score,
     }));
 }
+
+// ---------------------------------------------------------------------------
+// App settings — small key-value store for persisted runtime toggles
+// ---------------------------------------------------------------------------
+
+/** Read a persisted setting, or `null` if unset. */
+export function getSetting(key: string, db: Db): string | null {
+  const row = db.prepare('SELECT value FROM app_settings WHERE key = ?').get(key) as
+    | { value: string }
+    | undefined;
+  return row?.value ?? null;
+}
+
+/** Persist a setting (upsert). */
+export function setSetting(key: string, value: string, db: Db): void {
+  db.prepare(
+    `INSERT INTO app_settings (key, value) VALUES (?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+  ).run(key, value);
+}

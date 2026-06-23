@@ -92,15 +92,36 @@ function Logo() {
 }
 
 /**
- * Persistent execution-mode badge. Always visible in the titlebar so it is
- * never ambiguous whether trades are simulated (paper) or real (live).
+ * Persistent auto-trade toggle. Always visible in the titlebar so it's never
+ * ambiguous whether the bot is acting. OFF = "Watching" (the paper strategies
+ * still run, so the dashboard shows what you WOULD have made — it just isn't
+ * acting). ON = armed: "Auto · Paper" (simulated) or "Auto · Live" (real funds).
  */
-function ModeIndicator({ mode }: { mode: ExecutionMode }) {
+function AutoTradeToggle({
+  armed,
+  mode,
+  onToggle,
+}: {
+  armed: boolean;
+  mode: ExecutionMode;
+  onToggle: () => void;
+}) {
   const live = mode === 'live';
-  const color = live ? 'var(--tier-high)' : '#fbbf24';
+  // Disarmed → neutral; armed paper → amber; armed live → rose.
+  const color = !armed ? 'var(--text-muted)' : live ? 'var(--tier-high)' : '#fbbf24';
+  const bg = !armed ? 'var(--surface-2)' : live ? 'rgba(251,113,133,0.10)' : 'rgba(251,191,36,0.10)';
+  const border = !armed ? 'var(--border)' : live ? 'rgba(251,113,133,0.30)' : 'rgba(251,191,36,0.30)';
+  const label = !armed ? 'Watching' : live ? 'Auto · Live' : 'Auto · Paper';
+  const title = !armed
+    ? 'Auto-trade OFF — not acting, but still showing the paper P&L you would have made. Click to arm.'
+    : live
+      ? 'Auto-trade ON — LIVE, real funds at risk. Click to disarm.'
+      : 'Auto-trade ON — paper (simulated), no real funds. Click to disarm.';
   return (
-    <span
-      title={live ? 'Live trading — real funds at risk' : 'Paper trading — simulated, no real funds'}
+    <button
+      onClick={onToggle}
+      title={title}
+      aria-pressed={armed}
       style={{
         display: 'inline-flex',
         alignItems: 'center',
@@ -110,15 +131,27 @@ function ModeIndicator({ mode }: { mode: ExecutionMode }) {
         letterSpacing: '0.06em',
         textTransform: 'uppercase',
         color,
-        background: live ? 'rgba(251,113,133,0.10)' : 'rgba(251,191,36,0.10)',
-        border: `1px solid ${live ? 'rgba(251,113,133,0.30)' : 'rgba(251,191,36,0.30)'}`,
+        background: bg,
+        border: `1px solid ${border}`,
         borderRadius: '9999px',
         padding: '0.25rem 0.6rem 0.25rem 0.5rem',
+        cursor: 'pointer',
+        fontFamily: 'inherit',
+        transition: 'all 200ms var(--ease-spring)',
+        WebkitAppRegion: 'no-drag' as never,
       }}
     >
-      <span style={{ width: 6, height: 6, borderRadius: '50%', background: color, boxShadow: `0 0 6px ${color}` }} />
-      {live ? 'Live' : 'Paper'}
-    </span>
+      <span
+        style={{
+          width: 6,
+          height: 6,
+          borderRadius: '50%',
+          background: color,
+          boxShadow: armed ? `0 0 6px ${color}` : 'none',
+        }}
+      />
+      {label}
+    </button>
   );
 }
 
@@ -127,12 +160,18 @@ export function App() {
   const [prevIdx, setPrevIdx] = useState(0);
   const [analyzeMint, setAnalyzeMint] = useState<string | undefined>(undefined);
   const [mode, setMode] = useState<ExecutionMode>('paper');
+  const [autoTrade, setAutoTrade] = useState(false);
   const tabIdx = ORDER.indexOf(tab);
   const direction = tabIdx > prevIdx ? 1 : -1;
 
   useEffect(() => {
     void window.pumpdeck.getExecutionMode().then(setMode);
+    void window.pumpdeck.getAutoTrade().then(setAutoTrade);
   }, []);
+
+  function toggleAutoTrade() {
+    void window.pumpdeck.setAutoTrade(!autoTrade).then(setAutoTrade);
+  }
 
   function switchTab(next: Tab) {
     setPrevIdx(tabIdx);
@@ -233,7 +272,7 @@ export function App() {
 
         {/* right side — mode + network pill + colorway settings */}
         <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: '0.625rem', WebkitAppRegion: 'no-drag' as never }}>
-          <ModeIndicator mode={mode} />
+          <AutoTradeToggle armed={autoTrade} mode={mode} onToggle={toggleAutoTrade} />
           <span
             style={{
               display: 'inline-flex',
@@ -290,7 +329,7 @@ export function App() {
             exit="exit"
             style={{ height: '100%', overflow: 'auto', padding: '2rem 1.5rem' }}
           >
-            {tab === 'home' && <DashboardPanel onAnalyze={analyzeFromDashboard} />}
+            {tab === 'home' && <DashboardPanel onAnalyze={analyzeFromDashboard} autoTrade={autoTrade} />}
             {tab === 'analyze' && <AnalyzePanel initialMint={analyzeMint} />}
             {tab === 'feed' && <FeedPanel />}
             {tab === 'charts' && <ChartsEmpty />}

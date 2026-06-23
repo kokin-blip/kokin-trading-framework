@@ -213,4 +213,18 @@ export const migrations: Migration[] = [
       `);
     },
   },
+  {
+    version: 7,
+    name: 'app_settings',
+    // Small key-value store for persisted UI/runtime toggles (e.g. whether the
+    // auto-trader is armed). Plain strings; callers own (de)serialization.
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS app_settings (
+          key   TEXT PRIMARY KEY,
+          value TEXT NOT NULL
+        );
+      `);
+    },
+  },
 ];

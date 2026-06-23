@@ -487,34 +487,39 @@ function StrategyRow({ strat }: { strat: StrategySummary }) {
   );
 }
 
-function PaperCard({ strategies }: { strategies: StrategySummary[] }) {
+function PaperCard({ strategies, autoTrade }: { strategies: StrategySummary[]; autoTrade: boolean }) {
   const anyTraded = strategies.some((s) => s.summary.filledTrades > 0);
   return (
     <div className="glass-card" style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
         <h3 className="section-title">Paper P&amp;L · Edge</h3>
         <span
+          title={
+            autoTrade
+              ? 'Auto-trade is armed — strategies are acting (paper).'
+              : 'Auto-trade is off — this is the hypothetical P&L you would have made.'
+          }
           style={{
             fontSize: '0.6rem',
             fontWeight: 700,
             letterSpacing: '0.06em',
             textTransform: 'uppercase',
-            color: '#fbbf24',
-            background: 'rgba(251,191,36,0.10)',
-            border: '1px solid rgba(251,191,36,0.30)',
+            color: autoTrade ? '#fbbf24' : 'var(--text-muted)',
+            background: autoTrade ? 'rgba(251,191,36,0.10)' : 'var(--surface-2)',
+            border: `1px solid ${autoTrade ? 'rgba(251,191,36,0.30)' : 'var(--border)'}`,
             borderRadius: '0.4rem',
             padding: '0.15rem 0.4rem',
           }}
         >
-          Simulated
+          {autoTrade ? 'Auto · Paper' : 'What-if'}
         </span>
       </div>
 
       {!anyTraded ? (
         <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--text-dim)', lineHeight: 1.5 }}>
-          No paper trades yet. Each strategy trades a virtual 10 SOL book so you can compare edges with nothing at risk —
-          the <strong>Signal</strong> strategy needs the Live Feed running; <strong>Copy smart money</strong> trades when a
-          tracked wallet does.
+          Nothing simulated yet. Each strategy runs a virtual 10 SOL book — even with auto-trade off — so you can see
+          what you <em>would</em> have made: the <strong>Signal</strong> strategy needs the Live Feed running;{' '}
+          <strong>Copy smart money</strong> reacts when a tracked wallet trades.
         </p>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column' }}>
@@ -531,7 +536,7 @@ function PaperCard({ strategies }: { strategies: StrategySummary[] }) {
 // Dashboard
 // ---------------------------------------------------------------------------
 
-export function DashboardPanel({ onAnalyze }: { onAnalyze: (mint: string) => void }) {
+export function DashboardPanel({ onAnalyze, autoTrade }: { onAnalyze: (mint: string) => void; autoTrade: boolean }) {
   const [events, setEvents] = useState<AppPipelineEvent[]>([]);
   const [status, setStatus] = useState<FeedStatus>('disconnected');
   const [wallets, setWallets] = useState<TrackedWallet[]>([]);
@@ -733,7 +738,7 @@ export function DashboardPanel({ onAnalyze }: { onAnalyze: (mint: string) => voi
         {/* ── Right column ── */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
           {/* Paper-trading P&L — strategy edge comparison */}
-          <PaperCard strategies={strategies} />
+          <PaperCard strategies={strategies} autoTrade={autoTrade} />
 
           {/* Quick analyze */}
           <div className="glass-card" style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>

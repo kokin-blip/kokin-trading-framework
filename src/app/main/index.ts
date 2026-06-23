@@ -14,6 +14,8 @@ import {
   getRecentWalletHits,
   getAllWalletHits,
   loadSimAccount,
+  getSetting,
+  setSetting,
 } from '../../core/storage';
 import { createPaperSession, DEFAULT_PAPER_EXIT, type PaperSession } from '../../core/execution';
 import { createSimAccount, summarizeSimAccount } from '../../core/simulation';
@@ -82,6 +84,15 @@ let copySession: PaperSession | null = null;
 let markTimer: ReturnType<typeof setInterval> | null = null;
 /** Whether execution is simulated ('paper') or real ('live') — from config. */
 let executionMode: ExecutionMode = 'paper';
+/**
+ * Whether the auto-trader is armed (persisted setting `auto_trade`). The paper
+ * strategies run regardless — so the dashboard always shows what you WOULD have
+ * made — but this flag is the master arm switch the live path (5.8) will gate on.
+ * Default off (disarmed) for safety.
+ */
+let autoTrade = false;
+/** Persisted-settings key for {@link autoTrade}. */
+const AUTO_TRADE_KEY = 'auto_trade';
 
 /** Signal strategy account id, matching the `pumpdeck paper` CLI default. */
 const SIGNAL_ACCOUNT_ID = 'paper-live';
@@ -296,6 +307,7 @@ async function initCore(): Promise<void> {
   // not enabled, so we're always in paper mode today; the indicator flips with
   // config the moment it is.
   executionMode = config.paperTradingDefault ? 'paper' : 'live';
+  autoTrade = getSetting(AUTO_TRADE_KEY, db) === 'true';
   const signalAccount =
     loadSimAccount(SIGNAL_ACCOUNT_ID, db) ??
     createSimAccount({ id: SIGNAL_ACCOUNT_ID, mode: 'forward', startingBalanceSol: PAPER_STARTING_BALANCE_SOL });
@@ -515,6 +527,14 @@ function registerIpc(): void {
   ipcMain.handle(IPC.PAPER_SUMMARY, () => paperStrategies());
 
   ipcMain.handle(IPC.EXEC_MODE, (): ExecutionMode => executionMode);
+
+  ipcMain.handle(IPC.AUTO_TRADE_GET, () => autoTrade);
+
+  ipcMain.handle(IPC.AUTO_TRADE_SET, (_event, enabled: boolean): boolean => {
+    autoTrade = Boolean(enabled);
+    if (db) setSetting(AUTO_TRADE_KEY, autoTrade ? 'true' : 'false', db);
+    return autoTrade;
+  });
 }
 
 // ---------------------------------------------------------------------------
