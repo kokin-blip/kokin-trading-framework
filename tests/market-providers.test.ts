@@ -1,0 +1,145 @@
+import { describe, expect, it } from 'vitest';
+import {
+  fetchFearGreed,
+  classify,
+  fetchCoinbaseSpot,
+  fetchCoinbaseDailyCloses,
+  coinbaseProduct,
+} from '../src/core/market';
+import type { CoinMeta } from '../src/core/market';
+import type { HttpClient, HttpResult } from '../src/core/http';
+
+/** An HttpClient whose every call returns the same payload (or a failure). */
+function httpReturning(payload: unknown, ok = true): HttpClient {
+  return {
+    getJson<T>(): Promise<HttpResult<T>> {
+      return Promise.resolve(
+        ok
+          ? ({ ok: true, data: payload as T, status: 200 } as HttpResult<T>)
+          : ({ ok: false, status: 429, reason: 'http', retried: 3 } as HttpResult<T>),
+      );
+    },
+  };
+}
+
+/** An HttpClient that dispatches on the request URL (for per-product Coinbase calls). */
+function httpByUrl(map: (url: string) => unknown | null): HttpClient {
+  return {
+    getJson<T>(url: string): Promise<HttpResult<T>> {
+      const payload = map(url);
+      return Promise.resolve(
+        payload === null
+          ? ({ ok: false, status: 404, reason: 'http', retried: 0 } as HttpResult<T>)
+          : ({ ok: true, data: payload as T, status: 200 } as HttpResult<T>),
+      );
+    },
+  };
+}
+
+const BTC: CoinMeta = { id: 'bitcoin', symbol: 'BTC', name: 'Bitcoin', kind: 'major' };
+const SOL: CoinMeta = { id: 'solana', symbol: 'SOL', name: 'Solana', kind: 'major' };
+const BNB: CoinMeta = { id: 'binancecoin', symbol: 'BNB', name: 'BNB', kind: 'major' };
+
+describe('fetchFearGreed', () => {
+  it('maps the alternative.me shape into a clamped reading', async () => {
+    const fg = await fetchFearGreed(
+      httpReturning({
+        data: [{ value: '72', value_classification: 'Greed', timestamp: '1700000000' }],
+      }),
+    );
+    expect(fg).toEqual({ value: 72, classification: 'Greed', updatedAt: 1700000000 * 1000 });
+  });
+
+  it('returns null for an out-of-range or malformed value', async () => {
+    expect(await fetchFearGreed(httpReturning({ data: [{ value: 'abc' }] }))).toBeNull();
+    expect(await fetchFearGreed(httpReturning({ data: [{ value: '150' }] }))).toBeNull();
+    expect(await fetchFearGreed(httpReturning({ data: [] }))).toBeNull();
+  });
+
+  it('returns null on a failed request (degrade-safe)', async () => {
+    expect(await fetchFearGreed(httpReturning(null, false))).toBeNull();
+  });
+
+  it('classify() buckets match alternative.me bands', () => {
+    expect(classify(10)).toBe('Extreme Fear');
+    expect(classify(30)).toBe('Fear');
+    expect(classify(50)).toBe('Neutral');
+    expect(classify(60)).toBe('Greed');
+    expect(classify(90)).toBe('Extreme Greed');
+  });
+});
+
+describe('coinbaseProduct', () => {
+  it('maps known catalog ids to USD products', () => {
+    expect(coinbaseProduct(BTC)).toBe('BTC-USD');
+    expect(coinbaseProduct(SOL)).toBe('SOL-USD');
+  });
+
+  it('has no mapping for coins not listed on Coinbase (e.g. BNB)', () => {
+    expect(coinbaseProduct(BNB)).toBeNull();
+  });
+
+  it('best-effort maps a custom coin by symbol', () => {
+    expect(coinbaseProduct({ id: 'aave', symbol: 'AAVE', name: 'Aave', kind: 'custom' })).toBe(
+      'AAVE-USD',
+    );
+  });
+});
+
+describe('fetchCoinbaseSpot', () => {
+  it('builds MajorCoins from /stats, computing 24h change from open vs last', async () => {
+    const coins = await fetchCoinbaseSpot(
+      httpByUrl((url) => {
+        if (url.includes('BTC-USD')) return { open: '60000', last: '66000' };
+        if (url.includes('SOL-USD')) return { open: '100', last: '90' };
+        return null;
+      }),
+      [BTC, SOL, BNB], // BNB has no product → skipped, no request
+    );
+    const btc = coins.find((c) => c.symbol === 'BTC');
+    const sol = coins.find((c) => c.symbol === 'SOL');
+    expect(btc).toMatchObject({ id: 'bitcoin', priceUsd: 66000 });
+    expect(btc?.change24hPct).toBeCloseTo(10, 5);
+    expect(sol?.change24hPct).toBeCloseTo(-10, 5);
+    expect(coins.find((c) => c.symbol === 'BNB')).toBeUndefined();
+  });
+
+  it('omits a coin whose request fails or lacks a usable price', async () => {
+    const coins = await fetchCoinbaseSpot(
+      httpByUrl((url) => (url.includes('BTC-USD') ? { last: 'NaN' } : null)),
+      [BTC, SOL],
+    );
+    expect(coins).toEqual([]);
+  });
+});
+
+describe('fetchCoinbaseDailyCloses', () => {
+  it('reverses newest-first candles into oldest-first closes (index 4)', async () => {
+    // Each candle: [time, low, high, open, close, volume], newest-first.
+    const closes = await fetchCoinbaseDailyCloses(
+      httpReturning([
+        [3, 0, 0, 0, 30, 0],
+        [2, 0, 0, 0, 20, 0],
+        [1, 0, 0, 0, 10, 0],
+      ]),
+      BTC,
+    );
+    expect(closes).toEqual([10, 20, 30]);
+  });
+
+  it('returns [] for an unmappable coin without a request', async () => {
+    let called = false;
+    const http: HttpClient = {
+      getJson<T>(): Promise<HttpResult<T>> {
+        called = true;
+        return Promise.resolve({ ok: true, data: [] as T, status: 200 } as HttpResult<T>);
+      },
+    };
+    expect(await fetchCoinbaseDailyCloses(http, BNB)).toEqual([]);
+    expect(called).toBe(false);
+  });
+
+  it('returns [] on a failed request (degrade-safe)', async () => {
+    expect(await fetchCoinbaseDailyCloses(httpReturning(null, false), BTC)).toEqual([]);
+  });
+});

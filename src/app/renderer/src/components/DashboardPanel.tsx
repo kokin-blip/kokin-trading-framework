@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { RiskBadge } from './RiskBadge';
 import { CoinPicker } from './CoinPicker';
+import { FearGreedGauge } from './FearGreedGauge';
 import type {
   AppPipelineEvent,
   FeedStatus,
@@ -1042,6 +1043,9 @@ export function DashboardPanel({
             {showCoins ? 'Pick coins above to populate the ticker.' : 'Loading prices…'}
           </p>
         )}
+
+        {/* Broad-market sentiment context (renders only once a reading is in) */}
+        <FearGreedGauge />
       </div>
 
       {/* Feed health + signal entry funnel */}

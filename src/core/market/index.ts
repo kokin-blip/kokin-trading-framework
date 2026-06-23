@@ -11,6 +11,13 @@ export {
   type CoinKind,
   type CoinSearchResult,
 } from './prices';
+export { fetchFearGreed, classify, FNG_HOST, type FearGreed } from './feargreed';
+export {
+  fetchCoinbaseSpot,
+  fetchCoinbaseDailyCloses,
+  coinbaseProduct,
+  COINBASE_HOST,
+} from './coinbase';
 export { sma, rsi } from './indicators';
 export {
   evaluateLongTerm,

@@ -94,6 +94,9 @@ const api: PumpDeckAPI = {
   getMarketPrices: () =>
     ipcRenderer.invoke(IPC.MARKET_PRICES) as ReturnType<PumpDeckAPI['getMarketPrices']>,
 
+  getFearGreedIndex: () =>
+    ipcRenderer.invoke(IPC.FEAR_GREED) as ReturnType<PumpDeckAPI['getFearGreedIndex']>,
+
   getCoins: () => ipcRenderer.invoke(IPC.COINS_GET) as ReturnType<PumpDeckAPI['getCoins']>,
 
   setTrackedCoins: (coins) =>

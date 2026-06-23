@@ -27,15 +27,21 @@ import {
   fetchDailyCloses,
   searchCoins,
   isLongTermEligible,
+  fetchFearGreed,
+  fetchCoinbaseSpot,
+  fetchCoinbaseDailyCloses,
   evaluateLongTerm,
   backtestLongTerm,
   DEFAULT_LONG_TERM_PARAMS,
   MAJOR_COINS,
   COIN_CATALOG,
   COINGECKO_HOST,
+  COINBASE_HOST,
+  FNG_HOST,
   type MajorCoin,
   type CoinMeta,
   type CoinSearchResult,
+  type FearGreed,
 } from '../../core/market';
 import type { LongTermSignal, LongTermSim } from '../ipc-types';
 import {
@@ -437,6 +443,9 @@ async function handleCopyTrade(event: WalletTradeEvent): Promise<void> {
 let rateRegistry: RateLimiterRegistry | null = null;
 /** Cumulative DexScreener requests this session (the limiter doesn't total). */
 let dexCallCount = 0;
+/** Cumulative Coinbase + Fear&Greed requests this session (limiters don't total). */
+let coinbaseCallCount = 0;
+let fngCallCount = 0;
 
 const DEXSCREENER_HOST = 'api.dexscreener.com';
 /** Mirrors the registry's default budget for DexScreener (300 req / 5 min). */
@@ -444,6 +453,10 @@ const DEX_CAPACITY = 300;
 
 /** HTTP client for the (free, keyless) CoinGecko market ticker; set in initCore. */
 let marketHttp: HttpClient | null = null;
+/** Free, keyless Coinbase client — the ticker/closes fallback when CoinGecko 429s. */
+let coinbaseHttp: HttpClient | null = null;
+/** Free, keyless alternative.me client for the Fear & Greed Index. */
+let fngHttp: HttpClient | null = null;
 /** Last good blue-chip prices + when fetched — served within the TTL and as a
  * fallback when CoinGecko is briefly unreachable (so the ticker never blanks). */
 let marketCache: { coins: MajorCoin[]; at: number } | null = null;
@@ -508,26 +521,54 @@ function setTrackedCoins(list: unknown[]): CoinMeta[] {
   return trackedCoins;
 }
 
-/** Cached blue-chip ticker; refetches past the TTL, keeps last good on failure. */
+/**
+ * Cached blue-chip ticker; refetches past the TTL, keeps last good on failure.
+ * CoinGecko is primary; if it comes back empty (its free tier 429s often) we fall
+ * back to Coinbase for the coins it lists, so the ticker doesn't blank.
+ */
 async function getMarketPrices(): Promise<MajorCoin[]> {
   if (marketCache && Date.now() - marketCache.at < MARKET_TTL_MS) return marketCache.coins;
   if (!marketHttp) return marketCache?.coins ?? [];
-  const coins = await fetchMajorCoins(marketHttp, trackedCoins);
+  let coins = await fetchMajorCoins(marketHttp, trackedCoins);
+  if (coins.length === 0 && coinbaseHttp) {
+    coins = await fetchCoinbaseSpot(coinbaseHttp, trackedCoins);
+  }
   if (coins.length > 0) marketCache = { coins, at: Date.now() };
   return marketCache?.coins ?? [];
+}
+
+/** Last good Fear & Greed reading; the index only moves daily, so cache 10 min. */
+let fearGreedCache: { value: FearGreed; at: number } | null = null;
+const FEAR_GREED_TTL_MS = 10 * 60_000;
+
+/** Cached Fear & Greed Index; refetches past the TTL, keeps last good on failure. */
+async function getFearGreed(): Promise<FearGreed | null> {
+  if (fearGreedCache && Date.now() - fearGreedCache.at < FEAR_GREED_TTL_MS)
+    return fearGreedCache.value;
+  if (!fngHttp) return fearGreedCache?.value ?? null;
+  const value = await fetchFearGreed(fngHttp);
+  if (value) fearGreedCache = { value, at: Date.now() };
+  return fearGreedCache?.value ?? null;
 }
 
 /** Full daily-close history per coin, cached an hour — shared by signals + sim. */
 const closesCache = new Map<string, { closes: number[]; at: number }>();
 
-/** Cached daily closes for one coin; fetches (and caches) if stale/absent. */
-async function getClosesCached(id: string): Promise<number[]> {
-  const c = closesCache.get(id);
+/**
+ * Cached daily closes for one coin; fetches (and caches) if stale/absent.
+ * CoinGecko primary, Coinbase candles as the fallback when CoinGecko returns
+ * nothing (rate-limited) — keyed by the coin's CoinGecko id.
+ */
+async function getClosesCached(coin: CoinMeta): Promise<number[]> {
+  const c = closesCache.get(coin.id);
   if (c && Date.now() - c.at < LONG_TERM_TTL_MS) return c.closes;
   if (!marketHttp) return c?.closes ?? [];
-  const closes = await fetchDailyCloses(marketHttp, id, 365);
-  if (closes.length > 0) closesCache.set(id, { closes, at: Date.now() });
-  return closesCache.get(id)?.closes ?? [];
+  let closes = await fetchDailyCloses(marketHttp, coin.id, 365);
+  if (closes.length === 0 && coinbaseHttp) {
+    closes = await fetchCoinbaseDailyCloses(coinbaseHttp, coin);
+  }
+  if (closes.length > 0) closesCache.set(coin.id, { closes, at: Date.now() });
+  return closesCache.get(coin.id)?.closes ?? [];
 }
 
 /** Long-term signals are computed off DAILY closes — cache an hour when complete. */
@@ -564,7 +605,7 @@ async function getLongTermSignals(): Promise<LongTermSignal[]> {
     const cached = closesCache.get(coin.id);
     const fresh = cached !== undefined && Date.now() - cached.at < LONG_TERM_TTL_MS;
     if (i > 0 && !fresh) await sleep(LONG_TERM_FETCH_GAP_MS); // space only real fetches
-    const closes = await getClosesCached(coin.id);
+    const closes = await getClosesCached(coin);
     if (closes.length === 0) continue;
     const a = evaluateLongTerm(closes);
     const live = byId.get(coin.id);
@@ -604,7 +645,7 @@ async function getLongTermSignals(): Promise<LongTermSignal[]> {
 async function runLongTermSim(coinId: string, windowDays: number): Promise<LongTermSim> {
   const eligible = longTermCoins();
   const coin = eligible.find((c) => c.id === coinId) ?? eligible[0] ?? MAJOR_COINS[0]!;
-  const closes = await getClosesCached(coin.id);
+  const closes = await getClosesCached(coin);
   return {
     id: coin.id,
     symbol: coin.symbol,
@@ -646,6 +687,32 @@ function collectApiStatus(): ApiStatus {
     window: 'session',
     sessionCount: rpcCalls,
     active: rpcCalls > 0,
+  });
+
+  // Coinbase — keyless market-data fallback for the ticker + long-term closes.
+  // Only exercised when CoinGecko comes back empty (rate-limited). The public
+  // ceiling (~10 req/s) far exceeds our use, so show a running counter.
+  budgets.push({
+    id: 'coinbase',
+    label: 'Coinbase',
+    note: 'Price & history fallback',
+    remaining: coinbaseCallCount,
+    capacity: null,
+    window: 'session',
+    sessionCount: coinbaseCallCount,
+    active: coinbaseCallCount > 0,
+  });
+
+  // Fear & Greed (alternative.me) — keyless market-sentiment context.
+  budgets.push({
+    id: 'feargreed',
+    label: 'Fear & Greed',
+    note: 'Market sentiment index',
+    remaining: fngCallCount,
+    capacity: null,
+    window: 'session',
+    sessionCount: fngCallCount,
+    active: fngCallCount > 0,
   });
 
   // LunarCrush — metered by the provider's own rate-limit headers, captured on
@@ -788,6 +855,22 @@ async function initCore(): Promise<void> {
 
   // Free, keyless market ticker (CoinGecko) on its own rate-limited client.
   marketHttp = createFullHttpClient({ rateLimiter: rateRegistry.forDomain(COINGECKO_HOST) });
+  // Free, keyless fallbacks/context — each on its own per-host rate limiter, with
+  // a thin counting wrapper so the Network usage tracker can total their calls.
+  const coinbaseBase = createFullHttpClient({ rateLimiter: rateRegistry.forDomain(COINBASE_HOST) });
+  coinbaseHttp = {
+    getJson<T>(url: string) {
+      coinbaseCallCount++;
+      return coinbaseBase.getJson<T>(url);
+    },
+  };
+  const fngBase = createFullHttpClient({ rateLimiter: rateRegistry.forDomain(FNG_HOST) });
+  fngHttp = {
+    getJson<T>(url: string) {
+      fngCallCount++;
+      return fngBase.getJson<T>(url);
+    },
+  };
 
   // Live thresholds = config, overlaid with any persisted UI overrides. This one
   // object is shared (by reference) with the pipeline and re-eval, so edits from
@@ -1037,6 +1120,8 @@ function registerIpc(): void {
   ipcMain.handle(IPC.EXEC_MODE, (): ExecutionMode => executionMode);
 
   ipcMain.handle(IPC.MARKET_PRICES, () => getMarketPrices());
+
+  ipcMain.handle(IPC.FEAR_GREED, () => getFearGreed());
 
   // ── Tracked-coin selection (drives ticker + long-term + simulation) ──
   ipcMain.handle(IPC.COINS_GET, () => ({ catalog: COIN_CATALOG, tracked: trackedCoins }));
