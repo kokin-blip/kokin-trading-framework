@@ -26,7 +26,7 @@
  */
 
 import type { Trade } from '../types/trade';
-import type { SimAccount, SimMode, EquityPoint, SimSummary } from '../types/simulation';
+import type { SimAccount, SimMode, EquityPoint, SimSummary, ClosedTrade } from '../types/simulation';
 import type { FillResult } from '../execution/fill';
 
 /** Absolute SOL tolerance for the fund invariant (float accumulation slack). */
@@ -201,4 +201,59 @@ export function summarizeSimAccount(
     recentTrades,
     updatedAt: now,
   };
+}
+
+/**
+ * Reconstruct {@link ClosedTrade} rows from an account's trade log: replay filled
+ * buys/sells through average-cost netting and emit one row per sell (whole or
+ * partial close) with its economically-complete realized P&L. Decimals-free —
+ * cost is apportioned by the raw-token fraction sold, so the token decimals
+ * cancel out. The unit of analysis for "is the strategy actually profitable".
+ */
+export function closedTrades(account: SimAccount): ClosedTrade[] {
+  const open = new Map<string, { tokens: number; cost: number; buyFees: number; openedAt: number }>();
+  const rows: ClosedTrade[] = [];
+
+  for (const t of account.trades) {
+    if (t.status !== 'filled') continue;
+    const raw = Number(t.tokenAmount);
+
+    if (t.side === 'buy') {
+      const p = open.get(t.mint) ?? { tokens: 0, cost: 0, buyFees: 0, openedAt: t.createdAt };
+      p.tokens += raw;
+      p.cost += t.amountSol; // buy amountSol = notional (entry cost basis, fee excluded)
+      p.buyFees += t.feeSol;
+      open.set(t.mint, p);
+      continue;
+    }
+
+    // sell
+    const p = open.get(t.mint);
+    if (!p || p.tokens <= 0 || raw <= 0) continue; // a sell with no recorded basis
+    const frac = Math.min(1, raw / p.tokens);
+    const costSol = p.cost * frac;
+    const entryFee = p.buyFees * frac;
+    const feeSol = t.feeSol + entryFee;
+    const proceedsSol = t.amountSol; // sell amountSol = gross proceeds (notional)
+    const realizedPnlSol = proceedsSol - costSol - feeSol;
+    rows.push({
+      accountId: account.id,
+      mint: t.mint,
+      openedAt: p.openedAt,
+      closedAt: t.createdAt,
+      holdMs: t.createdAt - p.openedAt,
+      costSol,
+      proceedsSol,
+      feeSol,
+      realizedPnlSol,
+      pnlPct: costSol > 0 ? (realizedPnlSol / costSol) * 100 : 0,
+      fullClose: frac >= 1,
+    });
+    p.tokens -= raw;
+    p.cost -= costSol;
+    p.buyFees -= entryFee;
+    if (p.tokens <= 1e-9) open.delete(t.mint);
+  }
+
+  return rows;
 }

@@ -1,5 +1,6 @@
-import { app, BrowserWindow, ipcMain, shell } from 'electron';
+import { app, BrowserWindow, ipcMain, shell, dialog } from 'electron';
 import { join } from 'path';
+import { writeFileSync } from 'node:fs';
 import { PublicKey } from '@solana/web3.js';
 import { loadConfigAsync } from '../../core/config';
 import { getRpcClient, getRpcCallCount } from '../../core/rpc';
@@ -18,7 +19,8 @@ import {
   setSetting,
 } from '../../core/storage';
 import { createPaperSession, DEFAULT_PAPER_EXIT, type PaperSession } from '../../core/execution';
-import { createSimAccount, summarizeSimAccount } from '../../core/simulation';
+import { createSimAccount, summarizeSimAccount, closedTrades } from '../../core/simulation';
+import type { ClosedTrade } from '../../core/types/simulation';
 import { POLITICIAN_WALLETS, rankWallets } from '../../core/wallets';
 import { fetchMajorCoins, COINGECKO_HOST, type MajorCoin } from '../../core/market';
 import {
@@ -138,6 +140,39 @@ function paperStrategies(): StrategySummary[] {
 /** Push current paper-strategy standings to the renderer. */
 function emitPaperUpdate(): void {
   mainWindow?.webContents.send(IPC.PAPER_UPDATE, paperStrategies());
+}
+
+/** Every closed round-trip across both paper strategies, oldest first. */
+function allClosedTrades(): ClosedTrade[] {
+  const rows: ClosedTrade[] = [];
+  for (const s of [signalSession, copySession]) {
+    if (s) rows.push(...closedTrades(s.account()));
+  }
+  return rows.sort((a, b) => a.closedAt - b.closedAt);
+}
+
+/** Render closed trades as a CSV string (ISO timestamps, fixed-precision SOL). */
+function closedTradesCsv(rows: ClosedTrade[]): string {
+  const header = [
+    'account', 'mint', 'opened_at', 'closed_at', 'hold_minutes',
+    'cost_sol', 'proceeds_sol', 'fee_sol', 'realized_pnl_sol', 'pnl_pct', 'full_close',
+  ];
+  const lines = rows.map((r) =>
+    [
+      r.accountId,
+      r.mint,
+      new Date(r.openedAt).toISOString(),
+      new Date(r.closedAt).toISOString(),
+      (r.holdMs / 60_000).toFixed(2),
+      r.costSol.toFixed(6),
+      r.proceedsSol.toFixed(6),
+      r.feeSol.toFixed(6),
+      r.realizedPnlSol.toFixed(6),
+      r.pnlPct.toFixed(2),
+      String(r.fullClose),
+    ].join(','),
+  );
+  return [header.join(','), ...lines].join('\n') + '\n';
 }
 
 /**
@@ -580,6 +615,26 @@ function registerIpc(): void {
   ipcMain.handle(IPC.EXEC_MODE, (): ExecutionMode => executionMode);
 
   ipcMain.handle(IPC.MARKET_PRICES, () => getMarketPrices());
+
+  ipcMain.handle(IPC.EXPORT_CLOSED_TRADES, async () => {
+    const rows = allClosedTrades();
+    if (rows.length === 0) return { ok: false, count: 0, error: 'No closed trades yet — the strategies haven’t exited a position.' };
+    const opts = {
+      title: 'Export closed trades',
+      defaultPath: `pumpdeck-closed-trades-${new Date().toISOString().slice(0, 10)}.csv`,
+      filters: [{ name: 'CSV', extensions: ['csv'] }],
+    };
+    const result = mainWindow
+      ? await dialog.showSaveDialog(mainWindow, opts)
+      : await dialog.showSaveDialog(opts);
+    if (result.canceled || !result.filePath) return { ok: false, canceled: true };
+    try {
+      writeFileSync(result.filePath, closedTradesCsv(rows), 'utf8');
+      return { ok: true, path: result.filePath, count: rows.length };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  });
 
   ipcMain.handle(IPC.AUTO_TRADE_GET, () => autoTrade);
 

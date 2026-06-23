@@ -413,7 +413,7 @@ describe('momentum entry gate', () => {
   }
 
   // A token that clears every conviction gate; only momentum is in question.
-  function qualified(momentumIn: TokenMomentum | null | undefined): DecisionInput {
+  function qualified(momentumIn: TokenMomentum | null): DecisionInput {
     return makeInput({
       report: makeReport({ score: 10, tier: 'low' }),
       snapshot: makeSnapshot({ liquiditySol: 40 }),

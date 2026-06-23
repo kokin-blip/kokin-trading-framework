@@ -490,31 +490,56 @@ function StrategyRow({ strat }: { strat: StrategySummary }) {
 
 function PaperCard({ strategies, autoTrade }: { strategies: StrategySummary[]; autoTrade: boolean }) {
   const anyTraded = strategies.some((s) => s.summary.filledTrades > 0);
+  const anySells = strategies.some((s) => s.summary.sellCount > 0);
+  const [exportMsg, setExportMsg] = useState<string | null>(null);
+
+  async function handleExport() {
+    setExportMsg('Exporting…');
+    const res = await window.pumpdeck.exportClosedTrades();
+    if (res.ok) setExportMsg(`Saved ${res.count} closed trades`);
+    else if (res.canceled) setExportMsg(null);
+    else setExportMsg(res.error ?? 'Export failed');
+  }
+
   return (
     <div className="glass-card" style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
         <h3 className="section-title">Paper P&amp;L · Edge</h3>
-        <span
-          title={
-            autoTrade
-              ? 'Auto-trade is armed — strategies are acting (paper).'
-              : 'Auto-trade is off — this is the hypothetical P&L you would have made.'
-          }
-          style={{
-            fontSize: '0.6rem',
-            fontWeight: 700,
-            letterSpacing: '0.06em',
-            textTransform: 'uppercase',
-            color: autoTrade ? '#fbbf24' : 'var(--text-muted)',
-            background: autoTrade ? 'rgba(251,191,36,0.10)' : 'var(--surface-2)',
-            border: `1px solid ${autoTrade ? 'rgba(251,191,36,0.30)' : 'var(--border)'}`,
-            borderRadius: '0.4rem',
-            padding: '0.15rem 0.4rem',
-          }}
-        >
-          {autoTrade ? 'Auto · Paper' : 'What-if'}
-        </span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+          <button
+            className="btn-ghost"
+            style={{ padding: '0.2rem 0.5rem', fontSize: '0.65rem' }}
+            disabled={!anySells}
+            title={anySells ? 'Export closed round-trips to CSV' : 'No closed trades to export yet'}
+            onClick={() => void handleExport()}
+          >
+            Export ⤓
+          </button>
+          <span
+            title={
+              autoTrade
+                ? 'Auto-trade is armed — strategies are acting (paper).'
+                : 'Auto-trade is off — this is the hypothetical P&L you would have made.'
+            }
+            style={{
+              fontSize: '0.6rem',
+              fontWeight: 700,
+              letterSpacing: '0.06em',
+              textTransform: 'uppercase',
+              color: autoTrade ? '#fbbf24' : 'var(--text-muted)',
+              background: autoTrade ? 'rgba(251,191,36,0.10)' : 'var(--surface-2)',
+              border: `1px solid ${autoTrade ? 'rgba(251,191,36,0.30)' : 'var(--border)'}`,
+              borderRadius: '0.4rem',
+              padding: '0.15rem 0.4rem',
+            }}
+          >
+            {autoTrade ? 'Auto · Paper' : 'What-if'}
+          </span>
+        </div>
       </div>
+      {exportMsg !== null && (
+        <p style={{ margin: 0, fontSize: '0.66rem', color: 'var(--text-muted)' }}>{exportMsg}</p>
+      )}
 
       {!anyTraded ? (
         <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--text-dim)', lineHeight: 1.5 }}>

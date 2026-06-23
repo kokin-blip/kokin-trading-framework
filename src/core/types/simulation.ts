@@ -111,3 +111,38 @@ export interface SimSummary {
   /** Unix ms this summary was built. */
   updatedAt: number;
 }
+
+/**
+ * One realized exit reconstructed from the trade log — a buy (or several,
+ * average-cost) closed in whole or part by a sell. The unit of "did this
+ * strategy make money", and the row shape exported for offline analysis.
+ *
+ * `realizedPnlSol` is economically complete: gross proceeds minus the entry cost
+ * basis of the tokens sold minus BOTH the attributed entry fee(s) and the exit
+ * fee. (This differs slightly from {@link SimAccount.realizedPnlSol}, which books
+ * entry fees up-front even for still-open positions.)
+ */
+export interface ClosedTrade {
+  /** Owning sim account id. */
+  accountId: string;
+  /** Mint that was traded. */
+  mint: string;
+  /** When the position was first opened (unix ms). */
+  openedAt: number;
+  /** When this exit happened (unix ms). */
+  closedAt: number;
+  /** Hold time for this exit, ms. */
+  holdMs: number;
+  /** Entry cost basis of the tokens sold, in SOL (fees excluded). */
+  costSol: number;
+  /** Gross sale proceeds, in SOL. */
+  proceedsSol: number;
+  /** Attributed entry fee(s) + this exit's fee, in SOL. */
+  feeSol: number;
+  /** proceeds − cost − fees, in SOL. */
+  realizedPnlSol: number;
+  /** realizedPnlSol as a percent of cost basis. */
+  pnlPct: number;
+  /** True when this sell closed the position entirely. */
+  fullClose: boolean;
+}

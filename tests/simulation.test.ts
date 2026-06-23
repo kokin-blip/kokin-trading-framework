@@ -8,6 +8,7 @@ import {
   costBasisSol,
   simInvariantDrift,
   summarizeSimAccount,
+  closedTrades,
 } from '../src/core/simulation';
 import type { FillResult } from '../src/core/execution';
 import type { Trade } from '../src/core/types/trade';
@@ -210,6 +211,56 @@ describe('summarizeSimAccount', () => {
     expect(s.totalPnlSol).toBeCloseTo(1, 9);
     expect(s.pnlPct).toBeCloseTo(10, 9); // 1 SOL on a 10 SOL book
     expect(s.openPositions).toBe(1);
+  });
+});
+
+describe('closedTrades', () => {
+  it('emits one row per sell with economically-complete realized P&L', () => {
+    const a = {
+      ...account(),
+      trades: [
+        trade('buy', { mint: MINT, amountSol: 1, tokenAmount: whole(1000), feeSol: 0.01, createdAt: 100 }),
+        trade('sell', { mint: MINT, amountSol: 3, tokenAmount: whole(1000), feeSol: 0.02, createdAt: 300 }),
+      ],
+    };
+    const rows = closedTrades(a);
+    expect(rows).toHaveLength(1);
+    const r = rows[0]!;
+    expect(r.costSol).toBeCloseTo(1, 9);
+    expect(r.proceedsSol).toBeCloseTo(3, 9);
+    expect(r.feeSol).toBeCloseTo(0.03, 9); // 0.02 sell + 0.01 attributed entry
+    expect(r.realizedPnlSol).toBeCloseTo(1.97, 9);
+    expect(r.pnlPct).toBeCloseTo(197, 6);
+    expect(r.fullClose).toBe(true);
+    expect(r.holdMs).toBe(200);
+  });
+
+  it('apportions cost and fees on a partial close (decimals-free)', () => {
+    const a = {
+      ...account(),
+      trades: [
+        trade('buy', { mint: MINT, amountSol: 2, tokenAmount: whole(1000), feeSol: 0.02, createdAt: 100 }),
+        trade('sell', { mint: MINT, amountSol: 1.5, tokenAmount: whole(500), feeSol: 0.01, createdAt: 200 }),
+      ],
+    };
+    const rows = closedTrades(a);
+    expect(rows).toHaveLength(1);
+    const r = rows[0]!;
+    expect(r.costSol).toBeCloseTo(1, 9); // half of 2
+    expect(r.feeSol).toBeCloseTo(0.02, 9); // 0.01 sell + half of 0.02 entry
+    expect(r.realizedPnlSol).toBeCloseTo(0.48, 9); // 1.5 - 1 - 0.02
+    expect(r.fullClose).toBe(false);
+  });
+
+  it('ignores failed trades and sells with no recorded basis', () => {
+    const a = {
+      ...account(),
+      trades: [
+        trade('buy', { mint: MINT, amountSol: 1, tokenAmount: whole(1000), status: 'failed', createdAt: 100 }),
+        trade('sell', { mint: MINT, amountSol: 5, tokenAmount: whole(500), createdAt: 200 }),
+      ],
+    };
+    expect(closedTrades(a)).toHaveLength(0);
   });
 });
 

@@ -29,6 +29,20 @@ export type {
  */
 export type ExecutionMode = 'paper' | 'live';
 
+/** Outcome of a closed-trades CSV export. */
+export interface ExportResult {
+  /** True when a file was written. */
+  ok: boolean;
+  /** Absolute path written, on success. */
+  path?: string;
+  /** Number of closed-trade rows written. */
+  count?: number;
+  /** True when the user dismissed the save dialog. */
+  canceled?: boolean;
+  /** Why it failed (e.g. nothing to export, write error). */
+  error?: string;
+}
+
 /**
  * One named paper-trading strategy's current standing, for the edge dashboard
  * that compares approaches (e.g. the signal-driven book vs copying smart money).
@@ -75,6 +89,7 @@ export const IPC = {
   AUTO_TRADE_GET: 'pumpdeck:autotrade:get',
   AUTO_TRADE_SET: 'pumpdeck:autotrade:set',
   MARKET_PRICES: 'pumpdeck:market:prices',
+  EXPORT_CLOSED_TRADES: 'pumpdeck:export:closed-trades',
 } as const;
 
 // ---------------------------------------------------------------------------
@@ -184,6 +199,8 @@ export interface PumpDeckAPI {
   setAutoTrade(enabled: boolean): Promise<boolean>;
   /** Blue-chip market ticker (BTC/ETH/SOL/…). Empty when the source is unreachable. */
   getMarketPrices(): Promise<MajorCoin[]>;
+  /** Export every closed paper round-trip to a CSV the user picks. */
+  exportClosedTrades(): Promise<ExportResult>;
 }
 
 // Augment the global Window type so the renderer gets full type safety.
