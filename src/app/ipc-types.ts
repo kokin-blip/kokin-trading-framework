@@ -4,7 +4,7 @@ import type { DeployerProfile } from '../core/types/deployer';
 import type { TrackedWallet, WalletHit, WalletCategory } from '../core/types/wallet';
 import type { SimSummary } from '../core/types/simulation';
 import type { CuratedWallet, WalletPerformance } from '../core/wallets';
-import type { MajorCoin } from '../core/market';
+import type { MajorCoin, LongTermAction } from '../core/market';
 import type { FeedStatus } from '../core/ingestion/websocket';
 import type { TokenHistoryPoint } from '../core/storage';
 
@@ -19,7 +19,33 @@ export type {
   CuratedWallet,
   WalletPerformance,
   MajorCoin,
+  LongTermAction,
 };
+
+/** A long-term majors read for the dashboard — strategy advice on one blue-chip. */
+export interface LongTermSignal {
+  id: string;
+  symbol: string;
+  name: string;
+  /** accumulate / hold / trim / exit. */
+  action: LongTermAction;
+  /** Plain-English why. */
+  rationale: string;
+  /** Live price (USD), or null. */
+  priceUsd: number | null;
+  /** 24h percent change, or null. */
+  change24hPct: number | null;
+  /** Distance from the 200-day average, percent. */
+  pctFromTrend: number | null;
+  /** RSI(14), 0–100. */
+  rsi: number | null;
+  /** Above the 200-day average (bull regime). */
+  bull: boolean;
+  /** Recent daily closes for a sparkline (oldest-first). */
+  spark: number[];
+  /** Unix ms the signals were computed. */
+  asOf: number;
+}
 
 /**
  * Active execution mode, surfaced as a persistent header indicator so it is
@@ -130,6 +156,7 @@ export const IPC = {
   FEED_HEALTH: 'pumpdeck:feed:health',
   STRATEGY_GET: 'pumpdeck:strategy:get',
   STRATEGY_SET: 'pumpdeck:strategy:set',
+  LONG_TERM: 'pumpdeck:longterm:signals',
 } as const;
 
 // ---------------------------------------------------------------------------
@@ -239,6 +266,8 @@ export interface PumpDeckAPI {
   setAutoTrade(enabled: boolean): Promise<boolean>;
   /** Blue-chip market ticker (BTC/ETH/SOL/…). Empty when the source is unreachable. */
   getMarketPrices(): Promise<MajorCoin[]>;
+  /** Long-term majors strategy signals (trend + buy-the-dip on daily closes). */
+  getLongTermSignals(): Promise<LongTermSignal[]>;
   /** Export every closed paper round-trip to a CSV the user picks. */
   exportClosedTrades(): Promise<ExportResult>;
   /** Feed/ingestion health + the signal-strategy entry funnel. */

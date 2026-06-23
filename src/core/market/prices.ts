@@ -27,7 +27,7 @@ export interface MajorCoin {
 }
 
 /** The curated blue-chip set, in display order. */
-const MAJOR_COINS: { id: string; symbol: string; name: string }[] = [
+export const MAJOR_COINS: { id: string; symbol: string; name: string }[] = [
   { id: 'bitcoin', symbol: 'BTC', name: 'Bitcoin' },
   { id: 'ethereum', symbol: 'ETH', name: 'Ethereum' },
   { id: 'solana', symbol: 'SOL', name: 'Solana' },
@@ -65,4 +65,22 @@ export async function fetchMajorCoins(http: HttpClient): Promise<MajorCoin[]> {
       },
     ];
   });
+}
+
+interface MarketChartResponse {
+  /** `[ [unixMs, priceUsd], … ]`, oldest-first. */
+  prices?: [number, number][];
+}
+
+/**
+ * Fetch daily USD closes for a coin from CoinGecko's free `market_chart`
+ * endpoint (oldest-first). `days` > 90 returns daily granularity automatically
+ * (no paid `interval` param). Returns `[]` on any failure — the caller keeps its
+ * last good history.
+ */
+export async function fetchDailyCloses(http: HttpClient, id: string, days = 365): Promise<number[]> {
+  const url = `https://${COINGECKO_HOST}/api/v3/coins/${id}/market_chart?vs_currency=usd&days=${days}`;
+  const res = await http.getJson<MarketChartResponse>(url);
+  if (!res.ok || !Array.isArray(res.data.prices)) return [];
+  return res.data.prices.map(([, price]) => price).filter((p): p is number => typeof p === 'number');
 }

@@ -3,12 +3,13 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { DashboardPanel } from './components/DashboardPanel';
 import { AnalyzePanel } from './components/AnalyzePanel';
 import { FeedPanel } from './components/FeedPanel';
+import { LongTermPanel } from './components/LongTermPanel';
 import { SettingsPanel } from './components/SettingsPanel';
 import type { ExecutionMode } from '../../ipc-types';
 
-type Tab = 'home' | 'analyze' | 'feed' | 'charts' | 'settings';
+type Tab = 'home' | 'analyze' | 'feed' | 'longterm' | 'charts' | 'settings';
 
-const ORDER: Tab[] = ['home', 'analyze', 'feed', 'charts', 'settings'];
+const ORDER: Tab[] = ['home', 'analyze', 'feed', 'longterm', 'charts', 'settings'];
 
 /** Ultra-light 1.6px line icons (no thick Lucide / emoji). */
 function Icon({ id }: { id: Tab }) {
@@ -44,6 +45,14 @@ function Icon({ id }: { id: Tab }) {
         <path d="M3 12h3.5l2-6 3.5 12 2.5-9 1.8 3H21" />
       </svg>
     );
+  if (id === 'longterm')
+    return (
+      <svg {...common}>
+        <path d="M4 19V5" opacity="0.45" />
+        <path d="M4 15l5-4 4 3 7-9" />
+        <path d="M16 5h4v4" />
+      </svg>
+    );
   return (
     <svg {...common}>
       <path d="M4 19V5M4 19h16" opacity="0.45" />
@@ -56,6 +65,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'home', label: 'Dashboard' },
   { id: 'analyze', label: 'Analyze' },
   { id: 'feed', label: 'Live Feed' },
+  { id: 'longterm', label: 'Long-term' },
   { id: 'charts', label: 'Charts' },
 ];
 
@@ -332,6 +342,7 @@ export function App() {
             {tab === 'home' && <DashboardPanel onAnalyze={analyzeFromDashboard} autoTrade={autoTrade} />}
             {tab === 'analyze' && <AnalyzePanel initialMint={analyzeMint} />}
             {tab === 'feed' && <FeedPanel />}
+            {tab === 'longterm' && <LongTermPanel />}
             {tab === 'charts' && <ChartsEmpty />}
             {tab === 'settings' && <SettingsPanel />}
           </motion.div>

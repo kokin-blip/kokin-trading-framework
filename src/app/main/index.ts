@@ -22,7 +22,15 @@ import { createPaperSession, DEFAULT_PAPER_EXIT, type PaperSession } from '../..
 import { createSimAccount, summarizeSimAccount, closedTrades } from '../../core/simulation';
 import type { ClosedTrade } from '../../core/types/simulation';
 import { CURATED_WALLETS, rankWallets } from '../../core/wallets';
-import { fetchMajorCoins, COINGECKO_HOST, type MajorCoin } from '../../core/market';
+import {
+  fetchMajorCoins,
+  fetchDailyCloses,
+  evaluateLongTerm,
+  MAJOR_COINS,
+  COINGECKO_HOST,
+  type MajorCoin,
+} from '../../core/market';
+import type { LongTermSignal } from '../ipc-types';
 import {
   createDexScreenerEnricher,
   createPumpPortalFeed,
@@ -423,6 +431,66 @@ async function getMarketPrices(): Promise<MajorCoin[]> {
   const coins = await fetchMajorCoins(marketHttp);
   if (coins.length > 0) marketCache = { coins, at: Date.now() };
   return marketCache?.coins ?? [];
+}
+
+/** Long-term signals are computed off DAILY closes — cache an hour when complete. */
+let longTermCache: { signals: LongTermSignal[]; at: number; complete: boolean } | null = null;
+const LONG_TERM_TTL_MS = 60 * 60 * 1000;
+/** Short TTL when a fetch was incomplete (some coins 429'd) — retry soon. */
+const LONG_TERM_RETRY_TTL_MS = 2 * 60 * 1000;
+/** Gap between CoinGecko history calls so the free tier doesn't 429. */
+const LONG_TERM_FETCH_GAP_MS = 700;
+
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Per-major long-term reads: daily closes → trend + buy-the-dip model, joined
+ * with the live ticker price/24h. Calls are spaced so CoinGecko's free tier
+ * doesn't rate-limit; the result is cached an hour when all coins came back, or
+ * briefly when partial so it self-heals. Serves last good on failure.
+ */
+async function getLongTermSignals(): Promise<LongTermSignal[]> {
+  if (longTermCache) {
+    const ttl = longTermCache.complete ? LONG_TERM_TTL_MS : LONG_TERM_RETRY_TTL_MS;
+    if (Date.now() - longTermCache.at < ttl) return longTermCache.signals;
+  }
+  if (!marketHttp) return longTermCache?.signals ?? [];
+
+  const ticker = await getMarketPrices();
+  const byId = new Map(ticker.map((c) => [c.id, c]));
+  const now = Date.now();
+  const signals: LongTermSignal[] = [];
+
+  for (let i = 0; i < MAJOR_COINS.length; i++) {
+    const coin = MAJOR_COINS[i]!;
+    if (i > 0) await sleep(LONG_TERM_FETCH_GAP_MS); // be gentle on the free tier
+    const closes = await fetchDailyCloses(marketHttp, coin.id, 365);
+    if (closes.length === 0) continue;
+    const a = evaluateLongTerm(closes);
+    const live = byId.get(coin.id);
+    signals.push({
+      id: coin.id,
+      symbol: coin.symbol,
+      name: coin.name,
+      action: a.action,
+      rationale: a.rationale,
+      priceUsd: live?.priceUsd ?? a.priceUsd,
+      change24hPct: live?.change24hPct ?? null,
+      pctFromTrend: a.pctFromTrend,
+      rsi: a.rsi,
+      bull: a.bull,
+      spark: closes.slice(-60),
+      asOf: now,
+    });
+  }
+
+  const complete = signals.length === MAJOR_COINS.length;
+  // Cache a complete set for an hour; a partial set briefly (so missing coins
+  // retry). Never overwrite a complete cache with a worse partial one.
+  if (signals.length > 0 && (complete || !longTermCache || !longTermCache.complete)) {
+    longTermCache = { signals, at: now, complete };
+  }
+  return longTermCache?.signals ?? [];
 }
 
 /** Snapshot every tracked API's remaining budget for the Network usage tracker. */
@@ -837,6 +905,8 @@ function registerIpc(): void {
   ipcMain.handle(IPC.MARKET_PRICES, () => getMarketPrices());
 
   ipcMain.handle(IPC.FEED_HEALTH, () => getFeedHealth());
+
+  ipcMain.handle(IPC.LONG_TERM, () => getLongTermSignals());
 
   ipcMain.handle(IPC.STRATEGY_GET, (): StrategySettings => strategySettingsView());
 
