@@ -36,9 +36,9 @@ function computeRiskScore(tokensLaunched: number, knownRugs: number): number {
  * Call {@link upsertDeployer} to persist.
  */
 export function resolveDeployer(wallet: string, db: Db): DeployerProfile {
-  const row = db
-    .prepare('SELECT * FROM deployers WHERE wallet = ?')
-    .get(wallet) as DeployerRow | undefined;
+  const row = db.prepare('SELECT * FROM deployers WHERE wallet = ?').get(wallet) as
+    | DeployerRow
+    | undefined;
 
   if (row) return rowToProfile(row);
 
@@ -53,9 +53,27 @@ export function resolveDeployer(wallet: string, db: Db): DeployerProfile {
   };
 }
 
+/**
+ * Top deployers seen this far, for the creator leaderboard — ranked by launch
+ * volume, then rug count (most active, most repeat-offending first). Read-only;
+ * the pipeline accrues this via {@link incrementLaunch} / {@link markRug}.
+ */
+export function getDeployerLeaderboard(db: Db, limit = 12): DeployerProfile[] {
+  const rows = db
+    .prepare(
+      `SELECT * FROM deployers
+       WHERE tokens_launched > 0
+       ORDER BY tokens_launched DESC, known_rugs DESC, risk_score DESC
+       LIMIT ?`,
+    )
+    .all(limit) as DeployerRow[];
+  return rows.map(rowToProfile);
+}
+
 /** Upsert a `DeployerProfile` into the `deployers` table. */
 export function upsertDeployer(profile: DeployerProfile, db: Db): void {
-  db.prepare(`
+  db.prepare(
+    `
     INSERT INTO deployers (wallet, first_seen, tokens_launched, known_rugs,
                            linked_wallets, risk_score, notes)
     VALUES (@wallet, @first_seen, @tokens_launched, @known_rugs,
@@ -66,7 +84,8 @@ export function upsertDeployer(profile: DeployerProfile, db: Db): void {
       linked_wallets  = excluded.linked_wallets,
       risk_score      = excluded.risk_score,
       notes           = excluded.notes
-  `).run({
+  `,
+  ).run({
     wallet: profile.wallet,
     first_seen: profile.firstSeen,
     tokens_launched: profile.tokensLaunched,

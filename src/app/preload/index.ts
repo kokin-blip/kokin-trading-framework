@@ -70,6 +70,11 @@ const api: PumpDeckAPI = {
   getWalletStats: () =>
     ipcRenderer.invoke(IPC.WALLET_STATS) as ReturnType<PumpDeckAPI['getWalletStats']>,
 
+  getDeployerLeaderboard: () =>
+    ipcRenderer.invoke(IPC.DEPLOYER_LEADERBOARD) as ReturnType<
+      PumpDeckAPI['getDeployerLeaderboard']
+    >,
+
   getPaperStrategies: () =>
     ipcRenderer.invoke(IPC.PAPER_SUMMARY) as ReturnType<PumpDeckAPI['getPaperStrategies']>,
 

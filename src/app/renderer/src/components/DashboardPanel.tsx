@@ -12,6 +12,7 @@ import type {
   CuratedWallet,
   StrategySummary,
   WalletPerformance,
+  DeployerProfile,
   MajorCoin,
   FeedHealth,
 } from '../../../ipc-types';
@@ -551,6 +552,105 @@ function Leaderboard({ stats }: { stats: WalletPerformance[] }) {
 }
 
 // ---------------------------------------------------------------------------
+// Creator leaderboard — observed token deployers ranked by launches & rugs
+// ---------------------------------------------------------------------------
+
+function DeployerBoard({ deployers }: { deployers: DeployerProfile[] }) {
+  // Repeat creators are the signal — a one-launch wallet says little yet.
+  const repeat = useMemo(() => deployers.filter((d) => d.tokensLaunched >= 2), [deployers]);
+  if (repeat.length === 0) return null;
+  const top = repeat.slice(0, 6);
+
+  return (
+    <div
+      className="glass-card"
+      style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.6rem' }}
+    >
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'baseline',
+          justifyContent: 'space-between',
+          gap: '0.5rem',
+        }}
+      >
+        <h3 className="section-title">Creators · Repeat Deployers</h3>
+        <span style={{ fontSize: '0.62rem', color: 'var(--text-dim)' }}>
+          by launches · rug record
+        </span>
+      </div>
+      <p style={{ margin: 0, fontSize: '0.68rem', color: 'var(--text-dim)', lineHeight: 1.45 }}>
+        Wallets that have launched multiple tokens this session. A clean repeat deployer is a mild
+        positive; a history of rugs is a strong avoid.
+      </p>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
+        {top.map((d, i) => {
+          const rugged = d.knownRugs > 0;
+          const rugRate =
+            d.tokensLaunched > 0 ? Math.round((d.knownRugs / d.tokensLaunched) * 100) : 0;
+          return (
+            <div
+              key={d.wallet}
+              title={`${d.wallet}\n${d.tokensLaunched} launches · ${d.knownRugs} rugs · risk ${d.riskScore}/100`}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.5rem',
+                padding: '0.35rem 0.5rem',
+                borderRadius: '0.5rem',
+                background: 'var(--surface-2)',
+                border: '1px solid var(--border)',
+              }}
+            >
+              <span
+                style={{
+                  fontSize: '0.65rem',
+                  fontWeight: 700,
+                  color: 'var(--text-dim)',
+                  width: 14,
+                  flexShrink: 0,
+                }}
+              >
+                {i + 1}
+              </span>
+              <span
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  fontSize: '0.78rem',
+                  fontWeight: 600,
+                  color: 'var(--text)',
+                  fontFamily: 'var(--font-mono, monospace)',
+                }}
+              >
+                {truncate(d.wallet)}
+              </span>
+              <span style={{ fontSize: '0.68rem', color: 'var(--text-dim)', flexShrink: 0 }}>
+                {d.tokensLaunched} launches
+              </span>
+              <span
+                style={{
+                  fontSize: '0.62rem',
+                  fontWeight: 700,
+                  letterSpacing: '0.04em',
+                  textTransform: 'uppercase',
+                  flexShrink: 0,
+                  minWidth: 58,
+                  textAlign: 'right',
+                  color: rugged ? 'var(--tier-high)' : 'var(--tier-low)',
+                }}
+              >
+                {rugged ? `${rugRate}% rug` : 'clean'}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Paper-trading P&L card
 // ---------------------------------------------------------------------------
 
@@ -860,6 +960,7 @@ export function DashboardPanel({
   const [curated, setCurated] = useState<CuratedWallet[]>([]);
   const [strategies, setStrategies] = useState<StrategySummary[]>([]);
   const [stats, setStats] = useState<WalletPerformance[]>([]);
+  const [deployers, setDeployers] = useState<DeployerProfile[]>([]);
   const [markets, setMarkets] = useState<MajorCoin[]>([]);
   const [feedHealth, setFeedHealth] = useState<FeedHealth | null>(null);
   const [lens, setLens] = useState<'all' | 'politician'>('all');
@@ -884,10 +985,13 @@ export function DashboardPanel({
     void window.pumpdeck.getWalletHits(60).then(setHits);
     void window.pumpdeck.getCuratedWallets().then(setCurated);
     void window.pumpdeck.getPaperStrategies().then(setStrategies);
+    void window.pumpdeck.getDeployerLeaderboard().then(setDeployers);
     void refreshWallets();
 
     const unsubEvent = window.pumpdeck.onFeedEvent((event) => {
       setEvents((prev) => [event, ...prev].slice(0, 200));
+      // A new launch bumps its deployer's counts — refresh the creator board.
+      void window.pumpdeck.getDeployerLeaderboard().then(setDeployers);
     });
     const unsubStatus = window.pumpdeck.onFeedStatus(setStatus);
     const unsubHit = window.pumpdeck.onWalletHit((hit) => {
@@ -1216,6 +1320,9 @@ export function DashboardPanel({
         <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
           {/* Paper-trading P&L — strategy edge comparison */}
           <PaperCard strategies={strategies} autoTrade={autoTrade} />
+
+          {/* Creator leaderboard — repeat deployers & their rug record */}
+          <DeployerBoard deployers={deployers} />
 
           {/* Quick analyze */}
           <div

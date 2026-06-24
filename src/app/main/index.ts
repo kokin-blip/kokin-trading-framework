@@ -22,6 +22,7 @@ import { createPaperSession, DEFAULT_PAPER_EXIT, type PaperSession } from '../..
 import { createSimAccount, summarizeSimAccount, closedTrades } from '../../core/simulation';
 import type { ClosedTrade } from '../../core/types/simulation';
 import { CURATED_WALLETS, rankWallets } from '../../core/wallets';
+import { getDeployerLeaderboard } from '../../core/deployer';
 import {
   fetchMajorCoins,
   fetchDailyCloses,
@@ -1155,6 +1156,8 @@ function registerIpc(): void {
     if (!db) return [];
     return rankWallets(listTrackedWallets(db), getAllWalletHits(db));
   });
+
+  ipcMain.handle(IPC.DEPLOYER_LEADERBOARD, () => (db ? getDeployerLeaderboard(db) : []));
 
   // ── Paper-trading strategies + execution mode ──
   ipcMain.handle(IPC.PAPER_SUMMARY, () => paperStrategies());

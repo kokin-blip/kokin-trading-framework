@@ -21,6 +21,7 @@ export type {
   FeedStatus,
   TokenHistoryPoint,
   Signal,
+  DeployerProfile,
   TrackedWallet,
   WalletHit,
   WalletCategory,
@@ -185,6 +186,7 @@ export const IPC = {
   WALLET_HIT: 'pumpdeck:wallet:hit',
   WALLET_CURATED: 'pumpdeck:wallet:curated',
   WALLET_STATS: 'pumpdeck:wallet:stats',
+  DEPLOYER_LEADERBOARD: 'pumpdeck:deployer:leaderboard',
   PAPER_SUMMARY: 'pumpdeck:paper:summary',
   PAPER_UPDATE: 'pumpdeck:paper:update',
   EXEC_MODE: 'pumpdeck:exec:mode',
@@ -294,6 +296,8 @@ export interface PumpDeckAPI {
   getCuratedWallets(): Promise<CuratedWallet[]>;
   /** Smart-money leaderboard — tracked wallets ranked by realized P&L since tracked. */
   getWalletStats(): Promise<WalletPerformance[]>;
+  /** Creator leaderboard — observed token deployers ranked by launch volume & rugs. */
+  getDeployerLeaderboard(): Promise<DeployerProfile[]>;
   // Paper-trading strategies (signal-driven + copy-smart-money), for the edge dashboard
   getPaperStrategies(): Promise<StrategySummary[]>;
   onPaperUpdate(cb: (strategies: StrategySummary[]) => void): () => void;

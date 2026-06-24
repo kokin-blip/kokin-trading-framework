@@ -5,6 +5,7 @@ import {
   upsertDeployer,
   incrementLaunch,
   markRug,
+  getDeployerLeaderboard,
 } from '../src/core/deployer';
 import type { Db } from '../src/core/storage';
 
@@ -58,11 +59,27 @@ describe('upsertDeployer', () => {
 
   it('updates an existing row on conflict', () => {
     upsertDeployer(
-      { wallet: WALLET, firstSeen: 1000, tokensLaunched: 1, knownRugs: 0, linkedWallets: [], riskScore: 5, notes: [] },
+      {
+        wallet: WALLET,
+        firstSeen: 1000,
+        tokensLaunched: 1,
+        knownRugs: 0,
+        linkedWallets: [],
+        riskScore: 5,
+        notes: [],
+      },
       db,
     );
     upsertDeployer(
-      { wallet: WALLET, firstSeen: 1000, tokensLaunched: 3, knownRugs: 1, linkedWallets: [], riskScore: 30, notes: ['updated'] },
+      {
+        wallet: WALLET,
+        firstSeen: 1000,
+        tokensLaunched: 3,
+        knownRugs: 1,
+        linkedWallets: [],
+        riskScore: 30,
+        notes: ['updated'],
+      },
       db,
     );
     const loaded = resolveDeployer(WALLET, db);
@@ -116,6 +133,30 @@ describe('markRug', () => {
   });
 });
 
+describe('getDeployerLeaderboard', () => {
+  const A = 'AAA11111111111111111111111111111111111111111';
+  const B = 'BBB11111111111111111111111111111111111111111';
+  const C = 'CCC11111111111111111111111111111111111111111';
+
+  it('ranks by launch volume, then rug count; respects the limit', () => {
+    for (let i = 0; i < 3; i++) incrementLaunch(A, db); // 3 launches, 0 rugs
+    for (let i = 0; i < 5; i++) incrementLaunch(B, db); // 5 launches, 2 rugs
+    markRug(B, db);
+    markRug(B, db);
+    incrementLaunch(C, db); // 1 launch
+
+    const board = getDeployerLeaderboard(db, 2);
+    expect(board).toHaveLength(2);
+    expect(board[0]?.wallet).toBe(B); // most launches
+    expect(board[1]?.wallet).toBe(A);
+    expect(board[0]?.knownRugs).toBe(2);
+  });
+
+  it('returns an empty list when no deployers have launched', () => {
+    expect(getDeployerLeaderboard(db)).toEqual([]);
+  });
+});
+
 describe('storage migration 2', () => {
   it('creates the risk_reports table', () => {
     const rows = db
@@ -131,9 +172,9 @@ describe('storage migration 2', () => {
        VALUES (?, ?, ?, ?, ?, ?)`,
     ).run('mint1', 42, 'medium', '["onchain"]', '[]', Date.now());
 
-    const row = db
-      .prepare('SELECT * FROM risk_reports WHERE mint = ?')
-      .get('mint1') as { score: number; tier: string } | undefined;
+    const row = db.prepare('SELECT * FROM risk_reports WHERE mint = ?').get('mint1') as
+      | { score: number; tier: string }
+      | undefined;
     expect(row?.score).toBe(42);
     expect(row?.tier).toBe('medium');
   });
