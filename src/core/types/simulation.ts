@@ -72,6 +72,33 @@ export interface SimAccount {
 }
 
 /**
+ * Risk-adjusted performance lenses for comparing two strategies on the same
+ * engine — drawdown + downside-adjusted return (Sortino), return-per-drawdown
+ * (Calmar), and the trade-quality trio (profit factor, expectancy, win rate).
+ * All derived from the equity curve + closed trades by `computeStrategyMetrics`.
+ */
+export interface StrategyMetrics {
+  /** Worst peak-to-trough equity decline, percent (0 = none). */
+  maxDrawdownPct: number;
+  /** Downside-risk-adjusted return ratio; null without enough downside/return data. */
+  sortino: number | null;
+  /** Total return ÷ max drawdown; null when there was no drawdown. */
+  calmar: number | null;
+  /** Gross wins ÷ gross losses; null without at least one losing close. */
+  profitFactor: number | null;
+  /** Mean realized P&L per closed trade, in SOL; null without closed trades. */
+  expectancySol: number | null;
+  /** Winning closes ÷ total closes, percent; null without closed trades. */
+  winRatePct: number | null;
+  /** Mean SOL gained on winning closes; null without a winner. */
+  avgWinSol: number | null;
+  /** Mean SOL lost on losing closes (negative); null without a loser. */
+  avgLossSol: number | null;
+  /** Number of closed round-trips scored. */
+  closedTrades: number;
+}
+
+/**
  * A compact, display-ready projection of a {@link SimAccount} — the numbers the
  * dashboard's paper-trading card renders. A thin view over the source-of-truth
  * account (CLAUDE.md §2): every field here is derived, never independently
@@ -108,6 +135,8 @@ export interface SimSummary {
   lastTradeAt: number | null;
   /** The most recent filled trades, newest first (capped). */
   recentTrades: Trade[];
+  /** Risk-adjusted performance (drawdown, Sortino, Calmar, profit factor, …). */
+  metrics: StrategyMetrics;
   /** Unix ms this summary was built. */
   updatedAt: number;
 }

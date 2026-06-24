@@ -658,6 +658,80 @@ function signedSol(n: number): string {
   return `${n >= 0 ? '+' : '−'}${Math.abs(n).toFixed(3)}`;
 }
 
+/** Risk-adjusted metrics line for a strategy — the real "is this edge good?" read. */
+function StrategyMetricsRow({ m }: { m: StrategySummary['summary']['metrics'] }) {
+  if (m.closedTrades === 0) return null;
+  const fmt = (n: number | null, digits = 2) => (n === null ? '—' : n.toFixed(digits));
+  // Color the headline quality reads: green when healthy, red when poor.
+  const pfColor =
+    m.profitFactor === null
+      ? 'var(--text-muted)'
+      : m.profitFactor >= 1
+        ? 'var(--tier-low)'
+        : 'var(--tier-high)';
+  const expColor =
+    m.expectancySol === null
+      ? 'var(--text-muted)'
+      : m.expectancySol >= 0
+        ? 'var(--tier-low)'
+        : 'var(--tier-high)';
+  const item = (label: string, value: string, color = 'var(--text-muted)', title?: string) => (
+    <span style={{ display: 'inline-flex', gap: '0.3rem', alignItems: 'baseline' }} title={title}>
+      <span style={{ color: 'var(--text-dim)' }}>{label}</span>
+      <span style={{ color, fontWeight: 600 }}>{value}</span>
+    </span>
+  );
+  return (
+    <div
+      style={{
+        display: 'flex',
+        flexWrap: 'wrap',
+        gap: '0.4rem 1rem',
+        fontSize: '0.66rem',
+        paddingTop: '0.4rem',
+        borderTop: '1px solid var(--border)',
+      }}
+    >
+      {item(
+        'win',
+        m.winRatePct === null ? '—' : `${m.winRatePct.toFixed(0)}%`,
+        'var(--text-muted)',
+        `${m.closedTrades} closed round-trips`,
+      )}
+      {item(
+        'PF',
+        fmt(m.profitFactor),
+        pfColor,
+        'Profit factor — gross wins ÷ gross losses (≥1 is profitable)',
+      )}
+      {item(
+        'exp',
+        `${m.expectancySol !== null && m.expectancySol >= 0 ? '+' : ''}${fmt(m.expectancySol, 3)}`,
+        expColor,
+        'Expectancy — mean realized P&L per closed trade (SOL)',
+      )}
+      {item(
+        'maxDD',
+        `${m.maxDrawdownPct.toFixed(0)}%`,
+        m.maxDrawdownPct >= 25 ? 'var(--tier-high)' : 'var(--text-muted)',
+        'Max drawdown — worst peak-to-trough equity decline',
+      )}
+      {item(
+        'Sortino',
+        fmt(m.sortino),
+        'var(--text-muted)',
+        'Downside-risk-adjusted return (higher is better; relative to the other strategy)',
+      )}
+      {item(
+        'Calmar',
+        fmt(m.calmar),
+        'var(--text-muted)',
+        'Total return ÷ max drawdown (>1 means return beats worst drawdown)',
+      )}
+    </div>
+  );
+}
+
 function StrategyRow({ strat }: { strat: StrategySummary }) {
   const s = strat.summary;
   const traded = s.filledTrades > 0;
@@ -722,6 +796,7 @@ function StrategyRow({ strat }: { strat: StrategySummary }) {
           Trades {s.filledTrades} ({s.buyCount}B/{s.sellCount}S)
         </span>
       </div>
+      <StrategyMetricsRow m={s.metrics} />
       {strat.autoExit !== null && (
         <div
           title="Open paper positions are auto-managed by this exit ladder"

@@ -26,8 +26,17 @@
  */
 
 import type { Trade } from '../types/trade';
-import type { SimAccount, SimMode, EquityPoint, SimSummary, ClosedTrade } from '../types/simulation';
+import type {
+  SimAccount,
+  SimMode,
+  EquityPoint,
+  SimSummary,
+  ClosedTrade,
+} from '../types/simulation';
 import type { FillResult } from '../execution/fill';
+import { computeStrategyMetrics } from './metrics';
+
+export { computeStrategyMetrics, type StrategyMetrics } from './metrics';
 
 /** Absolute SOL tolerance for the fund invariant (float accumulation slack). */
 export const EPSILON = 1e-6;
@@ -72,7 +81,9 @@ export function costBasisSol(account: SimAccount): number {
  * basis, and realized P&L no longer reconcile against the starting balance.
  */
 export function simInvariantDrift(account: SimAccount): number {
-  return account.startingBalanceSol - (account.cashSol + costBasisSol(account) - account.realizedPnlSol);
+  return (
+    account.startingBalanceSol - (account.cashSol + costBasisSol(account) - account.realizedPnlSol)
+  );
 }
 
 /** Total account equity = starting balance + realized + unrealized P&L, in SOL. */
@@ -119,7 +130,12 @@ export function applyFill(
           : fill.avgPriceSol;
       existing.tokenAmount = toRaw(newWhole, existing.decimals);
     } else {
-      positions.push({ mint, tokenAmount: fill.tokenAmount, avgEntrySol: fill.avgPriceSol, decimals });
+      positions.push({
+        mint,
+        tokenAmount: fill.tokenAmount,
+        avgEntrySol: fill.avgPriceSol,
+        decimals,
+      });
     }
   } else {
     // sell
@@ -146,7 +162,9 @@ export function applyFill(
   const next: SimAccount = { ...account, cashSol, realizedPnlSol, positions, trades };
   const drift = simInvariantDrift(next);
   if (Math.abs(drift) > EPSILON) {
-    throw new Error(`SimAccount fund invariant violated by ${drift} SOL after ${fill.side} on ${mint}`);
+    throw new Error(
+      `SimAccount fund invariant violated by ${drift} SOL after ${fill.side} on ${mint}`,
+    );
   }
   return next;
 }
@@ -182,7 +200,10 @@ export function summarizeSimAccount(
 ): SimSummary {
   const filled = account.trades.filter((t) => t.status === 'filled');
   const totalPnlSol = account.realizedPnlSol + account.unrealizedPnlSol;
+  const pnlPct =
+    account.startingBalanceSol > 0 ? (totalPnlSol / account.startingBalanceSol) * 100 : 0;
   const recentTrades = [...filled].reverse().slice(0, recentLimit);
+  const metrics = computeStrategyMetrics(account.equityCurve, closedTrades(account), pnlPct);
   return {
     id: account.id,
     mode: account.mode,
@@ -192,13 +213,17 @@ export function summarizeSimAccount(
     realizedPnlSol: account.realizedPnlSol,
     unrealizedPnlSol: account.unrealizedPnlSol,
     totalPnlSol,
-    pnlPct: account.startingBalanceSol > 0 ? (totalPnlSol / account.startingBalanceSol) * 100 : 0,
+    pnlPct,
     openPositions: account.positions.length,
     filledTrades: filled.length,
     buyCount: filled.filter((t) => t.side === 'buy').length,
     sellCount: filled.filter((t) => t.side === 'sell').length,
-    lastTradeAt: account.trades.length > 0 ? (account.trades[account.trades.length - 1]?.createdAt ?? null) : null,
+    lastTradeAt:
+      account.trades.length > 0
+        ? (account.trades[account.trades.length - 1]?.createdAt ?? null)
+        : null,
     recentTrades,
+    metrics,
     updatedAt: now,
   };
 }
@@ -211,7 +236,10 @@ export function summarizeSimAccount(
  * cancel out. The unit of analysis for "is the strategy actually profitable".
  */
 export function closedTrades(account: SimAccount): ClosedTrade[] {
-  const open = new Map<string, { tokens: number; cost: number; buyFees: number; openedAt: number }>();
+  const open = new Map<
+    string,
+    { tokens: number; cost: number; buyFees: number; openedAt: number }
+  >();
   const rows: ClosedTrade[] = [];
 
   for (const t of account.trades) {
