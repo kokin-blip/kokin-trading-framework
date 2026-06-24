@@ -53,7 +53,9 @@ function resolver(markets: Map<string, MarketState | null>): MarketResolver {
 }
 
 function setup(opts: { markets?: Map<string, MarketState | null>; buySizeSol?: number } = {}) {
-  const markets = opts.markets ?? new Map<string, MarketState | null>([[MINT, marketStateFromSnapshot(snapshot())]]);
+  const markets =
+    opts.markets ??
+    new Map<string, MarketState | null>([[MINT, marketStateFromSnapshot(snapshot())]]);
   let id = 0;
   const adapter = createPaperTradeAdapter({
     account: createSimAccount({ id: 'acct-1', mode: 'forward', startingBalanceSol: 100 }),
@@ -68,7 +70,11 @@ function setup(opts: { markets?: Map<string, MarketState | null>; buySizeSol?: n
 
 describe('marketStateFromSnapshot', () => {
   it('builds a market from a priced snapshot (pump.fun 6 decimals)', () => {
-    expect(marketStateFromSnapshot(snapshot())).toEqual({ spotPriceSol: 0.001, liquiditySol: 1000, decimals: 6 });
+    expect(marketStateFromSnapshot(snapshot())).toEqual({
+      spotPriceSol: 0.001,
+      liquiditySol: 1000,
+      decimals: 6,
+    });
   });
 
   it('returns null when price or liquidity is unknown', () => {
@@ -149,7 +155,9 @@ describe('PaperTradeAdapter — handleSignals', () => {
 
 describe('PaperTradeAdapter — mark-to-market & a full cycle', () => {
   it('marks open positions and appends an equity point', async () => {
-    const markets = new Map<string, MarketState | null>([[MINT, marketStateFromSnapshot(snapshot())]]);
+    const markets = new Map<string, MarketState | null>([
+      [MINT, marketStateFromSnapshot(snapshot())],
+    ]);
     const { adapter } = setup({ markets });
     await adapter.handleSignals(snapshot(), [signal('buy')]);
     markets.set(MINT, marketStateFromSnapshot(snapshot({ priceSol: 0.002 }))); // price doubles
@@ -161,7 +169,9 @@ describe('PaperTradeAdapter — mark-to-market & a full cycle', () => {
   });
 
   it('realizes a profit over buy → price up → close', async () => {
-    const markets = new Map<string, MarketState | null>([[MINT, marketStateFromSnapshot(snapshot())]]);
+    const markets = new Map<string, MarketState | null>([
+      [MINT, marketStateFromSnapshot(snapshot())],
+    ]);
     const { adapter } = setup({ markets });
     await adapter.handleSignals(snapshot(), [signal('buy')]);
     markets.set(MINT, marketStateFromSnapshot(snapshot({ priceSol: 0.002 })));
@@ -198,5 +208,44 @@ describe('PaperTradeAdapter — persistence', () => {
     } finally {
       db.close();
     }
+  });
+});
+
+describe('PaperTradeAdapter — conviction sizing', () => {
+  function convictionAdapter(opts: { convictionSizing?: boolean; minBuyFraction?: number }) {
+    let id = 0;
+    return createPaperTradeAdapter({
+      account: createSimAccount({ id: 'acct-c', mode: 'forward', startingBalanceSol: 100 }),
+      getMarket: resolver(new Map([[MINT, marketStateFromSnapshot(snapshot())]])),
+      buySizeSol: 1, // the cap
+      convictionSizing: opts.convictionSizing ?? false,
+      ...(opts.minBuyFraction !== undefined && { minBuyFraction: opts.minBuyFraction }),
+      fillModel: FRICTIONLESS,
+      now: () => 1_700_000_000_000,
+      generateId: () => `c-${++id}`,
+    });
+  }
+
+  function buyWithConfidence(confidence: number): Signal {
+    return { type: 'buy', mint: MINT, reason: 'buy', confidence, createdAt: 1_700_000_000_000 };
+  }
+
+  it('scales the buy budget between floor and cap by the signal confidence', async () => {
+    const adapter = convictionAdapter({ convictionSizing: true, minBuyFraction: 0.25 });
+    // floor = 1 * 0.25 = 0.25; size = 0.25 + 0.7 * (1 - 0.25) = 0.775
+    const [trade] = await adapter.handleSignals(snapshot(), [buyWithConfidence(0.7)]);
+    expect(trade?.amountSol).toBeCloseTo(0.775, 6);
+  });
+
+  it('commits the full cap at conviction 1', async () => {
+    const adapter = convictionAdapter({ convictionSizing: true, minBuyFraction: 0.25 });
+    const [trade] = await adapter.handleSignals(snapshot(), [buyWithConfidence(1)]);
+    expect(trade?.amountSol).toBeCloseTo(1, 6);
+  });
+
+  it('commits the fixed buySizeSol when conviction sizing is off (default)', async () => {
+    const adapter = convictionAdapter({ convictionSizing: false });
+    const [trade] = await adapter.handleSignals(snapshot(), [buyWithConfidence(0.3)]);
+    expect(trade?.amountSol).toBeCloseTo(1, 6); // ignores confidence
   });
 });

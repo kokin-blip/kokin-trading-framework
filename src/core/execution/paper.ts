@@ -24,7 +24,13 @@ import type { Signal } from '../types/signal';
 import type { SimAccount, FillModel } from '../types/simulation';
 import type { Db } from '../storage';
 import type { TradeAdapter } from './index';
-import { computeFill, DEFAULT_FILL_MODEL, PUMP_FUN_DECIMALS, type FillResult, type MarketState } from './fill';
+import {
+  computeFill,
+  DEFAULT_FILL_MODEL,
+  PUMP_FUN_DECIMALS,
+  type FillResult,
+  type MarketState,
+} from './fill';
 import { applyFill, markToMarket as markPositions, appendEquityPoint } from '../simulation';
 import { hasAvoidSignal } from '../decision';
 import { saveSimAccount } from '../storage';
@@ -51,8 +57,17 @@ export interface PaperTradeAdapterOptions {
   account: SimAccount;
   /** Current market state per mint; kept fresh by the caller from the live feed. */
   getMarket: MarketResolver;
-  /** SOL committed per buy signal. */
+  /** SOL committed per buy signal — the CAP (max) when conviction sizing is on. */
   buySizeSol: number;
+  /**
+   * When true, scale each buy by the buy signal's conviction (its `confidence`,
+   * 0–1): `size = floor + conviction × (buySizeSol − floor)`, where `floor =
+   * buySizeSol × minBuyFraction`. Never exceeds {@link buySizeSol}. Off ⇒ every
+   * buy commits the full {@link buySizeSol} (the original behaviour).
+   */
+  convictionSizing?: boolean;
+  /** Smallest fraction of {@link buySizeSol} a conviction-sized buy can commit (default 0.25). */
+  minBuyFraction?: number;
   /** Fill model; defaults to {@link DEFAULT_FILL_MODEL}. */
   fillModel?: FillModel;
   /** When set, the account is persisted after every state change. */
@@ -61,6 +76,11 @@ export interface PaperTradeAdapterOptions {
   now?: () => number;
   /** Injectable id generator; defaults to `randomUUID`. */
   generateId?: () => string;
+}
+
+/** Clamp to [0, 1]. */
+function clamp01(x: number): number {
+  return x < 0 ? 0 : x > 1 ? 1 : x;
 }
 
 function failedFill(side: TradeSide, reason: string): FillResult {
@@ -77,7 +97,12 @@ function failedFill(side: TradeSide, reason: string): FillResult {
   };
 }
 
-function tradeFromFill(fill: FillResult, order: OrderRequest, id: string, createdAt: number): Trade {
+function tradeFromFill(
+  fill: FillResult,
+  order: OrderRequest,
+  id: string,
+  createdAt: number,
+): Trade {
   const trade: Trade = {
     id,
     mode: 'paper',
@@ -98,6 +123,15 @@ export function createPaperTradeAdapter(opts: PaperTradeAdapterOptions): PaperTr
   const fillModel = opts.fillModel ?? DEFAULT_FILL_MODEL;
   const now = opts.now ?? Date.now;
   const generateId = opts.generateId ?? randomUUID;
+  const convictionSizing = opts.convictionSizing ?? false;
+  const minBuyFraction = clamp01(opts.minBuyFraction ?? 0.25);
+
+  /** SOL to commit for a buy of the given conviction (0–1). */
+  function sizeForBuy(conviction: number): number {
+    if (!convictionSizing) return buySizeSol;
+    const floor = buySizeSol * minBuyFraction;
+    return floor + clamp01(conviction) * (buySizeSol - floor);
+  }
 
   let account = opts.account;
 
@@ -108,7 +142,10 @@ export function createPaperTradeAdapter(opts: PaperTradeAdapterOptions): PaperTr
   function execute(order: OrderRequest): Promise<Trade> {
     const createdAt = now();
     const market = getMarket(order.mint);
-    const fill = market !== null ? computeFill(order, market, fillModel) : failedFill(order.side, 'no live market data');
+    const fill =
+      market !== null
+        ? computeFill(order, market, fillModel)
+        : failedFill(order.side, 'no live market data');
     const trade = tradeFromFill(fill, order, generateId(), createdAt);
     account = applyFill(account, fill, trade, market?.decimals ?? PUMP_FUN_DECIMALS);
     persist();
@@ -126,9 +163,12 @@ export function createPaperTradeAdapter(opts: PaperTradeAdapterOptions): PaperTr
     if (held !== undefined && (avoid || wantsSell)) {
       return [await execute({ side: 'sell', mint, amountSol: 0, tokenAmount: held.tokenAmount })];
     }
-    // Open a position on a buy signal only when flat and not warned off.
+    // Open a position on a buy signal only when flat and not warned off. Size by
+    // the buy signal's conviction (its confidence) when conviction sizing is armed.
     if (held === undefined && wantsBuy && !avoid) {
-      return [await execute({ side: 'buy', mint, amountSol: buySizeSol })];
+      const buy = signals.find((s) => s.type === 'buy');
+      const amountSol = sizeForBuy(buy?.confidence ?? 1);
+      return [await execute({ side: 'buy', mint, amountSol })];
     }
     return [];
   }

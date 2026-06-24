@@ -18,12 +18,7 @@ import type { TokenMomentum } from '../ingestion/enricher';
 import type { Signal } from '../types/signal';
 import type { Thresholds } from '../config/schema';
 
-export {
-  evaluateExitPlan,
-  type PositionMark,
-  type ExitAction,
-  type ExitEvaluation,
-} from './exit';
+export { evaluateExitPlan, type PositionMark, type ExitAction, type ExitEvaluation } from './exit';
 
 // ---------------------------------------------------------------------------
 // Public API types
@@ -48,11 +43,7 @@ export interface DecisionOptions {
 // Internal rule type
 // ---------------------------------------------------------------------------
 
-type Rule = (
-  input: DecisionInput,
-  options: DecisionOptions,
-  now: number,
-) => Signal | null;
+type Rule = (input: DecisionInput, options: DecisionOptions, now: number) => Signal | null;
 
 // ---------------------------------------------------------------------------
 // Rules (one condition each — independently testable)
@@ -63,9 +54,7 @@ type Rule = (
  * Covers active mint authority, active freeze authority, etc.
  */
 const ruleCriticalChecks: Rule = ({ snapshot, report }, _opts, now) => {
-  const critFails = report.checks.filter(
-    (c) => c.status === 'fail' && c.severity === 'critical',
-  );
+  const critFails = report.checks.filter((c) => c.status === 'fail' && c.severity === 'critical');
   if (critFails.length === 0) return null;
   const labels = critFails.map((c) => c.label).join(', ');
   return {
@@ -87,7 +76,7 @@ const ruleKnownRugger: Rule = ({ snapshot, deployer }, _opts, now) => {
     type: 'avoid',
     mint: snapshot.mint,
     reason: `Deployer ${deployer.wallet.slice(0, 8)}… has ${deployer.knownRugs} known rug${deployer.knownRugs > 1 ? 's' : ''} / ${deployer.tokensLaunched} launches (${rugRate}% rug rate)`,
-    confidence: Math.min(0.97, 0.70 + deployer.knownRugs * 0.05),
+    confidence: Math.min(0.97, 0.7 + deployer.knownRugs * 0.05),
     createdAt: now,
   };
 };
@@ -102,7 +91,7 @@ const ruleHighRiskScore: Rule = ({ snapshot, report }, { thresholds }, now) => {
     type: 'avoid',
     mint: snapshot.mint,
     reason: `Risk score ${report.score}/100 meets the avoid threshold of ${thresholds.riskScoreAvoidAtOrAbove} (tier: ${report.tier})`,
-    confidence: Math.min(0.95, 0.60 + excess / 100),
+    confidence: Math.min(0.95, 0.6 + excess / 100),
     createdAt: now,
   };
 };
@@ -117,7 +106,7 @@ const ruleThinLiquidity: Rule = ({ snapshot }, { thresholds }, now) => {
     type: 'avoid',
     mint: snapshot.mint,
     reason: `Liquidity ${snapshot.liquiditySol.toFixed(2)} SOL is below the minimum ${thresholds.minLiquiditySol} SOL`,
-    confidence: 0.80,
+    confidence: 0.8,
     createdAt: now,
   };
 };
@@ -137,7 +126,7 @@ const ruleMediumRisk: Rule = ({ snapshot, report }, { thresholds }, now) => {
     type: 'watch',
     mint: snapshot.mint,
     reason: `Medium risk score ${report.score}/100${detail} — proceed with caution`,
-    confidence: 0.60,
+    confidence: 0.6,
     createdAt: now,
   };
 };
@@ -165,7 +154,7 @@ const ruleFreshDeployer: Rule = ({ snapshot, deployer }, _opts, now) => {
     type: 'watch',
     mint: snapshot.mint,
     reason: `Deployer ${deployer.wallet.slice(0, 8)}… has only 1 observed launch — no prior track record`,
-    confidence: 0.50,
+    confidence: 0.5,
     createdAt: now,
   };
 };
@@ -179,7 +168,7 @@ const ruleUnknownDeployer: Rule = ({ snapshot, deployer }, _opts, now) => {
     type: 'watch',
     mint: snapshot.mint,
     reason: 'Deployer wallet could not be resolved — no prior history available',
-    confidence: 0.50,
+    confidence: 0.5,
     createdAt: now,
   };
 };
@@ -222,6 +211,66 @@ function hasConfirmedDemand(m: TokenMomentum, minPctM5: number): boolean {
   return m.buysM5 > m.sellsM5;
 }
 
+/** Clamp `x` into [lo, hi]. */
+function clamp(x: number, lo = 0, hi = 1): number {
+  return x < lo ? lo : x > hi ? hi : x;
+}
+
+/**
+ * Buy conviction (0–1) for a token that has ALREADY cleared the {@link ruleLowRiskBuy}
+ * gate — a confluence score that grades *how good* the entry is, so position
+ * sizing can scale with edge (research: size by conviction, never beyond a cap).
+ * Higher = stronger. A weighted blend of independent axes:
+ *  - risk headroom (30%): how far the score sits below the buy ceiling;
+ *  - momentum (30%): 5-min (or 1-h) price change + net buy pressure;
+ *  - liquidity (20%): depth above the buy floor (a deeper pool = a cleaner fill);
+ *  - deployer (10%): a clean repeat track record vs unknown/fresh;
+ *  - social (10%): authentic velocity, when present.
+ * Pure: a function of the same inputs the rules already read.
+ */
+export function buyConviction(input: DecisionInput, thresholds: Thresholds): number {
+  const { snapshot, report, deployer, sentiment, momentum } = input;
+
+  // Risk headroom: score 0 → 1, at the buy ceiling → 0.
+  const ceiling = Math.max(1, thresholds.riskScoreBuyAtOrBelow);
+  const riskHeadroom = clamp((ceiling - report.score) / ceiling);
+
+  // Momentum: change saturates at +20%; buy pressure from the buy/sell split.
+  let momentumScore = 0;
+  if (momentum) {
+    const change = momentum.priceChangePctM5 ?? momentum.priceChangePctH1 ?? 0;
+    const changeScore = clamp(change / 20);
+    const buys = momentum.buysM5 ?? 0;
+    const sells = momentum.sellsM5 ?? 0;
+    const ratio = buys + sells > 0 ? buys / (buys + sells) : 0.5;
+    const pressureScore = clamp((ratio - 0.5) / 0.5);
+    momentumScore = 0.6 * changeScore + 0.4 * pressureScore;
+  }
+
+  // Liquidity depth above the buy floor; saturates at ~3× the floor.
+  const floor = Math.max(1, thresholds.minLiquiditySolForBuy);
+  const liquidityScore =
+    snapshot.liquiditySol === null ? 0 : clamp((snapshot.liquiditySol - floor) / (2 * floor));
+
+  // Deployer: a clean multi-launch record is a positive; unknown/fresh is neutral-low.
+  const deployerScore =
+    deployer && deployer.tokensLaunched > 1 && deployer.knownRugs === 0 ? 1 : deployer ? 0.4 : 0.4;
+
+  // Social: authentic velocity adds, otherwise neutral-zero.
+  const socialScore =
+    sentiment && sentiment.velocity >= 50 ? clamp(sentiment.authenticityScore) : 0;
+
+  const conviction =
+    0.3 * riskHeadroom +
+    0.3 * momentumScore +
+    0.2 * liquidityScore +
+    0.1 * deployerScore +
+    0.1 * socialScore;
+
+  // Never report zero for a token that cleared the buy gate — it IS a buy.
+  return clamp(conviction, 0.1, 1);
+}
+
 /**
  * A genuine entry — not just "not a rug". A buy requires positive conviction on
  * every axis: a comfortably-low score (not merely low tier), real liquidity
@@ -236,7 +285,11 @@ const ruleLowRiskBuy: Rule = (input, { thresholds }, now) => {
   // Comfortably low score, not just inside the low tier.
   if (report.score > thresholds.riskScoreBuyAtOrBelow) return null;
   // No critical/high check failures.
-  if (report.checks.some((c) => c.status === 'fail' && (c.severity === 'critical' || c.severity === 'high'))) {
+  if (
+    report.checks.some(
+      (c) => c.status === 'fail' && (c.severity === 'critical' || c.severity === 'high'),
+    )
+  ) {
     return null;
   }
   // Liquidity must be KNOWN and deep enough for a sane entry.
@@ -260,11 +313,12 @@ const ruleLowRiskBuy: Rule = (input, { thresholds }, now) => {
   if (thresholds.requireBuyCatalyst && catalyst === null) return null;
 
   const note = catalyst !== null ? `; ${catalyst}` : '';
+  const conviction = buyConviction(input, thresholds);
   return {
     type: 'buy',
     mint: snapshot.mint,
-    reason: `Low risk ${report.score}/100, ${snapshot.liquiditySol.toFixed(0)} SOL liquidity${note} — favorable entry`,
-    confidence: 0.65,
+    reason: `Low risk ${report.score}/100, ${snapshot.liquiditySol.toFixed(0)} SOL liquidity${note} — favorable entry (conviction ${conviction.toFixed(2)})`,
+    confidence: conviction,
     createdAt: now,
   };
 };
@@ -282,7 +336,7 @@ const ruleSentimentPositive: Rule = ({ snapshot, sentiment }, _opts, now) => {
     type: 'watch',
     mint: snapshot.mint,
     reason: `${sentiment.subject} social velocity ${sentiment.velocity.toFixed(0)}/hr with ${(sentiment.authenticityScore * 100).toFixed(0)}% authenticity score — genuine community interest`,
-    confidence: Math.min(0.70, 0.45 + sentiment.authenticityScore * 0.35),
+    confidence: Math.min(0.7, 0.45 + sentiment.authenticityScore * 0.35),
     createdAt: now,
   };
 };
@@ -298,7 +352,7 @@ const ruleSentimentSuspicious: Rule = ({ snapshot, sentiment }, _opts, now) => {
     type: 'watch',
     mint: snapshot.mint,
     reason: `${sentiment.subject} has ${sentiment.velocity.toFixed(0)}/hr mentions but only ${(sentiment.authenticityScore * 100).toFixed(0)}% authenticity — possible coordinated activity`,
-    confidence: 0.60,
+    confidence: 0.6,
     createdAt: now,
   };
 };

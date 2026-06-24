@@ -232,7 +232,7 @@ function paperStrategies(): StrategySummary[] {
     out.push({
       key: 'signal',
       label: 'Signal strategy',
-      note: 'Trades the risk/decision engine on fresh launches.',
+      note: 'Trades the risk/decision engine on fresh launches — entries sized by conviction.',
       autoExit: AUTO_EXIT_DESC,
       summary: summarizeSimAccount(signalSession.account()),
     });
@@ -856,6 +856,9 @@ async function initCore(): Promise<void> {
   signalSession = createPaperSession({
     account: signalAccount,
     buySizeSol: config.tradeLimits.maxSolPerTrade,
+    // Size signal-strategy entries by conviction (cap = maxSolPerTrade). The copy
+    // strategy below stays fixed-size — it mirrors a wallet, not our conviction.
+    convictionSizing: true,
     exitPolicy: DEFAULT_PAPER_EXIT,
     db,
   });

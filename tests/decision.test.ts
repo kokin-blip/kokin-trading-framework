@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { evaluate, hasAvoidSignal, topSignals } from '../src/core/decision';
+import { evaluate, hasAvoidSignal, topSignals, buyConviction } from '../src/core/decision';
 import type { DecisionInput, DecisionOptions } from '../src/core/decision';
 import type { TokenSnapshot } from '../src/core/types/token';
 import type { RiskReport, RiskCheck } from '../src/core/types/risk';
@@ -105,7 +105,7 @@ describe('ruleCriticalChecks', () => {
     const avoids = sigs.filter((s) => s.type === 'avoid');
     expect(avoids.length).toBeGreaterThanOrEqual(1);
     expect(avoids.some((s) => s.reason.includes('Label for mint_authority_revoked'))).toBe(true);
-    expect(avoids[0]!.confidence).toBeGreaterThanOrEqual(0.90);
+    expect(avoids[0]!.confidence).toBeGreaterThanOrEqual(0.9);
   });
 
   it('does NOT emit for a critical-severity check that passed', () => {
@@ -115,7 +115,9 @@ describe('ruleCriticalChecks', () => {
       }),
     });
     const sigs = evaluate(input, OPTIONS, NOW);
-    expect(sigs.filter((s) => s.type === 'avoid' && s.reason.includes('critical risk check'))).toHaveLength(0);
+    expect(
+      sigs.filter((s) => s.type === 'avoid' && s.reason.includes('critical risk check')),
+    ).toHaveLength(0);
   });
 
   it('lists all failed critical checks in the reason', () => {
@@ -146,8 +148,16 @@ describe('ruleKnownRugger', () => {
   });
 
   it('confidence scales with rug count', () => {
-    const one = evaluate(makeInput({ deployer: makeDeployer({ tokensLaunched: 2, knownRugs: 1 }) }), OPTIONS, NOW);
-    const three = evaluate(makeInput({ deployer: makeDeployer({ tokensLaunched: 4, knownRugs: 3 }) }), OPTIONS, NOW);
+    const one = evaluate(
+      makeInput({ deployer: makeDeployer({ tokensLaunched: 2, knownRugs: 1 }) }),
+      OPTIONS,
+      NOW,
+    );
+    const three = evaluate(
+      makeInput({ deployer: makeDeployer({ tokensLaunched: 4, knownRugs: 3 }) }),
+      OPTIONS,
+      NOW,
+    );
     const confOne = one.find((s) => s.reason.includes('known rug'))!.confidence;
     const confThree = three.find((s) => s.reason.includes('known rug'))!.confidence;
     expect(confThree).toBeGreaterThan(confOne);
@@ -256,7 +266,9 @@ describe('ruleFreshDeployer', () => {
   it('emits watch for first-ever launch', () => {
     const input = makeInput({ deployer: makeDeployer({ tokensLaunched: 1 }) });
     const sigs = evaluate(input, OPTIONS, NOW);
-    expect(sigs.some((s) => s.type === 'watch' && s.reason.includes('only 1 observed launch'))).toBe(true);
+    expect(
+      sigs.some((s) => s.type === 'watch' && s.reason.includes('only 1 observed launch')),
+    ).toBe(true);
   });
 });
 
@@ -264,7 +276,9 @@ describe('ruleUnknownDeployer', () => {
   it('emits watch when deployer is null', () => {
     const input = makeInput({ deployer: null });
     const sigs = evaluate(input, OPTIONS, NOW);
-    expect(sigs.some((s) => s.type === 'watch' && s.reason.includes('could not be resolved'))).toBe(true);
+    expect(sigs.some((s) => s.type === 'watch' && s.reason.includes('could not be resolved'))).toBe(
+      true,
+    );
   });
 
   it('does NOT emit when deployer is known', () => {
@@ -409,7 +423,14 @@ describe('momentum entry gate', () => {
   };
 
   function momentum(over: Partial<TokenMomentum> = {}): TokenMomentum {
-    return { priceChangePctM5: 10, priceChangePctH1: 25, buysM5: 40, sellsM5: 12, volumeM5Usd: 8000, ...over };
+    return {
+      priceChangePctM5: 10,
+      priceChangePctH1: 25,
+      buysM5: 40,
+      sellsM5: 12,
+      volumeM5Usd: 8000,
+      ...over,
+    };
   }
 
   // A token that clears every conviction gate; only momentum is in question.
@@ -446,12 +467,20 @@ describe('momentum entry gate', () => {
   it('falls back to the 1-hour change when m5 is absent', () => {
     // No 5-min change reported (common just after launch), but up over the hour
     // with net buying → still confirmed demand.
-    const sigs = evaluate(qualified(momentum({ priceChangePctM5: null, priceChangePctH1: 18 })), MOM_OPTIONS, NOW);
+    const sigs = evaluate(
+      qualified(momentum({ priceChangePctM5: null, priceChangePctH1: 18 })),
+      MOM_OPTIONS,
+      NOW,
+    );
     expect(sigs.some((s) => s.type === 'buy')).toBe(true);
   });
 
   it('does NOT buy when both m5 is absent and the 1-hour change is negative', () => {
-    const sigs = evaluate(qualified(momentum({ priceChangePctM5: null, priceChangePctH1: -20 })), MOM_OPTIONS, NOW);
+    const sigs = evaluate(
+      qualified(momentum({ priceChangePctM5: null, priceChangePctH1: -20 })),
+      MOM_OPTIONS,
+      NOW,
+    );
     expect(sigs.some((s) => s.type === 'buy')).toBe(false);
   });
 
@@ -544,5 +573,77 @@ describe('clock injection', () => {
   it('uses provided now value for all createdAt timestamps', () => {
     const sigs = evaluate(makeInput(), OPTIONS, 999_999);
     expect(sigs.every((s) => s.createdAt === 999_999)).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Buy conviction (drives position sizing)
+// ---------------------------------------------------------------------------
+
+describe('buyConviction', () => {
+  const mom = (o: Partial<TokenMomentum> = {}): TokenMomentum => ({
+    priceChangePctM5: 25,
+    priceChangePctH1: 25,
+    buysM5: 80,
+    sellsM5: 20,
+    volumeM5Usd: 10_000,
+    ...o,
+  });
+
+  it('rates a strong entry (low score, deep liquidity, strong momentum, clean deployer) high', () => {
+    const input = makeInput({
+      report: makeReport({ score: 2, tier: 'low' }),
+      snapshot: makeSnapshot({ liquiditySol: 90 }),
+      deployer: makeDeployer({ tokensLaunched: 3, knownRugs: 0 }),
+      momentum: mom(),
+    });
+    expect(buyConviction(input, THRESHOLDS)).toBeGreaterThan(0.7);
+  });
+
+  it('rates a marginal entry (score at the ceiling, thin-ish liquidity, no momentum) near the floor', () => {
+    const input = makeInput({
+      report: makeReport({ score: 15, tier: 'low' }),
+      snapshot: makeSnapshot({ liquiditySol: 31 }),
+      deployer: makeDeployer({ tokensLaunched: 1, knownRugs: 0 }),
+      momentum: null,
+    });
+    const c = buyConviction(input, THRESHOLDS);
+    expect(c).toBeLessThan(0.4);
+    expect(c).toBeGreaterThanOrEqual(0.1); // never zero — it still cleared the buy gate
+  });
+
+  it('is monotonic: a stronger setup outscores a weaker one, and stays within [0.1, 1]', () => {
+    const strong = buyConviction(
+      makeInput({
+        report: makeReport({ score: 2 }),
+        snapshot: makeSnapshot({ liquiditySol: 90 }),
+        momentum: mom(),
+      }),
+      THRESHOLDS,
+    );
+    const weak = buyConviction(
+      makeInput({
+        report: makeReport({ score: 14 }),
+        snapshot: makeSnapshot({ liquiditySol: 31 }),
+        momentum: null,
+      }),
+      THRESHOLDS,
+    );
+    expect(strong).toBeGreaterThan(weak);
+    for (const c of [strong, weak]) {
+      expect(c).toBeGreaterThanOrEqual(0.1);
+      expect(c).toBeLessThanOrEqual(1);
+    }
+  });
+
+  it('the emitted buy signal carries the conviction as its confidence', () => {
+    const input = makeInput({
+      report: makeReport({ score: 5, tier: 'low' }),
+      snapshot: makeSnapshot({ liquiditySol: 80 }),
+      deployer: makeDeployer({ tokensLaunched: 4, knownRugs: 0 }),
+      momentum: mom(),
+    });
+    const buy = evaluate(input, OPTIONS, NOW).find((s) => s.type === 'buy');
+    expect(buy?.confidence).toBeCloseTo(buyConviction(input, THRESHOLDS), 5);
   });
 });

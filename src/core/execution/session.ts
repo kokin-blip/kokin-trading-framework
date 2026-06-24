@@ -48,8 +48,12 @@ export const DEFAULT_PAPER_EXIT: ExitPolicy = {
 export interface PaperSessionOptions {
   /** Initial portfolio — a fresh `createSimAccount` or a resumed `loadSimAccount`. */
   account: SimAccount;
-  /** SOL committed per buy signal. */
+  /** SOL committed per buy signal (the CAP when conviction sizing is on). */
   buySizeSol: number;
+  /** Scale each buy by its conviction (signal confidence), capped at buySizeSol. */
+  convictionSizing?: boolean;
+  /** Smallest fraction of buySizeSol a conviction-sized buy commits (default 0.25). */
+  minBuyFraction?: number;
   /** Fill model; defaults to the engine default. */
   fillModel?: FillModel;
   /** When set, the account is persisted after every change. */
@@ -93,6 +97,8 @@ export function createPaperSession(opts: PaperSessionOptions): PaperSession {
     account: opts.account,
     getMarket: (mint) => markets.get(mint) ?? null,
     buySizeSol: opts.buySizeSol,
+    ...(opts.convictionSizing !== undefined && { convictionSizing: opts.convictionSizing }),
+    ...(opts.minBuyFraction !== undefined && { minBuyFraction: opts.minBuyFraction }),
     ...(opts.fillModel !== undefined && { fillModel: opts.fillModel }),
     ...(opts.db !== undefined && { db: opts.db }),
     ...(opts.now !== undefined && { now: opts.now }),
@@ -127,7 +133,11 @@ export function createPaperSession(opts: PaperSessionOptions): PaperSession {
         active: true,
         createdAt: t,
       };
-      const mark: PositionMark = { avgEntrySol: pos.avgEntrySol, remainingFraction: 1, peakPriceSol: st.peak };
+      const mark: PositionMark = {
+        avgEntrySol: pos.avgEntrySol,
+        remainingFraction: 1,
+        peakPriceSol: st.peak,
+      };
       const ev = evaluateExitPlan(plan, mark, price, st.fired, t);
 
       // Execute each fired action against the CURRENT remaining tokens, in order.
@@ -136,9 +146,18 @@ export function createPaperSession(opts: PaperSessionOptions): PaperSession {
         if (held === undefined) break;
         const heldRaw = BigInt(held.tokenAmount);
         const sellRaw =
-          action.sellFraction >= 1 ? heldRaw : BigInt(Math.floor(Number(heldRaw) * action.sellFraction));
+          action.sellFraction >= 1
+            ? heldRaw
+            : BigInt(Math.floor(Number(heldRaw) * action.sellFraction));
         if (sellRaw <= 0n) continue;
-        trades.push(await adapter.execute({ side: 'sell', mint, amountSol: 0, tokenAmount: sellRaw.toString() }));
+        trades.push(
+          await adapter.execute({
+            side: 'sell',
+            mint,
+            amountSol: 0,
+            tokenAmount: sellRaw.toString(),
+          }),
+        );
       }
       for (const r of ev.firedRungs) st.fired.add(r);
       if (ev.hardStopFired) exitState.delete(mint);
@@ -157,7 +176,11 @@ export function createPaperSession(opts: PaperSessionOptions): PaperSession {
     },
     refreshPrice(mint, priceSol, liquiditySol) {
       const pos = adapter.getAccount().positions.find((p) => p.mint === mint);
-      markets.set(mint, { spotPriceSol: priceSol, liquiditySol, decimals: pos?.decimals ?? decimals });
+      markets.set(mint, {
+        spotPriceSol: priceSol,
+        liquiditySol,
+        decimals: pos?.decimals ?? decimals,
+      });
     },
     runExits,
     account: () => adapter.getAccount(),
