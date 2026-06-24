@@ -35,6 +35,7 @@ function makeMockRpc(mintInfo?: Partial<MintInfo>): RpcClient {
     getMintInfo: vi.fn().mockResolvedValue(makeMintInfo(mintInfo)),
     getTokenHolders: vi.fn().mockResolvedValue([]),
     getMultipleAccounts: vi.fn().mockResolvedValue([]),
+    getTokenAccountOwners: vi.fn().mockResolvedValue([]),
   };
 }
 

@@ -41,8 +41,19 @@ export async function analyze(mint: string, deps: AnalyzeDeps = {}): Promise<Ana
     enricher.fetchMomentum ? enricher.fetchMomentum(mint).catch(() => null) : Promise.resolve(null),
   ]);
 
+  // Resolve the wallets behind the top holders (one batched RPC call) so the
+  // insider-cluster check can see coordinated/sock-puppet distributions. Cheap
+  // here (a single user-initiated analysis); degrades to [] on any failure.
+  const holderOwners =
+    holders.length > 0
+      ? await rpc
+          .getTokenAccountOwners(holders.map((h) => h.address))
+          .catch((): (string | null)[] => [])
+      : [];
+
   const report = assessRisk(snapshot, {
     holders,
+    holderOwners,
     thresholds: {
       holderConcentrationHighPct: config.thresholds.holderConcentrationHighPct,
       minLiquiditySol: config.thresholds.minLiquiditySol,

@@ -5,6 +5,7 @@ import {
   getDefaultAccountState,
   getPermanentDelegate,
   getTransferHook,
+  unpackAccount,
   unpackMint,
   type Mint,
 } from '@solana/spl-token';
@@ -64,6 +65,13 @@ export interface RpcClient {
    * indicate missing accounts.
    */
   getMultipleAccounts(addresses: string[]): Promise<(AccountInfo<Buffer> | null)[]>;
+  /**
+   * Resolve the owner wallet behind each token account, in input order — for
+   * holder-diversity / insider-cluster analysis. One batched fetch (≤100/call);
+   * an entry is `null` when the account is missing or not a decodable token
+   * account. Cheap: a single round-trip for the whole top-holder set.
+   */
+  getTokenAccountOwners(addresses: string[]): Promise<(string | null)[]>;
 }
 
 /** Risky Token-2022 extensions on a mint that can trap or rug holders. */
@@ -133,6 +141,22 @@ export function createRpcClientFromConnection(connection: Connection): RpcClient
         results.push(...batch);
       }
       return results;
+    },
+
+    async getTokenAccountOwners(addresses: string[]): Promise<(string | null)[]> {
+      _rpcCallCount++;
+      if (addresses.length === 0) return [];
+      const pubkeys = addresses.map((a) => new PublicKey(a));
+      const infos = await connection.getMultipleAccountsInfo(pubkeys);
+      return infos.map((info, i) => {
+        if (!info) return null;
+        try {
+          // Decode under the account's actual owning program (token / token-2022).
+          return unpackAccount(pubkeys[i]!, info, info.owner).owner.toBase58();
+        } catch {
+          return null; // not a token account / unexpected layout — skip it
+        }
+      });
     },
   };
 }

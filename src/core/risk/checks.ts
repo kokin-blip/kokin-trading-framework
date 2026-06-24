@@ -14,6 +14,12 @@ export interface RiskInput {
   snapshot: TokenSnapshot;
   /** Largest token accounts (top holders) from the RPC layer; may be empty. */
   holders: TokenHolder[];
+  /**
+   * Owner wallet behind each holder in {@link holders}, same order — for the
+   * insider-cluster check. Empty/absent when not resolved (e.g. the live feed
+   * skips the extra RPC); the check then degrades to `unknown`.
+   */
+  holderOwners?: (string | null)[];
   thresholds: RiskThresholds;
   /** Addresses excluded from concentration (LP/pool/curve, known programs). */
   excludeAddresses: string[];
@@ -98,6 +104,91 @@ export function checkHolderConcentration(input: RiskInput): RiskCheck {
     status,
     severity,
     detail: `Top 10 holders hold ${pct.toFixed(2)}% of supply (high ≥ ${highAt}%).`,
+  };
+}
+
+/**
+ * Holder-diversity / insider-cluster check. Looks past per-account balances to
+ * the wallets *behind* the top holders: a token where the top accounts collapse
+ * to a handful of owners — or where one wallet holds via several accounts — is a
+ * coordinated/insider distribution (the sock-puppet pattern rug detectors flag),
+ * even when the headline top-10 percentage looks unremarkable. Needs owner data
+ * ({@link RiskInput.holderOwners}); without it the check is `unknown` and weighs
+ * nothing. Known LP/pool/excluded addresses are dropped so real AMMs don't trip it.
+ */
+export function checkInsiderCluster(input: RiskInput): RiskCheck {
+  const id = 'insider_cluster';
+  const label = 'Holder diversity (insiders)';
+  const severity = 'high';
+  const owners = input.holderOwners ?? [];
+
+  if (owners.length === 0) {
+    return { id, label, status: 'unknown', severity, detail: 'Holder owner data unavailable.' };
+  }
+
+  const supply = toBigInt(input.snapshot.totalSupply);
+  const excluded = new Set<string>([...ALWAYS_EXCLUDED, ...input.excludeAddresses]);
+  // Pair each top holder with its owner, dropping LP/excluded accounts & owners.
+  const considered = input.holders
+    .map((h, i) => ({ account: h.address, amount: toBigInt(h.amount), owner: owners[i] ?? null }))
+    .filter((x) => x.owner !== null && !excluded.has(x.account) && !excluded.has(x.owner))
+    .slice(0, 10);
+
+  if (considered.length < 4) {
+    return {
+      id,
+      label,
+      status: 'unknown',
+      severity,
+      detail: 'Too few resolved holders to assess diversity.',
+    };
+  }
+
+  // Roll the top accounts up to distinct owner wallets.
+  const byOwner = new Map<string, { amount: bigint; accounts: number }>();
+  for (const x of considered) {
+    const cur = byOwner.get(x.owner as string) ?? { amount: 0n, accounts: 0 };
+    byOwner.set(x.owner as string, { amount: cur.amount + x.amount, accounts: cur.accounts + 1 });
+  }
+  const distinct = byOwner.size;
+  const accounts = considered.length;
+
+  // Largest single owner's combined share, and whether it spans multiple accounts.
+  let top = { owner: '', amount: 0n, accounts: 0 };
+  for (const [owner, v] of byOwner) {
+    if (v.amount > top.amount) top = { owner, amount: v.amount, accounts: v.accounts };
+  }
+  const topPct = supply > 0n ? Number((top.amount * 10000n) / supply) / 100 : 0;
+  const highAt = input.thresholds.holderConcentrationHighPct;
+
+  // Hidden whale: one wallet controls a high combined share across ≥2 accounts.
+  if (top.accounts >= 2 && topPct >= highAt) {
+    return {
+      id,
+      label,
+      status: 'fail',
+      severity,
+      detail: `One wallet holds ${topPct.toFixed(1)}% of supply across ${top.accounts} of the top accounts — hidden concentration.`,
+    };
+  }
+
+  // Coordinated distribution: the top accounts trace back to very few wallets.
+  if (distinct <= Math.ceil(accounts / 2)) {
+    return {
+      id,
+      label,
+      status: 'warn',
+      severity,
+      detail: `Top ${accounts} holders trace to only ${distinct} wallet${distinct === 1 ? '' : 's'} — looks coordinated/insider.`,
+    };
+  }
+
+  return {
+    id,
+    label,
+    status: 'pass',
+    severity,
+    detail: `Top ${accounts} holders are ${distinct} distinct wallets — no obvious clustering.`,
   };
 }
 

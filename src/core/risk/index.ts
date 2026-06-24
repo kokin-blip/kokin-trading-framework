@@ -4,6 +4,7 @@ import type { Cache } from '../cache';
 import {
   checkFreezeAuthority,
   checkHolderConcentration,
+  checkInsiderCluster,
   checkLiquidityDepth,
   checkMintAuthority,
   checkToken2022Extensions,
@@ -23,6 +24,8 @@ export type { RugCheckClient, RugCheckOptions } from './providers/rugcheck';
 export interface AssessRiskOptions {
   /** Top holders from the RPC layer; empty if unavailable. */
   holders?: TokenHolder[];
+  /** Owner wallet per holder (same order) for the insider-cluster check; optional. */
+  holderOwners?: (string | null)[];
   /** Risk thresholds (from config). Defaults to a 35% high-concentration line. */
   thresholds?: RiskThresholds;
   /** Addresses excluded from concentration (LP/pool/curve). */
@@ -44,6 +47,7 @@ export function assessRisk(snapshot: TokenSnapshot, options: AssessRiskOptions =
   const input: RiskInput = {
     snapshot,
     holders: options.holders ?? [],
+    holderOwners: options.holderOwners ?? [],
     thresholds: options.thresholds ?? DEFAULT_THRESHOLDS,
     excludeAddresses: options.excludeAddresses ?? [],
   };
@@ -52,6 +56,7 @@ export function assessRisk(snapshot: TokenSnapshot, options: AssessRiskOptions =
     checkMintAuthority(input),
     checkFreezeAuthority(input),
     checkHolderConcentration(input),
+    checkInsiderCluster(input),
     checkToken2022Extensions(input),
     checkLiquidityDepth(input),
     ...(options.rugCheck ? rugCheckToChecks(options.rugCheck) : []),
