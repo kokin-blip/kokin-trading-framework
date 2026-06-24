@@ -12,6 +12,7 @@ export {
   type CoinSearchResult,
 } from './prices';
 export { fetchFearGreed, classify, FNG_HOST, type FearGreed } from './feargreed';
+export { fetchUnlock, unlockSlug, UNLOCKS_HOST, type TokenUnlock } from './unlocks';
 export {
   fetchCoinbaseSpot,
   fetchCoinbaseDailyCloses,

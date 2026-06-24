@@ -12,6 +12,7 @@ import type {
   CoinKind,
   CoinSearchResult,
   FearGreed,
+  TokenUnlock,
 } from '../core/market';
 import type { FeedStatus } from '../core/ingestion/websocket';
 import type { TokenHistoryPoint } from '../core/storage';
@@ -33,6 +34,7 @@ export type {
   CoinKind,
   CoinSearchResult,
   FearGreed,
+  TokenUnlock,
 };
 
 /** The coin-selection state for the picker: the full catalog + the chosen set. */
@@ -66,6 +68,8 @@ export interface LongTermSignal {
   spark: number[];
   /** 1-year strategy backtest vs buy-and-hold, or null without enough history. */
   backtest: LongTermBacktest | null;
+  /** Next vesting unlock (supply overhang), or null when none/not tracked. */
+  unlock: TokenUnlock | null;
   /** Unix ms the signals were computed. */
   asOf: number;
 }

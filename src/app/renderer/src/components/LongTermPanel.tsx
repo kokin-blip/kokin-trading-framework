@@ -191,8 +191,65 @@ function SignalCard({ s }: { s: LongTermSignal }) {
         </span>
       </div>
 
+      {s.unlock && <UnlockFlag u={s.unlock} symbol={s.symbol} />}
+
       {s.backtest && <Backtest bt={s.backtest} />}
     </motion.div>
+  );
+}
+
+/** Compact tokens formatter, e.g. 58_598_571 → "58.6M". */
+function fmtTokens(n: number): string {
+  if (n >= 1e9) return `${(n / 1e9).toFixed(1)}B`;
+  if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`;
+  if (n >= 1e3) return `${(n / 1e3).toFixed(1)}K`;
+  return `${Math.round(n)}`;
+}
+
+/** Supply-overhang flag: the next vesting unlock for this coin. */
+function UnlockFlag({ u, symbol }: { u: NonNullable<LongTermSignal['unlock']>; symbol: string }) {
+  const days = Math.max(0, Math.round((u.date - Date.now()) / 86_400_000));
+  const when = days === 0 ? 'today' : days === 1 ? 'in 1 day' : `in ${days} days`;
+  // Big unlocks (≥1% of supply) are the ones worth a sharper color.
+  const heavy = u.pctSupply !== null && u.pctSupply >= 1;
+  const color = heavy ? '#fbbf24' : 'var(--text-muted)';
+  const size =
+    u.pctSupply !== null
+      ? `~${u.pctSupply.toFixed(u.pctSupply < 1 ? 2 : 1)}% of supply`
+      : `${fmtTokens(u.amountTokens)} ${symbol}`;
+  return (
+    <div
+      title={`Next vesting unlock: ${fmtTokens(u.amountTokens)} ${symbol} on ${new Date(u.date).toLocaleDateString()}. Large unlocks add sell pressure.`}
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: '0.4rem',
+        fontSize: '0.66rem',
+        color,
+        background: heavy ? 'rgba(251,191,36,0.08)' : 'var(--surface-2)',
+        border: `1px solid ${heavy ? 'rgba(251,191,36,0.25)' : 'var(--border)'}`,
+        borderRadius: '0.45rem',
+        padding: '0.3rem 0.5rem',
+      }}
+    >
+      <svg
+        width="12"
+        height="12"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        style={{ flexShrink: 0 }}
+      >
+        <rect x="3" y="11" width="18" height="10" rx="2" />
+        <path d="M7 11V7a5 5 0 0 1 9.9-1" />
+      </svg>
+      <span>
+        Unlocks <strong>{size}</strong> {when}
+      </span>
+    </div>
   );
 }
 

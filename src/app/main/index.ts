@@ -30,6 +30,7 @@ import {
   fetchFearGreed,
   fetchCoinbaseSpot,
   fetchCoinbaseDailyCloses,
+  fetchUnlock,
   evaluateLongTerm,
   backtestLongTerm,
   DEFAULT_LONG_TERM_PARAMS,
@@ -38,10 +39,12 @@ import {
   COINGECKO_HOST,
   COINBASE_HOST,
   FNG_HOST,
+  UNLOCKS_HOST,
   type MajorCoin,
   type CoinMeta,
   type CoinSearchResult,
   type FearGreed,
+  type TokenUnlock,
 } from '../../core/market';
 import type { LongTermSignal, LongTermSim } from '../ipc-types';
 import {
@@ -443,9 +446,10 @@ async function handleCopyTrade(event: WalletTradeEvent): Promise<void> {
 let rateRegistry: RateLimiterRegistry | null = null;
 /** Cumulative DexScreener requests this session (the limiter doesn't total). */
 let dexCallCount = 0;
-/** Cumulative Coinbase + Fear&Greed requests this session (limiters don't total). */
+/** Cumulative Coinbase + Fear&Greed + unlock requests this session. */
 let coinbaseCallCount = 0;
 let fngCallCount = 0;
+let unlockCallCount = 0;
 
 const DEXSCREENER_HOST = 'api.dexscreener.com';
 /** Mirrors the registry's default budget for DexScreener (300 req / 5 min). */
@@ -457,6 +461,8 @@ let marketHttp: HttpClient | null = null;
 let coinbaseHttp: HttpClient | null = null;
 /** Free, keyless alternative.me client for the Fear & Greed Index. */
 let fngHttp: HttpClient | null = null;
+/** Free, keyless DefiLlama emissions client for token-unlock schedules. */
+let unlockHttp: HttpClient | null = null;
 /** Last good blue-chip prices + when fetched — served within the TTL and as a
  * fallback when CoinGecko is briefly unreachable (so the ticker never blanks). */
 let marketCache: { coins: MajorCoin[]; at: number } | null = null;
@@ -551,6 +557,21 @@ async function getFearGreed(): Promise<FearGreed | null> {
   return fearGreedCache?.value ?? null;
 }
 
+/** Next-unlock per coin, cached 6h (vesting schedules barely move). `null` value
+ * = checked, no upcoming unlock — cached too, so we don't refetch every signal. */
+const unlockCache = new Map<string, { value: TokenUnlock | null; at: number }>();
+const UNLOCK_TTL_MS = 6 * 60 * 60 * 1000;
+
+/** Cached next-unlock for one coin; fetches (and caches) past the TTL. */
+async function getUnlockCached(coin: CoinMeta): Promise<TokenUnlock | null> {
+  const c = unlockCache.get(coin.id);
+  if (c && Date.now() - c.at < UNLOCK_TTL_MS) return c.value;
+  if (!unlockHttp) return c?.value ?? null;
+  const value = await fetchUnlock(unlockHttp, coin);
+  unlockCache.set(coin.id, { value, at: Date.now() });
+  return value;
+}
+
 /** Full daily-close history per coin, cached an hour — shared by signals + sim. */
 const closesCache = new Map<string, { closes: number[]; at: number }>();
 
@@ -609,6 +630,7 @@ async function getLongTermSignals(): Promise<LongTermSignal[]> {
     if (closes.length === 0) continue;
     const a = evaluateLongTerm(closes);
     const live = byId.get(coin.id);
+    const unlock = await getUnlockCached(coin); // cached 6h; cheap after first pass
     signals.push({
       id: coin.id,
       symbol: coin.symbol,
@@ -622,6 +644,7 @@ async function getLongTermSignals(): Promise<LongTermSignal[]> {
       bull: a.bull,
       spark: closes.slice(-60),
       backtest: backtestLongTerm(closes),
+      unlock,
       asOf: now,
     });
   }
@@ -713,6 +736,18 @@ function collectApiStatus(): ApiStatus {
     window: 'session',
     sessionCount: fngCallCount,
     active: fngCallCount > 0,
+  });
+
+  // DefiLlama emissions — keyless token-unlock schedules for the majors.
+  budgets.push({
+    id: 'unlocks',
+    label: 'Token Unlocks',
+    note: 'Vesting schedules (DefiLlama)',
+    remaining: unlockCallCount,
+    capacity: null,
+    window: 'session',
+    sessionCount: unlockCallCount,
+    active: unlockCallCount > 0,
   });
 
   // LunarCrush — metered by the provider's own rate-limit headers, captured on
@@ -869,6 +904,13 @@ async function initCore(): Promise<void> {
     getJson<T>(url: string) {
       fngCallCount++;
       return fngBase.getJson<T>(url);
+    },
+  };
+  const unlockBase = createFullHttpClient({ rateLimiter: rateRegistry.forDomain(UNLOCKS_HOST) });
+  unlockHttp = {
+    getJson<T>(url: string) {
+      unlockCallCount++;
+      return unlockBase.getJson<T>(url);
     },
   };
 
