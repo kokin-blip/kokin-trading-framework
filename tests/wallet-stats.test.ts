@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { computeWalletStats, rankWallets } from '../src/core/wallets';
+import { computeWalletStats, rankWallets, copyDecision } from '../src/core/wallets';
+import type { WalletPerformance } from '../src/core/wallets';
 import type { WalletHit } from '../src/core/types/wallet';
 
 const A = 'Wa11etAAAA1111111111111111111111111111111111';
@@ -57,7 +58,9 @@ describe('computeWalletStats', () => {
   });
 
   it('does not score a sell of a mint it never saw bought', () => {
-    const s = computeWalletStats(A, 'Whale A', [hit({ side: 'sell', mint: MINT2, amountSol: 5, tokenAmount: 500 })]);
+    const s = computeWalletStats(A, 'Whale A', [
+      hit({ side: 'sell', mint: MINT2, amountSol: 5, tokenAmount: 500 }),
+    ]);
     expect(s.sellCount).toBe(1);
     expect(s.closedSells).toBe(0); // no basis → activity, not a round-trip
     expect(s.realizedPnlSol).toBe(0);
@@ -96,5 +99,50 @@ describe('rankWallets', () => {
     expect(ranked[0]?.realizedPnlSol).toBeCloseTo(4, 9);
     expect(ranked[1]?.closedSells).toBe(0); // untraded wallet still represented, ranked above the loser
     expect(ranked[2]?.realizedPnlSol).toBeCloseTo(-1, 9);
+  });
+});
+
+describe('copyDecision', () => {
+  function perf(over: Partial<WalletPerformance>): WalletPerformance {
+    return {
+      address: A,
+      label: 'Whale',
+      realizedPnlSol: 0,
+      closedSells: 0,
+      wins: 0,
+      winRate: 0,
+      buyCount: 0,
+      sellCount: 0,
+      openPositions: 0,
+      investedSol: 0,
+      lastTradeAt: null,
+      ...over,
+    };
+  }
+
+  it('probes an unproven wallet (too few round-trips) at a small size', () => {
+    const d = copyDecision(perf({ closedSells: 1, winRate: 1, realizedPnlSol: 2 }));
+    expect(d.copy).toBe(true);
+    expect(d.conviction).toBeCloseTo(0.25, 5);
+    expect(d.note).toMatch(/unproven/i);
+  });
+
+  it('skips a proven loser (enough sample, net-negative or low win rate)', () => {
+    expect(copyDecision(perf({ closedSells: 6, winRate: 0.5, realizedPnlSol: -3 })).copy).toBe(
+      false,
+    );
+    expect(copyDecision(perf({ closedSells: 6, winRate: 0.2, realizedPnlSol: 1 })).copy).toBe(
+      false,
+    );
+  });
+
+  it('copies a proven winner, sizing up with win rate and realized P&L', () => {
+    const ok = copyDecision(perf({ closedSells: 8, winRate: 0.6, realizedPnlSol: 2 }));
+    const great = copyDecision(perf({ closedSells: 20, winRate: 0.9, realizedPnlSol: 12 }));
+    expect(ok.copy).toBe(true);
+    expect(great.copy).toBe(true);
+    expect(great.conviction).toBeGreaterThan(ok.conviction);
+    expect(great.conviction).toBeLessThanOrEqual(1);
+    expect(ok.conviction).toBeGreaterThanOrEqual(0.1);
   });
 });

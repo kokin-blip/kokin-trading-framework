@@ -21,7 +21,7 @@ import {
 import { createPaperSession, DEFAULT_PAPER_EXIT, type PaperSession } from '../../core/execution';
 import { createSimAccount, summarizeSimAccount, closedTrades } from '../../core/simulation';
 import type { ClosedTrade } from '../../core/types/simulation';
-import { CURATED_WALLETS, rankWallets } from '../../core/wallets';
+import { CURATED_WALLETS, rankWallets, computeWalletStats, copyDecision } from '../../core/wallets';
 import { getDeployerLeaderboard } from '../../core/deployer';
 import {
   fetchMajorCoins,
@@ -241,7 +241,7 @@ function paperStrategies(): StrategySummary[] {
     out.push({
       key: 'copy',
       label: 'Copy smart money',
-      note: 'Mirrors low-risk buys/sells from your tracked wallets.',
+      note: 'Mirrors proven wallets — sized by track record, losers filtered.',
       autoExit: AUTO_EXIT_DESC,
       summary: summarizeSimAccount(copySession.account()),
     });
@@ -422,14 +422,31 @@ async function handleCopyTrade(event: WalletTradeEvent): Promise<void> {
     const { snapshot, report } = await analyze(mint);
     if (side === 'buy' && (report.tier === 'high' || report.tier === 'critical')) return;
     const who = `${event.address.slice(0, 4)}…${event.address.slice(-4)}`;
+
+    // Selectivity: only mirror a BUY from a wallet whose track record earns it,
+    // and size the copy by that record. Sells always exit (defensive, score-free).
+    let confidence = 0.7;
+    let copyNote = '';
+    if (side === 'buy' && db) {
+      const label = trackedWallets.get(event.address)?.label ?? who;
+      const perf = computeWalletStats(event.address, label, getAllWalletHits(db));
+      const decision = copyDecision(perf);
+      if (!decision.copy) {
+        console.log(`[copy-skip] ${who}: ${decision.note}`);
+        return;
+      }
+      confidence = decision.conviction;
+      copyNote = ` — ${decision.note}`;
+    }
+
     const sig: Signal = {
       type: side === 'buy' ? 'buy' : 'sell',
       mint,
       reason:
         side === 'buy'
-          ? `Copy: tracked wallet ${who} bought (${report.tier} risk)`
+          ? `Copy: tracked wallet ${who} bought (${report.tier} risk)${copyNote}`
           : `Copy exit: tracked wallet ${who} sold`,
-      confidence: 0.7,
+      confidence,
       createdAt: Date.now(),
     };
     await copySession.handleScore(snapshot, [sig]);
@@ -878,6 +895,9 @@ async function initCore(): Promise<void> {
   copySession = createPaperSession({
     account: copyAccount,
     buySizeSol: config.tradeLimits.maxSolPerTrade,
+    // Size each mirrored buy by the source wallet's track record (copyDecision
+    // sets the buy signal's conviction); proven losers are filtered out upstream.
+    convictionSizing: true,
     exitPolicy: DEFAULT_PAPER_EXIT,
     db,
   });

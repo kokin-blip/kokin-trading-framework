@@ -53,6 +53,61 @@ interface OpenPosition {
 
 const EPS = 1e-12;
 
+function clamp01(x: number): number {
+  return x < 0 ? 0 : x > 1 ? 1 : x;
+}
+
+/** Minimum scored round-trips before a wallet counts as "proven" either way. */
+export const COPY_MIN_SAMPLE = 3;
+
+/** Whether (and how big) to mirror a tracked wallet's buy — the selectivity call. */
+export interface CopyDecision {
+  /** Mirror this wallet's BUY? (Sells are always honoured to exit a held copy.) */
+  copy: boolean;
+  /** 0.1–1 size conviction for the copy buy, consumed by conviction sizing. */
+  conviction: number;
+  /** Human note for the signal reason. */
+  note: string;
+}
+
+/**
+ * Decide whether to copy a tracked wallet's buy, from its realized track record
+ * (research: the copy edge goes to systematic wallet selection — most copiers
+ * lose by mirroring unproven or losing wallets):
+ *  - too few scored round-trips → mirror at a small *probe* size (we don't know yet);
+ *  - enough sample but a losing record (net-negative P&L or < 40% win) → SKIP;
+ *  - a proven winner → mirror, sized up by win-rate + realized P&L.
+ * Pure: a function of the wallet's {@link WalletPerformance} only.
+ */
+export function copyDecision(perf: WalletPerformance): CopyDecision {
+  const { closedSells, winRate, realizedPnlSol } = perf;
+
+  if (closedSells < COPY_MIN_SAMPLE) {
+    return {
+      copy: true,
+      conviction: 0.25,
+      note: `unproven (${closedSells} round-trips) — probe size`,
+    };
+  }
+  if (realizedPnlSol <= 0 || winRate < 0.4) {
+    return {
+      copy: false,
+      conviction: 0,
+      note: `losing record (${Math.round(winRate * 100)}% win, ${realizedPnlSol.toFixed(2)} SOL over ${closedSells})`,
+    };
+  }
+  // Proven winner — size by quality: win rate (0.4→0.9 maps 0→1) + a saturating
+  // realized-P&L score (caps at +10 SOL), floored so a winner always commits.
+  const winScore = clamp01((winRate - 0.4) / 0.5);
+  const pnlScore = clamp01(realizedPnlSol / 10);
+  const conviction = clamp01(0.4 + 0.4 * winScore + 0.2 * pnlScore);
+  return {
+    copy: true,
+    conviction: Math.max(conviction, 0.1),
+    note: `proven: ${Math.round(winRate * 100)}% win over ${closedSells}, +${realizedPnlSol.toFixed(2)} SOL`,
+  };
+}
+
 function emptyPerformance(address: string, label: string): WalletPerformance {
   return {
     address,
@@ -74,7 +129,11 @@ function emptyPerformance(address: string, label: string): WalletPerformance {
  * may include other wallets' hits — only those matching `address` are used, and
  * they're sorted chronologically internally so netting is correct.
  */
-export function computeWalletStats(address: string, label: string, hits: WalletHit[]): WalletPerformance {
+export function computeWalletStats(
+  address: string,
+  label: string,
+  hits: WalletHit[],
+): WalletPerformance {
   const mine = hits.filter((h) => h.address === address).sort((a, b) => a.at - b.at);
   const perf = emptyPerformance(address, label);
   const positions = new Map<string, OpenPosition>();
