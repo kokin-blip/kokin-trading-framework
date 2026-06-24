@@ -124,50 +124,62 @@ describe('createPaperSession exit policy (A3)', () => {
   it('does nothing while no exit threshold is reached', async () => {
     const s = exitSession();
     await s.handleScore(snapshot({ priceSol: 0.001 }), [signal('buy')]);
-    await s.handleScore(snapshot({ priceSol: 0.0012 }), []); // +20%, below the 2× rung
+    await s.handleScore(snapshot({ priceSol: 0.0012 }), []); // +20%, below the lowest (1.5×) rung
     const trades = await s.runExits();
     expect(trades).toHaveLength(0);
     expect(s.account().positions).toHaveLength(1);
   });
 
-  it('takes partial profit at 2× and does not refire the same rung', async () => {
+  it('takes partial profit at the first (+50%) rung and does not refire it', async () => {
     const s = exitSession();
     await s.handleScore(snapshot({ priceSol: 0.001 }), [signal('buy')]);
     const openTokens = Number(s.account().positions[0]?.tokenAmount);
 
-    await s.handleScore(snapshot({ priceSol: 0.0025 }), []); // > 2× entry
+    await s.handleScore(snapshot({ priceSol: 0.0016 }), []); // > 1.5× entry
     const first = await s.runExits();
     expect(first).toHaveLength(1);
     expect(first[0]?.side).toBe('sell');
     const remaining = Number(s.account().positions[0]?.tokenAmount);
-    expect(remaining).toBeGreaterThan(0); // only half sold
+    expect(remaining).toBeGreaterThan(0); // only 25% sold
     expect(remaining).toBeLessThan(openTokens);
 
-    // Same price again → the 2× rung is spent, nothing new fires.
+    // Same price again → the 1.5× rung is spent, nothing new fires.
     const second = await s.runExits();
     expect(second).toHaveLength(0);
   });
 
-  it('closes the rest at 4× via the final take-profit rung', async () => {
+  it('exits the remaining position through the upper take-profit rungs', async () => {
     const s = exitSession();
     await s.handleScore(snapshot({ priceSol: 0.001 }), [signal('buy')]);
-    await s.handleScore(snapshot({ priceSol: 0.0025 }), []);
-    await s.runExits(); // 2× → sell half
-    await s.handleScore(snapshot({ priceSol: 0.005 }), []); // > 4× entry
+    await s.handleScore(snapshot({ priceSol: 0.0016 }), []); // +60%
+    await s.runExits(); // 1.5× → trim 25%
+    await s.handleScore(snapshot({ priceSol: 0.009 }), []); // > 8× entry
     const trades = await s.runExits();
-    expect(trades).toHaveLength(1);
-    expect(s.account().positions).toHaveLength(0); // fully exited
+    expect(trades.length).toBeGreaterThan(0);
+    expect(s.account().positions).toHaveLength(0); // 2.5× / 4× / 8× rungs close it out
     expect(s.account().realizedPnlSol).toBeGreaterThan(0);
   });
 
   it('hard-stops the full position on a deep drawdown', async () => {
     const s = exitSession();
     await s.handleScore(snapshot({ priceSol: 0.001 }), [signal('buy')]);
-    await s.handleScore(snapshot({ priceSol: 0.0003 }), []); // ~−70%, past the −60% hard stop
+    await s.handleScore(snapshot({ priceSol: 0.0003 }), []); // ~−70%, past the −55% hard stop
     const trades = await s.runExits();
     expect(trades).toHaveLength(1);
     expect(s.account().positions).toHaveLength(0);
     expect(s.account().realizedPnlSol).toBeLessThan(0);
+  });
+
+  it('cuts a stagnant position once the max-hold window passes', async () => {
+    const s = exitSession();
+    await s.handleScore(snapshot({ priceSol: 0.001 }), [signal('buy')]);
+    await s.runExits(1000); // seeds openedAt; nothing fires (flat price, within window)
+    expect(s.account().positions).toHaveLength(1);
+    // Advance past the 24h max hold → the position is cut regardless of price.
+    const trades = await s.runExits(1000 + 24 * 60 * 60 * 1000 + 1);
+    expect(trades).toHaveLength(1);
+    expect(trades[0]?.side).toBe('sell');
+    expect(s.account().positions).toHaveLength(0);
   });
 
   it('is a no-op when no exit policy is armed', async () => {
@@ -183,7 +195,7 @@ describe('createPaperSession exit policy (A3)', () => {
     const s = exitSession();
     await s.handleScore(snapshot({ priceSol: 0.001 }), [signal('buy')]);
     // No second handleScore — push the price via the re-pricing seam instead.
-    s.refreshPrice(MINT, 0.0025, 1000); // > 2× entry
+    s.refreshPrice(MINT, 0.0016, 1000); // > 1.5× entry
     const trades = await s.runExits();
     expect(trades).toHaveLength(1);
     expect(trades[0]?.side).toBe('sell');

@@ -115,7 +115,9 @@ describe('computeFill — sell', () => {
 
 describe('computeFill — degrade safe', () => {
   it('fails (does not throw) with no price', () => {
-    expect(computeFill(buy(), market({ spotPriceSol: 0, fillPriceSol: 0 }), FRICTIONLESS).status).toBe('failed');
+    expect(
+      computeFill(buy(), market({ spotPriceSol: 0, fillPriceSol: 0 }), FRICTIONLESS).status,
+    ).toBe('failed');
   });
 
   it('fails (does not throw) with zero liquidity', () => {
@@ -131,5 +133,30 @@ describe('computeFill — degrade safe', () => {
     const r = computeFill(buy({ amountSol: 1 }), market());
     expect(DEFAULT_FILL_MODEL.commissionPct).toBe(0.25);
     expect(r.feeSol).toBeGreaterThan(0);
+  });
+});
+
+// Regression guard for the #5 audit finding: slippage is SIZE- and LIQUIDITY-
+// dependent (constant-product impact), never a fixed haircut. This is the property
+// that keeps paper P&L honest on thin pump.fun pools (the dogwifhat-slippage case).
+describe('computeFill — slippage scales with size and liquidity', () => {
+  it('a bigger buy suffers more price impact than a smaller one', () => {
+    const small = computeFill(buy({ amountSol: 1 }), market(), FRICTIONLESS);
+    const big = computeFill(buy({ amountSol: 10 }), market(), FRICTIONLESS);
+    expect(big.priceImpactPct).toBeGreaterThan(small.priceImpactPct);
+    // dx/x is linear: 10 SOL on a 100-SOL pool ≈ 10× the impact of 1 SOL.
+    expect(big.priceImpactPct).toBeCloseTo(small.priceImpactPct * 10, 4);
+  });
+
+  it('the same order impacts a thinner pool more', () => {
+    const deep = computeFill(buy({ amountSol: 5 }), market({ liquiditySol: 100 }), FRICTIONLESS);
+    const thin = computeFill(buy({ amountSol: 5 }), market({ liquiditySol: 20 }), FRICTIONLESS);
+    expect(thin.priceImpactPct).toBeGreaterThan(deep.priceImpactPct);
+  });
+
+  it('a bigger sell suffers more price impact than a smaller one', () => {
+    const small = computeFill(sell({ tokenAmount: '1000000000' }), market(), FRICTIONLESS); // 1000 tokens
+    const big = computeFill(sell({ tokenAmount: '10000000000' }), market(), FRICTIONLESS); // 10000 tokens
+    expect(big.priceImpactPct).toBeGreaterThan(small.priceImpactPct);
   });
 });

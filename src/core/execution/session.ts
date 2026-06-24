@@ -28,21 +28,34 @@ export interface ExitPolicy {
   rungs: ExitRung[];
   /** Hard stop-loss as a %-move (negative, e.g. -60), or null for none. */
   hardStopLossSol: number | null;
+  /** Max time to hold a position before cutting it, in ms; null disables the time stop. */
+  maxHoldMs: number | null;
 }
 
 /**
- * A sensible default exit ladder for paper memecoin positions: take half off at
- * 2×, the rest at 4×, bail on a 30% fade from the peak, and hard-stop a −60%
- * drawdown. Disciplined exits are where most realized edge actually comes from
- * (BUILD_PLAN A3); tune per strategy later.
+ * Default exit ladder for paper memecoin positions — disciplined exits are where
+ * most realized edge actually comes from (BUILD_PLAN A3; the research is blunt
+ * that ladders + trailing + time stops beat a single target). It de-risks early
+ * and lets winners run:
+ *  - +50% → take 25% off (lock the cost basis fast);
+ *  - 2.5× → a third of what's left;
+ *  - 4×   → half of what's left;
+ *  - 8×   → close the moon-bag;
+ *  - a 35% fade from the peak exits the rest (memecoins whip — a tight trail clips
+ *    too early), and a −55% move hard-stops the whole position;
+ *  - a 24-hour max hold cuts stagnant bags (most pump.fun tokens that haven't run
+ *    in a day are dead weight). Tune per strategy later.
  */
 export const DEFAULT_PAPER_EXIT: ExitPolicy = {
   rungs: [
-    { trigger: 'take_profit', threshold: 2, sellFraction: 0.5 },
-    { trigger: 'take_profit', threshold: 4, sellFraction: 1 },
-    { trigger: 'trailing_stop', threshold: 0.3, sellFraction: 1 },
+    { trigger: 'take_profit', threshold: 1.5, sellFraction: 0.25 },
+    { trigger: 'take_profit', threshold: 2.5, sellFraction: 0.33 },
+    { trigger: 'take_profit', threshold: 4, sellFraction: 0.5 },
+    { trigger: 'take_profit', threshold: 8, sellFraction: 1 },
+    { trigger: 'trailing_stop', threshold: 0.35, sellFraction: 1 },
   ],
-  hardStopLossSol: -60,
+  hardStopLossSol: -55,
+  maxHoldMs: 24 * 60 * 60 * 1000,
 };
 
 export interface PaperSessionOptions {
@@ -107,7 +120,7 @@ export function createPaperSession(opts: PaperSessionOptions): PaperSession {
 
   const exitPolicy = opts.exitPolicy;
   /** Per-mint exit bookkeeping the evaluator expects the caller to own. */
-  const exitState = new Map<string, { peak: number; fired: Set<number> }>();
+  const exitState = new Map<string, { peak: number; fired: Set<number>; openedAt: number }>();
 
   async function runExits(t = now()): Promise<Trade[]> {
     if (!exitPolicy) return [];
@@ -122,9 +135,26 @@ export function createPaperSession(opts: PaperSessionOptions): PaperSession {
       const pos = adapter.getAccount().positions.find((p) => p.mint === mint);
       if (pos === undefined) continue;
 
-      const st = exitState.get(mint) ?? { peak: price, fired: new Set<number>() };
+      const st = exitState.get(mint) ?? { peak: price, fired: new Set<number>(), openedAt: t };
       if (price > st.peak) st.peak = price;
       exitState.set(mint, st);
+
+      // Time stop: cut a position held past the max-hold window (stagnant bag).
+      if (exitPolicy.maxHoldMs !== null && t - st.openedAt >= exitPolicy.maxHoldMs) {
+        const held = adapter.getAccount().positions.find((p) => p.mint === mint);
+        if (held !== undefined) {
+          trades.push(
+            await adapter.execute({
+              side: 'sell',
+              mint,
+              amountSol: 0,
+              tokenAmount: held.tokenAmount,
+            }),
+          );
+          exitState.delete(mint);
+        }
+        continue;
+      }
 
       const plan: ExitPlan = {
         mint,
