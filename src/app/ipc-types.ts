@@ -8,6 +8,7 @@ import type {
   MajorCoin,
   LongTermAction,
   LongTermBacktest,
+  MarketRegime,
   CoinMeta,
   CoinKind,
   CoinSearchResult,
@@ -31,6 +32,7 @@ export type {
   MajorCoin,
   LongTermAction,
   LongTermBacktest,
+  MarketRegime,
   CoinMeta,
   CoinKind,
   CoinSearchResult,
@@ -67,6 +69,10 @@ export interface LongTermSignal {
   bull: boolean;
   /** Recent daily closes for a sparkline (oldest-first). */
   spark: number[];
+  /** Annualized realized volatility (%) over the recent window, or null. */
+  volatilityPct: number | null;
+  /** Volatility regime: calm vs volatile tape. */
+  regime: MarketRegime;
   /** 1-year strategy backtest vs buy-and-hold, or null without enough history. */
   backtest: LongTermBacktest | null;
   /** Next vesting unlock (supply overhang), or null when none/not tracked. */

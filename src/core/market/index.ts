@@ -23,10 +23,13 @@ export { sma, rsi } from './indicators';
 export {
   evaluateLongTerm,
   backtestLongTerm,
+  realizedVolatilityPct,
   DEFAULT_LONG_TERM_PARAMS,
   type LongTermAction,
   type LongTermAssessment,
   type LongTermParams,
+  type LongTermContext,
   type LongTermBacktest,
   type BacktestMark,
+  type MarketRegime,
 } from './longterm';

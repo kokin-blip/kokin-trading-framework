@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { sma, rsi } from '../src/core/market/indicators';
-import { evaluateLongTerm, backtestLongTerm, DEFAULT_LONG_TERM_PARAMS } from '../src/core/market';
+import {
+  evaluateLongTerm,
+  backtestLongTerm,
+  realizedVolatilityPct,
+  DEFAULT_LONG_TERM_PARAMS,
+} from '../src/core/market';
 
 describe('indicators', () => {
   it('sma averages the last N values, null when too short', () => {
@@ -27,11 +32,22 @@ function series(base: number, tail: number[]): number[] {
 
 // A long uptrend (lifts price well above the lagging 200-day SMA) followed by a
 // sharp recent dip (drives RSI low) — i.e. an above-trend, oversold pullback.
-function rampThenDip(rampDays: number, rampStep: number, dipDays: number, dipStep: number): number[] {
+function rampThenDip(
+  rampDays: number,
+  rampStep: number,
+  dipDays: number,
+  dipStep: number,
+): number[] {
   const out: number[] = [];
   let v = 50;
-  for (let i = 0; i < rampDays; i++) { out.push(v); v += rampStep; }
-  for (let i = 0; i < dipDays; i++) { v -= dipStep; out.push(v); }
+  for (let i = 0; i < rampDays; i++) {
+    out.push(v);
+    v += rampStep;
+  }
+  for (let i = 0; i < dipDays; i++) {
+    v -= dipStep;
+    out.push(v);
+  }
   return out;
 }
 
@@ -105,5 +121,85 @@ describe('backtestLongTerm', () => {
     expect(bt.exposurePct).toBe(0);
     expect(bt.totalReturnPct).toBeCloseTo(0, 6);
     expect(bt.buyHoldReturnPct).toBeLessThan(0); // holding would have lost
+  });
+});
+
+describe('realizedVolatilityPct', () => {
+  it('is ~0 for a flat series and positive for a choppy one', () => {
+    expect(realizedVolatilityPct(Array(40).fill(100))).toBeCloseTo(0, 6);
+    const choppy = Array.from({ length: 40 }, (_, i) => (i % 2 === 0 ? 100 : 110));
+    expect(realizedVolatilityPct(choppy)!).toBeGreaterThan(50);
+  });
+
+  it('is null without enough history', () => {
+    expect(realizedVolatilityPct([100, 101, 102], 30)).toBeNull();
+  });
+});
+
+describe('evaluateLongTerm — Fear & Greed + volatility overlay', () => {
+  // Build an above-trend tail (length 35, so the 30-day vol window is clean of the
+  // head→tail jump) that alternates +up / −down each day to control RSI & volatility.
+  function build(start: number, up: number, down: number, n = 35): number[] {
+    let v = start;
+    const tail = [v];
+    for (let i = 0; i < n; i++) {
+      v += i % 2 === 0 ? up : -down;
+      tail.push(v);
+    }
+    return series(100, tail);
+  }
+
+  const fearHold = build(125, 0.8, 1.4); // calm, bull, RSI ~46 (≤50) → base HOLD
+  const greedHold = build(120, 1.5, 1.0); // calm, bull, RSI ~65 (≥55, <70) → base HOLD
+  const volatileHold = build(120, 12, 12); // volatile, bull, RSI ~53 → base HOLD
+
+  it('with no context, behaves exactly like the base model (HOLD)', () => {
+    expect(evaluateLongTerm(fearHold).action).toBe('hold');
+    expect(evaluateLongTerm(greedHold).action).toBe('hold');
+    expect(evaluateLongTerm(volatileHold).action).toBe('hold');
+  });
+
+  it('exposes volatility + regime fields', () => {
+    expect(evaluateLongTerm(greedHold).volatilityPct).not.toBeNull();
+    expect(evaluateLongTerm(greedHold).regime).toBe('calm');
+    expect(evaluateLongTerm(volatileHold).regime).toBe('volatile');
+  });
+
+  it('extreme fear in a bull uptrend nudges a HOLD to ACCUMULATE', () => {
+    const base = evaluateLongTerm(fearHold);
+    expect(base.regime).toBe('calm');
+    expect(base.rsi!).toBeLessThanOrEqual(50);
+    const a = evaluateLongTerm(fearHold, DEFAULT_LONG_TERM_PARAMS, { fearGreed: 10 });
+    expect(a.action).toBe('accumulate');
+    expect(a.rationale).toMatch(/fear/i);
+  });
+
+  it('extreme greed while extended nudges a HOLD to TRIM', () => {
+    const base = evaluateLongTerm(greedHold);
+    expect(base.rsi!).toBeGreaterThanOrEqual(55);
+    const a = evaluateLongTerm(greedHold, DEFAULT_LONG_TERM_PARAMS, { fearGreed: 90 });
+    expect(a.action).toBe('trim');
+    expect(a.rationale).toMatch(/greed/i);
+  });
+
+  it('leaves a HOLD alone at neutral sentiment', () => {
+    expect(evaluateLongTerm(fearHold, DEFAULT_LONG_TERM_PARAMS, { fearGreed: 50 }).action).toBe(
+      'hold',
+    );
+  });
+
+  it('does NOT override a broken trend (EXIT) regardless of fear', () => {
+    const bear = series(100, [80, 79, 78, 77, 76]);
+    expect(evaluateLongTerm(bear, DEFAULT_LONG_TERM_PARAMS, { fearGreed: 5 }).action).toBe('exit');
+  });
+
+  it('a volatile tape demands a stronger lean before the sentiment nudge fires', () => {
+    const a = evaluateLongTerm(volatileHold);
+    expect(a.regime).toBe('volatile');
+    expect(a.action).toBe('hold');
+    // RSI ~53 > the volatile fear threshold (45) → the fear nudge is gated out.
+    expect(evaluateLongTerm(volatileHold, DEFAULT_LONG_TERM_PARAMS, { fearGreed: 10 }).action).toBe(
+      'hold',
+    );
   });
 });

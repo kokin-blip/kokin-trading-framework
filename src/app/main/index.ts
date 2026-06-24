@@ -619,6 +619,7 @@ async function getLongTermSignals(): Promise<LongTermSignal[]> {
   const coins = longTermCoins();
   const ticker = await getMarketPrices();
   const byId = new Map(ticker.map((c) => [c.id, c]));
+  const fearGreed = await getFearGreed(); // market-wide sentiment overlay (cached 10m)
   const now = Date.now();
   const signals: LongTermSignal[] = [];
 
@@ -629,7 +630,10 @@ async function getLongTermSignals(): Promise<LongTermSignal[]> {
     if (i > 0 && !fresh) await sleep(LONG_TERM_FETCH_GAP_MS); // space only real fetches
     const closes = await getClosesCached(coin);
     if (closes.length === 0) continue;
-    const a = evaluateLongTerm(closes);
+    // Overlay the live market Fear & Greed onto the trend read (regime-aware).
+    const a = evaluateLongTerm(closes, DEFAULT_LONG_TERM_PARAMS, {
+      fearGreed: fearGreed?.value ?? null,
+    });
     const live = byId.get(coin.id);
     const unlock = await getUnlockCached(coin); // cached 6h; cheap after first pass
     signals.push({
@@ -644,6 +648,8 @@ async function getLongTermSignals(): Promise<LongTermSignal[]> {
       rsi: a.rsi,
       bull: a.bull,
       spark: closes.slice(-60),
+      volatilityPct: a.volatilityPct,
+      regime: a.regime,
       backtest: backtestLongTerm(closes),
       unlock,
       asOf: now,

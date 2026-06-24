@@ -19,6 +19,9 @@ import { sma, rsi } from './indicators';
 /** What the long-term model advises for one coin. */
 export type LongTermAction = 'accumulate' | 'hold' | 'trim' | 'exit';
 
+/** Volatility regime: a calm tape trends cleanly; a volatile one whipsaws. */
+export type MarketRegime = 'calm' | 'volatile';
+
 /** Tunable knobs for the trend + dip model. */
 export interface LongTermParams {
   trendPeriod: number; // SMA period for the regime filter (default 200)
@@ -26,6 +29,8 @@ export interface LongTermParams {
   rsiPeriod: number; // RSI lookback (default 14)
   rsiOversold: number; // dip threshold within an uptrend (default 40)
   rsiOverbought: number; // trim threshold (default 70)
+  volLookback: number; // days of returns for realized volatility (default 30)
+  volatileThresholdPct: number; // annualized vol (%) at/above which the tape is "volatile" (default 80)
 }
 
 export const DEFAULT_LONG_TERM_PARAMS: LongTermParams = {
@@ -34,7 +39,18 @@ export const DEFAULT_LONG_TERM_PARAMS: LongTermParams = {
   rsiPeriod: 14,
   rsiOversold: 40,
   rsiOverbought: 70,
+  volLookback: 30,
+  volatileThresholdPct: 80,
 };
+
+/**
+ * Optional live context for {@link evaluateLongTerm}. Absent (e.g. in backtests,
+ * where no historical Fear & Greed exists) ⇒ pure trend + buy-the-dip, no overlay.
+ */
+export interface LongTermContext {
+  /** Market-wide Crypto Fear & Greed (0–100), or null to skip the sentiment overlay. */
+  fearGreed?: number | null;
+}
 
 /** The model's read on one coin. */
 export interface LongTermAssessment {
@@ -50,10 +66,31 @@ export interface LongTermAssessment {
   pctFromTrend: number | null;
   /** True when the price is at/above the trend SMA (bull regime). */
   bull: boolean;
+  /** Annualized realized volatility (%) over the recent window, or null. */
+  volatilityPct: number | null;
+  /** Volatility regime derived from {@link volatilityPct}. */
+  regime: MarketRegime;
 }
 
 function pct(a: number, b: number): number {
   return ((a - b) / b) * 100;
+}
+
+/**
+ * Annualized realized volatility (%) from the last `lookback` daily returns —
+ * the regime gauge. Null without enough history. Sample stdev × √365 × 100.
+ */
+export function realizedVolatilityPct(closes: number[], lookback = 30): number | null {
+  if (closes.length < lookback + 1) return null;
+  const rets: number[] = [];
+  for (let i = closes.length - lookback; i < closes.length; i++) {
+    const prev = closes[i - 1]!;
+    if (prev > 0) rets.push((closes[i]! - prev) / prev);
+  }
+  if (rets.length < 2) return null;
+  const mean = rets.reduce((a, b) => a + b, 0) / rets.length;
+  const variance = rets.reduce((s, r) => s + (r - mean) ** 2, 0) / (rets.length - 1);
+  return Math.sqrt(variance) * Math.sqrt(365) * 100;
 }
 
 /** Map an action to a target invested fraction; `hold` keeps you in when bullish. */
@@ -120,7 +157,8 @@ export function backtestLongTerm(
 ): LongTermBacktest | null {
   const minStart = params.trendPeriod;
   if (closes.length <= minStart + 1) return null;
-  const start = opts.windowDays !== undefined ? Math.max(minStart, closes.length - opts.windowDays) : minStart;
+  const start =
+    opts.windowDays !== undefined ? Math.max(minStart, closes.length - opts.windowDays) : minStart;
   if (closes.length <= start + 1) return null;
   const commission = (opts.commissionPct ?? 0.1) / 100;
 
@@ -194,10 +232,20 @@ export function backtestLongTerm(
 /**
  * Evaluate the trend + buy-the-dip model over `closes` (oldest-first daily
  * closes). Degrades to HOLD with a clear reason when history is too short.
+ *
+ * The base read is trend (200-day SMA) + RSI. When a live {@link LongTermContext}
+ * carries the market Fear & Greed index, a sentiment overlay nudges an otherwise
+ * neutral HOLD in a bull regime — "be greedy when others are fearful": extreme
+ * market fear during an uptrend leans toward ACCUMULATE, extreme greed leans
+ * toward TRIM. A volatile tape demands a stronger RSI lean before the overlay
+ * fires (don't act on sentiment alone in chop). Clear trend extremes and a broken
+ * trend (EXIT) are never overridden. With no context (e.g. backtests) the overlay
+ * is inert, so the base strategy stays pure and look-ahead free.
  */
 export function evaluateLongTerm(
   closes: number[],
   params: LongTermParams = DEFAULT_LONG_TERM_PARAMS,
+  context: LongTermContext = {},
 ): LongTermAssessment {
   const price = closes.length > 0 ? closes[closes.length - 1]! : null;
   const trendSma = sma(closes, params.trendPeriod);
@@ -205,40 +253,63 @@ export function evaluateLongTerm(
   const r = rsi(closes, params.rsiPeriod);
   const pctFromTrend = price !== null && trendSma !== null ? pct(price, trendSma) : null;
   const bull = price !== null && trendSma !== null ? price >= trendSma : false;
+  const volatilityPct = realizedVolatilityPct(closes, params.volLookback);
+  const regime: MarketRegime =
+    volatilityPct !== null && volatilityPct >= params.volatileThresholdPct ? 'volatile' : 'calm';
 
-  const base = { priceUsd: price, fastSma, trendSma, rsi: r, pctFromTrend, bull };
+  const base = {
+    priceUsd: price,
+    fastSma,
+    trendSma,
+    rsi: r,
+    pctFromTrend,
+    bull,
+    volatilityPct,
+    regime,
+  };
 
   if (price === null || trendSma === null || r === null) {
-    return { ...base, action: 'hold', rationale: 'Insufficient price history for a long-term read.' };
+    return {
+      ...base,
+      action: 'hold',
+      rationale: 'Insufficient price history for a long-term read.',
+    };
   }
 
   const above = pctFromTrend! >= 0;
   const trendWord = `${Math.abs(pctFromTrend!).toFixed(0)}% ${above ? 'above' : 'below'} its ${params.trendPeriod}-day average`;
 
+  // Base trend + buy-the-dip read.
+  let action: LongTermAction;
+  let rationale: string;
   if (!bull) {
-    return {
-      ...base,
-      action: 'exit',
-      rationale: `Long-term trend broken — price is ${trendWord} (RSI ${r.toFixed(0)}). Reduce / stay out until it reclaims the trend.`,
-    };
+    action = 'exit';
+    rationale = `Long-term trend broken — price is ${trendWord} (RSI ${r.toFixed(0)}). Reduce / stay out until it reclaims the trend.`;
+  } else if (r >= params.rsiOverbought) {
+    action = 'trim';
+    rationale = `Uptrend but overbought — RSI ${r.toFixed(0)} ≥ ${params.rsiOverbought}, ${trendWord}. Trim into strength.`;
+  } else if (r <= params.rsiOversold) {
+    action = 'accumulate';
+    rationale = `Uptrend pullback — RSI ${r.toFixed(0)} ≤ ${params.rsiOversold} while ${trendWord}. A dip to accumulate.`;
+  } else {
+    action = 'hold';
+    rationale = `Healthy uptrend — ${trendWord}, RSI ${r.toFixed(0)} (neutral). Hold.`;
   }
-  if (r >= params.rsiOverbought) {
-    return {
-      ...base,
-      action: 'trim',
-      rationale: `Uptrend but overbought — RSI ${r.toFixed(0)} ≥ ${params.rsiOverbought}, ${trendWord}. Trim into strength.`,
-    };
+
+  // Market Fear & Greed overlay — only nudges a neutral HOLD inside a bull regime.
+  const fg = context.fearGreed;
+  if (bull && action === 'hold' && typeof fg === 'number') {
+    const volNote = regime === 'volatile' ? ' Volatile tape — scale in/out gradually.' : '';
+    const greedRsi = regime === 'volatile' ? 60 : 55; // stronger lean required in chop
+    const fearRsi = regime === 'volatile' ? 45 : 50;
+    if (fg >= 75 && r >= greedRsi) {
+      action = 'trim';
+      rationale = `Market in extreme greed (Fear & Greed ${fg}) and getting extended — RSI ${r.toFixed(0)}, ${trendWord}. Trim into the froth.${volNote}`;
+    } else if (fg <= 25 && r <= fearRsi) {
+      action = 'accumulate';
+      rationale = `Market in extreme fear (Fear & Greed ${fg}) within an uptrend — RSI ${r.toFixed(0)}, ${trendWord}. Be greedy when others are fearful: accumulate.${volNote}`;
+    }
   }
-  if (r <= params.rsiOversold) {
-    return {
-      ...base,
-      action: 'accumulate',
-      rationale: `Uptrend pullback — RSI ${r.toFixed(0)} ≤ ${params.rsiOversold} while ${trendWord}. A dip to accumulate.`,
-    };
-  }
-  return {
-    ...base,
-    action: 'hold',
-    rationale: `Healthy uptrend — ${trendWord}, RSI ${r.toFixed(0)} (neutral). Hold.`,
-  };
+
+  return { ...base, action, rationale };
 }

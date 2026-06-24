@@ -189,6 +189,14 @@ function SignalCard({ s }: { s: LongTermSignal }) {
             {s.bull ? 'bull' : 'bear'}
           </strong>
         </span>
+        {s.volatilityPct !== null && (
+          <span title="Annualized realized volatility over the last 30 days. A volatile tape needs a stronger signal before acting on sentiment.">
+            vol{' '}
+            <strong style={{ color: s.regime === 'volatile' ? '#fbbf24' : 'var(--text-muted)' }}>
+              {s.volatilityPct.toFixed(0)}%{s.regime === 'volatile' ? ' ⚡' : ''}
+            </strong>
+          </span>
+        )}
       </div>
 
       {s.unlock && <UnlockFlag u={s.unlock} symbol={s.symbol} />}
