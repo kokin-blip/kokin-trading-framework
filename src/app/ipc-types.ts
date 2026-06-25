@@ -23,6 +23,7 @@ import type {
 import type { FeedStatus } from '../core/ingestion/websocket';
 import type { TokenHistoryPoint } from '../core/storage';
 import type { PortfolioSummary, PortfolioRow } from '../core/portfolio';
+import type { BreakerLevel } from '../core/execution';
 
 export type {
   FeedStatus,
@@ -52,6 +53,17 @@ export type {
   PortfolioSummary,
   PortfolioRow,
 };
+
+export type { BreakerLevel };
+
+/** Daily-loss circuit-breaker status for the dashboard banner. */
+export interface CircuitBreakerStatus {
+  level: BreakerLevel;
+  /** Loss from the day-start equity, percent. */
+  drawdownPct: number;
+  /** The configured daily loss limit, percent. */
+  limitPct: number;
+}
 
 /** Fields the user supplies when adding/updating a holding. */
 export interface HoldingInput {
@@ -239,6 +251,7 @@ export const IPC = {
   PORTFOLIO_REMOVE: 'pumpdeck:portfolio:remove',
   YIELDS: 'pumpdeck:market:yields',
   DCA_PLAN: 'pumpdeck:market:dca',
+  CIRCUIT_BREAKER: 'pumpdeck:exec:circuit-breaker',
   COINS_GET: 'pumpdeck:coins:get',
   COINS_SET: 'pumpdeck:coins:set',
   COINS_SEARCH: 'pumpdeck:coins:search',
@@ -377,6 +390,8 @@ export interface PumpDeckAPI {
   getYields(): Promise<Record<string, CoinYield>>;
   /** DCA backtest for a coin: $`contribUsd` every `everyNDays` over its history. */
   getDcaPlan(coinId: string, contribUsd: number, everyNDays: number): Promise<DcaResult | null>;
+  /** Daily-loss circuit-breaker status (drawdown vs the limit). */
+  getCircuitBreaker(): Promise<CircuitBreakerStatus>;
   /** The coin catalog + the user's currently-tracked set (for the coin picker). */
   getCoins(): Promise<CoinSelection>;
   /** Replace the tracked set (ticker + long-term + sim); returns the saved set. */

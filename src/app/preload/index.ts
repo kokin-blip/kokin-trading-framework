@@ -127,6 +127,9 @@ const api: PumpDeckAPI = {
       PumpDeckAPI['getDcaPlan']
     >,
 
+  getCircuitBreaker: () =>
+    ipcRenderer.invoke(IPC.CIRCUIT_BREAKER) as ReturnType<PumpDeckAPI['getCircuitBreaker']>,
+
   getCoins: () => ipcRenderer.invoke(IPC.COINS_GET) as ReturnType<PumpDeckAPI['getCoins']>,
 
   setTrackedCoins: (coins) =>

@@ -23,8 +23,20 @@ import {
   type Holding,
 } from '../../core/storage';
 import { computePortfolio, type PortfolioSummary } from '../../core/portfolio';
-import { createPaperSession, DEFAULT_PAPER_EXIT, type PaperSession } from '../../core/execution';
-import { createSimAccount, summarizeSimAccount, closedTrades } from '../../core/simulation';
+import {
+  createPaperSession,
+  DEFAULT_PAPER_EXIT,
+  evaluateCircuitBreaker,
+  breakerAllowsBuy,
+  type PaperSession,
+  type BreakerLevel,
+} from '../../core/execution';
+import {
+  createSimAccount,
+  summarizeSimAccount,
+  closedTrades,
+  equitySol,
+} from '../../core/simulation';
 import type { ClosedTrade } from '../../core/types/simulation';
 import { CURATED_WALLETS, rankWallets, computeWalletStats, copyDecision } from '../../core/wallets';
 import { getDeployerLeaderboard } from '../../core/deployer';
@@ -72,6 +84,7 @@ import type {
   CandleTimeframe,
   CandleSeries,
   HoldingInput,
+  CircuitBreakerStatus,
 } from '../ipc-types';
 import {
   createDexScreenerEnricher,
@@ -150,6 +163,47 @@ let executionMode: ExecutionMode = 'paper';
 let autoTrade = false;
 /** Persisted-settings key for {@link autoTrade}. */
 const AUTO_TRADE_KEY = 'auto_trade';
+
+/**
+ * Daily-loss circuit breaker over the combined paper book. When the day's
+ * drawdown crosses the limit it trips: new entries are halted and the auto-trader
+ * is disarmed until UTC midnight. CAUTION (≥50% of the limit) admits only the
+ * highest-conviction buys. Recomputed on the mark cycle; reset on day rollover.
+ */
+const DAILY_LOSS_LIMIT_PCT = 5;
+let breaker = { dayKey: '', startEquitySol: 0, level: 'ok' as BreakerLevel, drawdownPct: 0 };
+
+/** Combined equity (SOL) across the live paper strategies. */
+function combinedEquitySol(): number {
+  return (
+    (signalSession ? equitySol(signalSession.account()) : 0) +
+    (copySession ? equitySol(copySession.account()) : 0)
+  );
+}
+
+const utcDayKey = (t = Date.now()): string => new Date(t).toISOString().slice(0, 10);
+
+/** Recompute the breaker; on a fresh UTC day it re-baselines. Trips → disarm + halt. */
+function refreshBreaker(): void {
+  const day = utcDayKey();
+  const equity = combinedEquitySol();
+  if (breaker.dayKey !== day) {
+    breaker = { dayKey: day, startEquitySol: equity, level: 'ok', drawdownPct: 0 };
+    return;
+  }
+  const ev = evaluateCircuitBreaker(breaker.startEquitySol, equity, DAILY_LOSS_LIMIT_PCT);
+  const justTripped = ev.level === 'tripped' && breaker.level !== 'tripped';
+  breaker = { ...breaker, level: ev.level, drawdownPct: ev.drawdownPct };
+  if (justTripped) {
+    console.log(
+      `[circuit-breaker] daily loss ${ev.drawdownPct.toFixed(1)}% ≥ ${DAILY_LOSS_LIMIT_PCT}% — halting new entries${autoTrade ? ', disarming auto-trade' : ''}`,
+    );
+    if (autoTrade) {
+      autoTrade = false;
+      if (db) setSetting(AUTO_TRADE_KEY, 'false', db);
+    }
+  }
+}
 
 /** Signal strategy account id, matching the `pumpdeck paper` CLI default. */
 const SIGNAL_ACCOUNT_ID = 'paper-live';
@@ -416,7 +470,8 @@ async function reevalCandidates(): Promise<void> {
         reevalOutcomes.rejectedRisk++; // turned risky on a fresh look
         continue;
       }
-      if (signals.some((s) => s.type === 'buy')) {
+      const buy = signals.find((s) => s.type === 'buy');
+      if (buy && breakerAllowsBuy(breaker.level, buy.confidence)) {
         const trades = await signalSession.handleScore(snapshot, signals);
         if (trades.length > 0) {
           console.log(
@@ -426,6 +481,9 @@ async function reevalCandidates(): Promise<void> {
         }
         candidates.delete(mint);
         reevalOutcomes.bought++;
+      } else if (buy) {
+        // A buy fired but the circuit breaker is blocking new entries today.
+        candidates.delete(mint);
       } else if (c.tries >= REEVAL_MAX_TRIES) {
         candidates.delete(mint);
         reevalOutcomes.neverConfirmed++; // exhausted re-checks without confirmed demand
@@ -462,6 +520,11 @@ async function handleCopyTrade(event: WalletTradeEvent): Promise<void> {
       }
       confidence = decision.conviction;
       copyNote = ` — ${decision.note}`;
+      // Daily-loss circuit breaker can halt new copy entries too.
+      if (!breakerAllowsBuy(breaker.level, confidence)) {
+        console.log(`[copy-skip] ${who}: circuit breaker (${breaker.level})`);
+        return;
+      }
     }
 
     const sig: Signal = {
@@ -1247,6 +1310,8 @@ async function initCore(): Promise<void> {
           console.log(`[exit] ${t.side} ${t.mint.slice(0, 8)}… ${t.amountSol.toFixed(4)} SOL`);
         }
       }
+      // Re-evaluate the daily-loss circuit breaker against the freshly-marked book.
+      refreshBreaker();
       if (changed) emitPaperUpdate();
 
       // Re-check aged candidates for confirmed momentum and buy the ones that
@@ -1368,6 +1433,14 @@ function registerIpc(): void {
   ipcMain.handle(IPC.DCA_PLAN, (_event, coinId: string, contribUsd: number, everyNDays: number) =>
     getDcaPlan(coinId, contribUsd, everyNDays),
   );
+  ipcMain.handle(IPC.CIRCUIT_BREAKER, (): CircuitBreakerStatus => {
+    refreshBreaker();
+    return {
+      level: breaker.level,
+      drawdownPct: breaker.drawdownPct,
+      limitPct: DAILY_LOSS_LIMIT_PCT,
+    };
+  });
 
   // ── Portfolio (manual holdings book) ──
   ipcMain.handle(IPC.PORTFOLIO_GET, () => getPortfolio());

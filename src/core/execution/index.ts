@@ -61,6 +61,13 @@ export {
   type ExitPolicy,
 } from './session';
 
+export {
+  evaluateCircuitBreaker,
+  breakerAllowsBuy,
+  type BreakerLevel,
+  type BreakerEval,
+} from './circuit-breaker';
+
 /**
  * One interface for every execution path. An adapter takes a sized
  * {@link OrderRequest} and returns the resulting {@link Trade} record — paper

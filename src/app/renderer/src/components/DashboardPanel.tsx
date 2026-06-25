@@ -15,6 +15,7 @@ import type {
   DeployerProfile,
   MajorCoin,
   FeedHealth,
+  CircuitBreakerStatus,
 } from '../../../ipc-types';
 
 // ---------------------------------------------------------------------------
@@ -1017,6 +1018,60 @@ function MarketTicker({ coins }: { coins: MajorCoin[] }) {
 }
 
 // ---------------------------------------------------------------------------
+// Circuit-breaker banner — daily-loss safety
+// ---------------------------------------------------------------------------
+
+function CircuitBreakerBanner({ b }: { b: CircuitBreakerStatus | null }) {
+  if (!b || b.level === 'ok') return null;
+  const tripped = b.level === 'tripped';
+  const color = tripped ? 'var(--tier-high)' : '#fbbf24';
+  const bg = tripped ? 'rgba(251,113,133,0.10)' : 'rgba(251,191,36,0.10)';
+  const border = tripped ? 'rgba(251,113,133,0.35)' : 'rgba(251,191,36,0.30)';
+  return (
+    <div
+      className="fade-up"
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: '0.6rem',
+        padding: '0.6rem 0.9rem',
+        borderRadius: '0.75rem',
+        background: bg,
+        border: `1px solid ${border}`,
+        color,
+        fontSize: '0.78rem',
+        fontWeight: 600,
+      }}
+    >
+      <svg
+        width="16"
+        height="16"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        style={{ flexShrink: 0 }}
+      >
+        <path d="M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z" />
+      </svg>
+      {tripped ? (
+        <span>
+          <strong>Circuit breaker tripped.</strong> Daily loss {b.drawdownPct.toFixed(1)}% hit the{' '}
+          {b.limitPct}% limit — new entries halted and auto-trade disarmed until UTC midnight.
+        </span>
+      ) : (
+        <span>
+          <strong>Approaching the daily loss limit.</strong> Down {b.drawdownPct.toFixed(1)}% of{' '}
+          {b.limitPct}% — only high-conviction entries are taken now.
+        </span>
+      )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Dashboard
 // ---------------------------------------------------------------------------
 
@@ -1038,6 +1093,7 @@ export function DashboardPanel({
   const [deployers, setDeployers] = useState<DeployerProfile[]>([]);
   const [markets, setMarkets] = useState<MajorCoin[]>([]);
   const [feedHealth, setFeedHealth] = useState<FeedHealth | null>(null);
+  const [breaker, setBreaker] = useState<CircuitBreakerStatus | null>(null);
   const [lens, setLens] = useState<'all' | 'politician'>('all');
   const [showCoins, setShowCoins] = useState(false);
 
@@ -1082,10 +1138,12 @@ export function DashboardPanel({
       void window.pumpdeck.getMarketPrices().then(setMarkets);
     }, 60_000);
 
-    // Feed health + entry funnel, polled on a brisk cadence while on the dashboard.
+    // Feed health + entry funnel + circuit breaker, polled on a brisk cadence.
     void window.pumpdeck.getFeedHealth().then(setFeedHealth);
+    void window.pumpdeck.getCircuitBreaker().then(setBreaker);
     const healthTimer = setInterval(() => {
       void window.pumpdeck.getFeedHealth().then(setFeedHealth);
+      void window.pumpdeck.getCircuitBreaker().then(setBreaker);
     }, 5_000);
 
     return () => {
@@ -1169,6 +1227,9 @@ export function DashboardPanel({
           What notable money is doing — right now.
         </h1>
       </div>
+
+      {/* Daily-loss circuit breaker (only shows when cautious/tripped) */}
+      <CircuitBreakerBanner b={breaker} />
 
       {/* Tracked-coin market context + picker */}
       <div
