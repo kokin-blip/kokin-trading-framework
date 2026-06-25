@@ -4,6 +4,8 @@ import {
   classify,
   fetchCoinbaseSpot,
   fetchCoinbaseDailyCloses,
+  fetchCoinbaseCandles,
+  fetchCoinGeckoOhlc,
   coinbaseProduct,
 } from '../src/core/market';
 import type { CoinMeta } from '../src/core/market';
@@ -141,5 +143,51 @@ describe('fetchCoinbaseDailyCloses', () => {
 
   it('returns [] on a failed request (degrade-safe)', async () => {
     expect(await fetchCoinbaseDailyCloses(httpReturning(null, false), BTC)).toEqual([]);
+  });
+});
+
+describe('OHLC candle providers', () => {
+  it('fetchCoinbaseCandles maps + sorts oldest-first with volume', async () => {
+    // Coinbase rows are [time(s), low, high, open, close, volume], newest-first.
+    const candles = await fetchCoinbaseCandles(
+      httpReturning([
+        [200, 9, 12, 10, 11, 5],
+        [100, 8, 11, 9, 10, 4],
+      ]),
+      BTC,
+      3600,
+    );
+    expect(candles.map((c) => c.t)).toEqual([100_000, 200_000]); // sorted oldest-first, ms
+    expect(candles[0]).toMatchObject({ o: 9, h: 11, l: 8, c: 10, v: 4 });
+  });
+
+  it('fetchCoinbaseCandles returns [] for a coin with no Coinbase product', async () => {
+    let called = false;
+    const http = {
+      getJson<T>(): Promise<HttpResult<T>> {
+        called = true;
+        return Promise.resolve({ ok: true, data: [] as T, status: 200 } as HttpResult<T>);
+      },
+    };
+    expect(await fetchCoinbaseCandles(http, BNB, 3600)).toEqual([]);
+    expect(called).toBe(false);
+  });
+
+  it('fetchCoinGeckoOhlc maps [t,o,h,l,c] rows with zero volume', async () => {
+    const candles = await fetchCoinGeckoOhlc(
+      httpReturning([
+        [100, 9, 11, 8, 10],
+        [200, 10, 13, 9, 12],
+      ]),
+      'bitcoin',
+      7,
+    );
+    expect(candles).toHaveLength(2);
+    expect(candles[1]).toMatchObject({ t: 200, o: 10, h: 13, l: 9, c: 12, v: 0 });
+  });
+
+  it('both candle sources degrade to [] on failure', async () => {
+    expect(await fetchCoinbaseCandles(httpReturning(null, false), BTC, 3600)).toEqual([]);
+    expect(await fetchCoinGeckoOhlc(httpReturning(null, false), 'bitcoin', 7)).toEqual([]);
   });
 });

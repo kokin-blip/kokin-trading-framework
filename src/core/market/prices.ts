@@ -151,6 +151,36 @@ export async function fetchDailyCloses(
     .filter((p): p is number => typeof p === 'number');
 }
 
+/** One OHLC candle (USD). `v` is 0 when the source omits volume (CoinGecko). */
+export interface Ohlc {
+  /** Candle open time, unix ms. */
+  t: number;
+  o: number;
+  h: number;
+  l: number;
+  c: number;
+  v: number;
+}
+
+/**
+ * Fetch OHLC candles for a coin from CoinGecko's free `ohlc` endpoint, oldest-
+ * first — the fallback charting source for coins not listed on Coinbase. `days`
+ * is one of CoinGecko's accepted buckets (1/7/14/30/90/180/365); it picks the
+ * candle width automatically. No volume on this endpoint. `[]` on any failure.
+ */
+export async function fetchCoinGeckoOhlc(
+  http: HttpClient,
+  id: string,
+  days: number,
+): Promise<Ohlc[]> {
+  const url = `https://${COINGECKO_HOST}/api/v3/coins/${id}/ohlc?vs_currency=usd&days=${days}`;
+  const res = await http.getJson<[number, number, number, number, number][]>(url);
+  if (!res.ok || !Array.isArray(res.data)) return [];
+  return res.data
+    .filter((c) => Array.isArray(c) && c.length >= 5 && c.every((n) => Number.isFinite(n)))
+    .map(([t, o, h, l, c]) => ({ t, o, h, l, c, v: 0 }));
+}
+
 /** One hit from a coin search — what the "add another coin" box renders. */
 export interface CoinSearchResult extends CoinMeta {
   /** CoinGecko market-cap rank, or null when unranked (tiny/illiquid). */

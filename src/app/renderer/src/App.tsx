@@ -5,6 +5,7 @@ import { AnalyzePanel } from './components/AnalyzePanel';
 import { FeedPanel } from './components/FeedPanel';
 import { LongTermPanel } from './components/LongTermPanel';
 import { SimulationPanel } from './components/SimulationPanel';
+import { ChartsPanel } from './components/ChartsPanel';
 import { SettingsPanel } from './components/SettingsPanel';
 import type { ExecutionMode } from '../../ipc-types';
 
@@ -84,7 +85,11 @@ const SPRING = [0.32, 0.72, 0, 1] as const;
 const tabVariants = {
   enter: (dir: number) => ({ x: dir * 28, opacity: 0 }),
   center: { x: 0, opacity: 1, transition: { duration: 0.28, ease: SPRING } },
-  exit: (dir: number) => ({ x: dir * -28, opacity: 0, transition: { duration: 0.18, ease: SPRING } }),
+  exit: (dir: number) => ({
+    x: dir * -28,
+    opacity: 0,
+    transition: { duration: 0.18, ease: SPRING },
+  }),
 };
 
 /** Stacked-deck logo mark. */
@@ -103,7 +108,16 @@ function Logo() {
         flexShrink: 0,
       }}
     >
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#04130d" strokeWidth="1.9" strokeLinejoin="round" strokeLinecap="round">
+      <svg
+        width="14"
+        height="14"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="#04130d"
+        strokeWidth="1.9"
+        strokeLinejoin="round"
+        strokeLinecap="round"
+      >
         <path d="M12 3 21 8l-9 5-9-5 9-5Z" />
         <path d="M3 13.5 12 18.5 21 13.5" opacity="0.55" />
       </svg>
@@ -129,8 +143,16 @@ function AutoTradeToggle({
   const live = mode === 'live';
   // Disarmed → neutral; armed paper → amber; armed live → rose.
   const color = !armed ? 'var(--text-muted)' : live ? 'var(--tier-high)' : '#fbbf24';
-  const bg = !armed ? 'var(--surface-2)' : live ? 'rgba(251,113,133,0.10)' : 'rgba(251,191,36,0.10)';
-  const border = !armed ? 'var(--border)' : live ? 'rgba(251,113,133,0.30)' : 'rgba(251,191,36,0.30)';
+  const bg = !armed
+    ? 'var(--surface-2)'
+    : live
+      ? 'rgba(251,113,133,0.10)'
+      : 'rgba(251,191,36,0.10)';
+  const border = !armed
+    ? 'var(--border)'
+    : live
+      ? 'rgba(251,113,133,0.30)'
+      : 'rgba(251,191,36,0.30)';
   const label = !armed ? 'Watching' : live ? 'Auto · Live' : 'Auto · Paper';
   const title = !armed
     ? 'Auto-trade OFF — not acting, but still showing the paper P&L you would have made. Click to arm.'
@@ -207,7 +229,15 @@ export function App() {
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100dvh', position: 'relative', zIndex: 1 }}>
+    <div
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        height: '100dvh',
+        position: 'relative',
+        zIndex: 1,
+      }}
+    >
       {/* ── Titlebar / Nav ── */}
       <header
         style={{
@@ -226,9 +256,18 @@ export function App() {
         {/* macOS traffic lights live at x:16 — leave room */}
         <span style={{ width: 60 }} />
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.625rem', marginRight: '0.5rem' }}>
+        <div
+          style={{ display: 'flex', alignItems: 'center', gap: '0.625rem', marginRight: '0.5rem' }}
+        >
           <Logo />
-          <span style={{ fontWeight: 700, fontSize: '0.9375rem', letterSpacing: '-0.03em', color: 'var(--text)' }}>
+          <span
+            style={{
+              fontWeight: 700,
+              fontSize: '0.9375rem',
+              letterSpacing: '-0.03em',
+              color: 'var(--text)',
+            }}
+          >
             Pump<span style={{ color: 'var(--accent)' }}>Deck</span>
           </span>
         </div>
@@ -250,7 +289,9 @@ export function App() {
             return (
               <button
                 key={t.id}
-                onClick={() => { switchTab(t.id); }}
+                onClick={() => {
+                  switchTab(t.id);
+                }}
                 style={{
                   position: 'relative',
                   background: 'transparent',
@@ -283,7 +324,9 @@ export function App() {
                     }}
                   />
                 )}
-                <span style={{ position: 'relative', zIndex: 1, display: 'inline-flex' }}><Icon id={t.id} /></span>
+                <span style={{ position: 'relative', zIndex: 1, display: 'inline-flex' }}>
+                  <Icon id={t.id} />
+                </span>
                 <span style={{ position: 'relative', zIndex: 1 }}>{t.label}</span>
               </button>
             );
@@ -291,7 +334,15 @@ export function App() {
         </nav>
 
         {/* right side — mode + network pill + colorway settings */}
-        <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: '0.625rem', WebkitAppRegion: 'no-drag' as never }}>
+        <div
+          style={{
+            marginLeft: 'auto',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.625rem',
+            WebkitAppRegion: 'no-drag' as never,
+          }}
+        >
           <AutoTradeToggle armed={autoTrade} mode={mode} onToggle={toggleAutoTrade} />
           <span
             style={{
@@ -308,11 +359,21 @@ export function App() {
               letterSpacing: '0.02em',
             }}
           >
-            <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--accent)', boxShadow: '0 0 6px var(--accent)' }} />
+            <span
+              style={{
+                width: 6,
+                height: 6,
+                borderRadius: '50%',
+                background: 'var(--accent)',
+                boxShadow: '0 0 6px var(--accent)',
+              }}
+            />
             Mainnet
           </span>
           <button
-            onClick={() => { switchTab('settings'); }}
+            onClick={() => {
+              switchTab('settings');
+            }}
             aria-label="Settings"
             style={{
               width: 32,
@@ -327,8 +388,21 @@ export function App() {
               transition: 'all 200ms var(--ease-spring)',
             }}
           >
-            <motion.span animate={{ rotate: tab === 'settings' ? 90 : 0 }} transition={{ duration: 0.4, ease: [0.32, 0.72, 0, 1] }} style={{ display: 'inline-flex' }}>
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+            <motion.span
+              animate={{ rotate: tab === 'settings' ? 90 : 0 }}
+              transition={{ duration: 0.4, ease: [0.32, 0.72, 0, 1] }}
+              style={{ display: 'inline-flex' }}
+            >
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
                 <circle cx="12" cy="12" r="3" />
                 <path d="M12 2.5v2.2M12 19.3v2.2M21.5 12h-2.2M4.7 12H2.5M18.7 5.3l-1.6 1.6M6.9 17.1l-1.6 1.6M18.7 18.7l-1.6-1.6M6.9 6.9 5.3 5.3" />
               </svg>
@@ -349,47 +423,18 @@ export function App() {
             exit="exit"
             style={{ height: '100%', overflow: 'auto', padding: '2rem 1.5rem' }}
           >
-            {tab === 'home' && <DashboardPanel onAnalyze={analyzeFromDashboard} autoTrade={autoTrade} />}
+            {tab === 'home' && (
+              <DashboardPanel onAnalyze={analyzeFromDashboard} autoTrade={autoTrade} />
+            )}
             {tab === 'analyze' && <AnalyzePanel initialMint={analyzeMint} />}
             {tab === 'feed' && <FeedPanel />}
             {tab === 'longterm' && <LongTermPanel />}
             {tab === 'simulation' && <SimulationPanel />}
-            {tab === 'charts' && <ChartsEmpty />}
+            {tab === 'charts' && <ChartsPanel />}
             {tab === 'settings' && <SettingsPanel />}
           </motion.div>
         </AnimatePresence>
       </main>
-    </div>
-  );
-}
-
-function ChartsEmpty() {
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%', gap: '1rem', textAlign: 'center' }}>
-      <div
-        style={{
-          width: 64,
-          height: 64,
-          borderRadius: '1.25rem',
-          display: 'grid',
-          placeItems: 'center',
-          background: 'var(--surface)',
-          border: '1px solid var(--border)',
-          color: 'var(--text-dim)',
-          boxShadow: 'var(--shadow-card)',
-        }}
-      >
-        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M4 19V5M4 19h16" opacity="0.45" />
-          <path d="m7 14 3.5-4 3 2.5L20 6" />
-        </svg>
-      </div>
-      <div>
-        <p className="eyebrow" style={{ marginBottom: '0.4rem' }}>Charts</p>
-        <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: '0.875rem', maxWidth: 280 }}>
-          Select a token in the Live Feed to chart its price and market cap over time.
-        </p>
-      </div>
     </div>
   );
 }

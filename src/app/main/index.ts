@@ -31,6 +31,9 @@ import {
   fetchFearGreed,
   fetchCoinbaseSpot,
   fetchCoinbaseDailyCloses,
+  fetchCoinbaseCandles,
+  fetchCoinGeckoOhlc,
+  coinbaseProduct,
   fetchUnlock,
   evaluateLongTerm,
   backtestLongTerm,
@@ -46,8 +49,10 @@ import {
   type CoinSearchResult,
   type FearGreed,
   type TokenUnlock,
+  type Ohlc,
+  type CoinbaseGranularity,
 } from '../../core/market';
-import type { LongTermSignal, LongTermSim } from '../ipc-types';
+import type { LongTermSignal, LongTermSim, CandleTimeframe, CandleSeries } from '../ipc-types';
 import {
   createDexScreenerEnricher,
   createPumpPortalFeed,
@@ -588,6 +593,58 @@ async function getUnlockCached(coin: CoinMeta): Promise<TokenUnlock | null> {
   const value = await fetchUnlock(unlockHttp, coin);
   unlockCache.set(coin.id, { value, at: Date.now() });
   return value;
+}
+
+/** Chart timeframe → Coinbase granularity, CoinGecko days, and how many candles to keep. */
+const CANDLE_TF: Record<
+  CandleTimeframe,
+  { granularity: CoinbaseGranularity; days: number; limit: number }
+> = {
+  '1H': { granularity: 60, days: 1, limit: 60 },
+  '1D': { granularity: 300, days: 1, limit: 288 },
+  '1W': { granularity: 3600, days: 7, limit: 168 },
+  '1M': { granularity: 21600, days: 30, limit: 120 },
+  '1Y': { granularity: 86400, days: 365, limit: 365 },
+};
+
+/** OHLC candles per (coin, timeframe); short TTL for intraday, longer for wide views. */
+const candleCache = new Map<string, { value: CandleSeries; at: number }>();
+
+/** Candles for the Charts tab: Coinbase primary (has volume), CoinGecko OHLC fallback. */
+async function getCoinCandles(coinId: string, timeframe: CandleTimeframe): Promise<CandleSeries> {
+  const key = `${coinId}:${timeframe}`;
+  const ttl = timeframe === '1H' || timeframe === '1D' ? 60_000 : 5 * 60_000;
+  const cached = candleCache.get(key);
+  if (cached && Date.now() - cached.at < ttl) return cached.value;
+
+  const coin =
+    COIN_CATALOG.find((c) => c.id === coinId) ?? trackedCoins.find((c) => c.id === coinId);
+  if (!coin) return { candles: [], source: 'none' };
+  const cfg = CANDLE_TF[timeframe];
+
+  let candles: Ohlc[] = [];
+  let source: CandleSeries['source'] = 'none';
+  if (coinbaseHttp && coinbaseProduct(coin)) {
+    const cb = await fetchCoinbaseCandles(coinbaseHttp, coin, cfg.granularity);
+    if (cb.length > 0) {
+      candles = cb.slice(-cfg.limit);
+      source = 'coinbase';
+    }
+  }
+  if (candles.length === 0 && marketHttp) {
+    const cg = await fetchCoinGeckoOhlc(marketHttp, coin.id, cfg.days);
+    if (cg.length > 0) {
+      candles = cg;
+      source = 'coingecko';
+    }
+  }
+
+  if (candles.length > 0) {
+    const value: CandleSeries = { candles, source };
+    candleCache.set(key, { value, at: Date.now() });
+    return value;
+  }
+  return cached?.value ?? { candles: [], source: 'none' }; // serve last good on a failure
 }
 
 /** Full daily-close history per coin, cached an hour — shared by signals + sim. */
@@ -1196,6 +1253,10 @@ function registerIpc(): void {
   ipcMain.handle(IPC.MARKET_PRICES, () => getMarketPrices());
 
   ipcMain.handle(IPC.FEAR_GREED, () => getFearGreed());
+
+  ipcMain.handle(IPC.COIN_CANDLES, (_event, coinId: string, timeframe: CandleTimeframe) =>
+    getCoinCandles(coinId, timeframe),
+  );
 
   // ── Tracked-coin selection (drives ticker + long-term + simulation) ──
   ipcMain.handle(IPC.COINS_GET, () => ({ catalog: COIN_CATALOG, tracked: trackedCoins }));

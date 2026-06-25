@@ -12,7 +12,7 @@
  */
 
 import type { HttpClient } from '../http';
-import type { CoinMeta, MajorCoin } from './prices';
+import type { CoinMeta, MajorCoin, Ohlc } from './prices';
 
 /** Host the public Coinbase Exchange market-data API is served from. */
 export const COINBASE_HOST = 'api.exchange.coinbase.com';
@@ -110,4 +110,38 @@ export async function fetchCoinbaseDailyCloses(
     .reverse()
     .map((c) => (Array.isArray(c) ? c[4] : NaN))
     .filter((p): p is number => typeof p === 'number' && Number.isFinite(p));
+}
+
+/** Coinbase candle granularities (seconds): 1m, 5m, 15m, 1h, 6h, 1d. */
+export type CoinbaseGranularity = 60 | 300 | 900 | 3600 | 21600 | 86400;
+
+/**
+ * OHLC candles for a coin from Coinbase's `/candles` (returns the latest ~300 at
+ * the given granularity), oldest-first. Coinbase rows are
+ * `[time(s), low, high, open, close, volume]`, newest-first. Returns `[]` when
+ * the coin has no Coinbase product or on any failure — the caller falls back to
+ * the CoinGecko OHLC source.
+ */
+export async function fetchCoinbaseCandles(
+  http: HttpClient,
+  coin: CoinMeta,
+  granularity: CoinbaseGranularity,
+): Promise<Ohlc[]> {
+  const product = coinbaseProduct(coin);
+  if (!product) return [];
+  const res = await http.getJson<[number, number, number, number, number, number][]>(
+    `https://${COINBASE_HOST}/products/${product}/candles?granularity=${granularity}`,
+  );
+  if (!res.ok || !Array.isArray(res.data)) return [];
+  return res.data
+    .filter((c) => Array.isArray(c) && c.length >= 6 && c.every((n) => Number.isFinite(n)))
+    .map(([time, low, high, open, close, volume]) => ({
+      t: time * 1000,
+      o: open,
+      h: high,
+      l: low,
+      c: close,
+      v: volume,
+    }))
+    .sort((a, b) => a.t - b.t); // oldest-first
 }

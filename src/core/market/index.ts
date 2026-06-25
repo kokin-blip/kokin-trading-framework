@@ -1,6 +1,7 @@
 export {
   fetchMajorCoins,
   fetchDailyCloses,
+  fetchCoinGeckoOhlc,
   searchCoins,
   isLongTermEligible,
   MAJOR_COINS,
@@ -10,14 +11,17 @@ export {
   type CoinMeta,
   type CoinKind,
   type CoinSearchResult,
+  type Ohlc,
 } from './prices';
 export { fetchFearGreed, classify, FNG_HOST, type FearGreed } from './feargreed';
 export { fetchUnlock, unlockSlug, UNLOCKS_HOST, type TokenUnlock } from './unlocks';
 export {
   fetchCoinbaseSpot,
   fetchCoinbaseDailyCloses,
+  fetchCoinbaseCandles,
   coinbaseProduct,
   COINBASE_HOST,
+  type CoinbaseGranularity,
 } from './coinbase';
 export { sma, rsi } from './indicators';
 export {

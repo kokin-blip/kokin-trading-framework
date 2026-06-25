@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { fetchHoneypotProbe, checkSellPath, type RiskInput } from '../src/core/risk';
+import {
+  fetchHoneypotProbe,
+  checkSellPath,
+  type RiskInput,
+  type HoneypotProbe,
+} from '../src/core/risk';
 import { USDC_MINT } from '../src/core/risk';
 import type { HttpClient, HttpResult } from '../src/core/http';
 import type { TokenSnapshot } from '../src/core/types';
@@ -73,7 +78,7 @@ describe('fetchHoneypotProbe', () => {
   });
 });
 
-function input(honeypot: RiskInput['honeypot']): RiskInput {
+function input(honeypot: HoneypotProbe | null): RiskInput {
   const snapshot = { totalSupply: '1000' } as TokenSnapshot;
   return {
     snapshot,
@@ -124,7 +129,7 @@ describe('checkSellPath', () => {
   });
 
   it('fails a punitive round-trip, warns a lossy one, passes a clean one', () => {
-    const p = (ratio: number): RiskInput['honeypot'] => ({
+    const p = (ratio: number): HoneypotProbe => ({
       buyRoutable: true,
       sellRoutable: true,
       roundTripRatio: ratio,

@@ -14,6 +14,7 @@ import type {
   CoinSearchResult,
   FearGreed,
   TokenUnlock,
+  Ohlc,
 } from '../core/market';
 import type { FeedStatus } from '../core/ingestion/websocket';
 import type { TokenHistoryPoint } from '../core/storage';
@@ -38,7 +39,17 @@ export type {
   CoinSearchResult,
   FearGreed,
   TokenUnlock,
+  Ohlc,
 };
+
+/** Chart timeframe buttons. */
+export type CandleTimeframe = '1H' | '1D' | '1W' | '1M' | '1Y';
+
+/** A coin's OHLC candle series + which free source produced it. */
+export interface CandleSeries {
+  candles: Ohlc[];
+  source: 'coinbase' | 'coingecko' | 'none';
+}
 
 /** The coin-selection state for the picker: the full catalog + the chosen set. */
 export interface CoinSelection {
@@ -200,6 +211,7 @@ export const IPC = {
   AUTO_TRADE_SET: 'pumpdeck:autotrade:set',
   MARKET_PRICES: 'pumpdeck:market:prices',
   FEAR_GREED: 'pumpdeck:market:feargreed',
+  COIN_CANDLES: 'pumpdeck:market:candles',
   COINS_GET: 'pumpdeck:coins:get',
   COINS_SET: 'pumpdeck:coins:set',
   COINS_SEARCH: 'pumpdeck:coins:search',
@@ -322,6 +334,8 @@ export interface PumpDeckAPI {
   getMarketPrices(): Promise<MajorCoin[]>;
   /** Crypto Fear & Greed Index (0–100 market-sentiment gauge). Null when unreachable. */
   getFearGreedIndex(): Promise<FearGreed | null>;
+  /** OHLC candles for a coin at a timeframe (Coinbase, CoinGecko fallback). */
+  getCoinCandles(coinId: string, timeframe: CandleTimeframe): Promise<CandleSeries>;
   /** The coin catalog + the user's currently-tracked set (for the coin picker). */
   getCoins(): Promise<CoinSelection>;
   /** Replace the tracked set (ticker + long-term + sim); returns the saved set. */
