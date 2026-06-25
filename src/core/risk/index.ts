@@ -7,10 +7,12 @@ import {
   checkInsiderCluster,
   checkLiquidityDepth,
   checkMintAuthority,
+  checkSellPath,
   checkToken2022Extensions,
   type RiskInput,
   type RiskThresholds,
 } from './checks';
+import type { HoneypotProbe } from './providers/jupiter';
 import { scoreChecks } from './score';
 import { rugCheckToChecks, type RugCheckReport } from './rugcheck';
 
@@ -19,6 +21,8 @@ export * from './rugcheck';
 export { scoreChecks, toTier } from './score';
 export { createRugCheckClient } from './providers/rugcheck';
 export type { RugCheckClient, RugCheckOptions } from './providers/rugcheck';
+export { fetchHoneypotProbe, JUPITER_HOST, USDC_MINT } from './providers/jupiter';
+export type { HoneypotProbe, HoneypotReason } from './providers/jupiter';
 
 /** Options for {@link assessRisk} and {@link assessRiskCached}. */
 export interface AssessRiskOptions {
@@ -26,6 +30,8 @@ export interface AssessRiskOptions {
   holders?: TokenHolder[];
   /** Owner wallet per holder (same order) for the insider-cluster check; optional. */
   holderOwners?: (string | null)[];
+  /** Buy→sell round-trip probe (Jupiter) for the honeypot check; optional. */
+  honeypot?: HoneypotProbe | null;
   /** Risk thresholds (from config). Defaults to a 35% high-concentration line. */
   thresholds?: RiskThresholds;
   /** Addresses excluded from concentration (LP/pool/curve). */
@@ -48,6 +54,7 @@ export function assessRisk(snapshot: TokenSnapshot, options: AssessRiskOptions =
     snapshot,
     holders: options.holders ?? [],
     holderOwners: options.holderOwners ?? [],
+    honeypot: options.honeypot ?? null,
     thresholds: options.thresholds ?? DEFAULT_THRESHOLDS,
     excludeAddresses: options.excludeAddresses ?? [],
   };
@@ -57,6 +64,7 @@ export function assessRisk(snapshot: TokenSnapshot, options: AssessRiskOptions =
     checkFreezeAuthority(input),
     checkHolderConcentration(input),
     checkInsiderCluster(input),
+    checkSellPath(input),
     checkToken2022Extensions(input),
     checkLiquidityDepth(input),
     ...(options.rugCheck ? rugCheckToChecks(options.rugCheck) : []),

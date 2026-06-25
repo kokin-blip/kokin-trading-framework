@@ -1,9 +1,10 @@
 import { loadConfigAsync } from '../core/config';
 import { getRpcClient, type TokenHolder } from '../core/rpc';
 import { createDexScreenerEnricher, fetchTokenSnapshot } from '../core/ingestion';
-import { assessRisk, createRugCheckClient } from '../core/risk';
+import { assessRisk, createRugCheckClient, fetchHoneypotProbe } from '../core/risk';
 import { evaluate } from '../core/decision';
 import { createLunarCrushClient } from '../core/sentiment';
+import { createHttpClient } from '../core/http';
 import type { RiskReport, TokenSnapshot } from '../core/types';
 import type { Signal } from '../core/types/signal';
 
@@ -51,9 +52,16 @@ export async function analyze(mint: string, deps: AnalyzeDeps = {}): Promise<Ana
           .catch((): (string | null)[] => [])
       : [];
 
+  // Simulate a buy→sell round-trip (Jupiter) so the honeypot check can flag a
+  // token you can buy but not sell. One user-initiated probe; null on failure.
+  const honeypot = await fetchHoneypotProbe(createHttpClient({ timeoutMs: 8_000 }), mint).catch(
+    () => null,
+  );
+
   const report = assessRisk(snapshot, {
     holders,
     holderOwners,
+    honeypot,
     thresholds: {
       holderConcentrationHighPct: config.thresholds.holderConcentrationHighPct,
       minLiquiditySol: config.thresholds.minLiquiditySol,

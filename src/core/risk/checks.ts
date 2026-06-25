@@ -1,5 +1,6 @@
 import type { RiskCheck, TokenSnapshot } from '../types';
 import type { TokenHolder } from '../rpc';
+import type { HoneypotProbe } from './providers/jupiter';
 
 /** Tunable thresholds for the risk layer (sourced from config). */
 export interface RiskThresholds {
@@ -20,6 +21,8 @@ export interface RiskInput {
    * skips the extra RPC); the check then degrades to `unknown`.
    */
   holderOwners?: (string | null)[];
+  /** Buy→sell round-trip simulation (Jupiter); absent ⇒ the sell-path check is `unknown`. */
+  honeypot?: HoneypotProbe | null;
   thresholds: RiskThresholds;
   /** Addresses excluded from concentration (LP/pool/curve, known programs). */
   excludeAddresses: string[];
@@ -189,6 +192,81 @@ export function checkInsiderCluster(input: RiskInput): RiskCheck {
     status: 'pass',
     severity,
     detail: `Top ${accounts} holders are ${distinct} distinct wallets — no obvious clustering.`,
+  };
+}
+
+/**
+ * Sell-path / honeypot check from a simulated buy→sell round-trip (Jupiter). A
+ * token you can buy but not sell is the canonical honeypot; a round-trip that
+ * loses most of its value is a punitive transfer tax. Both are hard sell signals.
+ * Degrades to `unknown` (weighs nothing) when the probe is absent, the token
+ * isn't on Jupiter yet (pre-migration), or a quote was only transiently
+ * unavailable — we never accuse on a flaky network.
+ */
+export function checkSellPath(input: RiskInput): RiskCheck {
+  const id = 'sell_path';
+  const label = 'Sell path (honeypot)';
+  const severity = 'critical';
+  const p = input.honeypot;
+
+  if (!p) {
+    return { id, label, status: 'unknown', severity, detail: 'Sell-path simulation unavailable.' };
+  }
+  if (p.reason === 'not-listed') {
+    return {
+      id,
+      label,
+      status: 'unknown',
+      severity,
+      detail:
+        'Not tradable on Jupiter yet (pre-migration / unlisted) — the sell path can’t be simulated.',
+    };
+  }
+  if (p.reason === 'unavailable') {
+    return {
+      id,
+      label,
+      status: 'unknown',
+      severity,
+      detail: 'Sell quote was temporarily unavailable.',
+    };
+  }
+  if (p.reason === 'sell-blocked') {
+    return {
+      id,
+      label,
+      status: 'fail',
+      severity,
+      detail: 'Buys route but a SELL does not — selling appears blocked. Honeypot pattern.',
+    };
+  }
+  // reason 'ok' — judge the round-trip retention.
+  const ratio = p.roundTripRatio ?? 1;
+  const lossPct = (1 - ratio) * 100;
+  if (ratio < 0.5) {
+    return {
+      id,
+      label,
+      status: 'fail',
+      severity,
+      detail: `A simulated round-trip loses ${lossPct.toFixed(0)}% instantly — punitive sell tax or trap.`,
+    };
+  }
+  if (ratio < 0.85) {
+    return {
+      id,
+      label,
+      status: 'warn',
+      severity: 'high',
+      detail: `A simulated round-trip loses ${lossPct.toFixed(0)}% to tax/slippage — hard to exit cleanly.`,
+    };
+  }
+  return {
+    id,
+    label,
+    status: 'pass',
+    severity,
+    detail: `Sell simulated cleanly (~${(ratio * 100).toFixed(0)}% retained on a round-trip).`,
   };
 }
 

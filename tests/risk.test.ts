@@ -118,7 +118,7 @@ describe('assessRisk aggregation', () => {
     expect(report.tier).toBe('low');
     expect(report.sources).toEqual(['onchain']);
     expect(report.computedAt).toBe(123);
-    expect(report.checks).toHaveLength(6);
+    expect(report.checks).toHaveLength(7);
   });
 
   it('scores a rug-shaped token critical', () => {
@@ -152,7 +152,7 @@ describe('assessRisk aggregation', () => {
     });
 
     expect(report.sources).toEqual(['onchain', 'rugcheck']);
-    expect(report.checks).toHaveLength(7); // 6 on-chain + 1 from RugCheck
+    expect(report.checks).toHaveLength(8); // 7 on-chain + 1 from RugCheck
     expect(report.checks.some((c) => c.id.startsWith('rugcheck_'))).toBe(true);
     expect(report.score).toBeGreaterThan(0); // the warn nudges it above a clean 0
   });
@@ -160,6 +160,6 @@ describe('assessRisk aggregation', () => {
   it('still scores from our own checks when RugCheck is absent (null)', () => {
     const report = assessRisk(snapshot({ mintAuthority: null }), { rugCheck: null });
     expect(report.sources).toEqual(['onchain']);
-    expect(report.checks).toHaveLength(6);
+    expect(report.checks).toHaveLength(7);
   });
 });
