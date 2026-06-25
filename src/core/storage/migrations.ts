@@ -227,4 +227,23 @@ export const migrations: Migration[] = [
       `);
     },
   },
+  {
+    version: 8,
+    name: 'holdings',
+    // Manual portfolio tracker — one row per coin (CoinGecko id), with the
+    // quantity held and the average USD cost basis. No wallet sync; this is the
+    // user's hand-entered book, priced live off the market providers.
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS holdings (
+          coin_id      TEXT PRIMARY KEY,
+          symbol       TEXT NOT NULL,
+          name         TEXT NOT NULL,
+          amount       REAL NOT NULL,
+          avg_cost_usd REAL NOT NULL,
+          added_at     INTEGER NOT NULL
+        );
+      `);
+    },
+  },
 ];

@@ -73,7 +73,8 @@ export function runMigrations(db: Db, list: Migration[] = defaultMigrations): nu
  * and any already-resolved `deployer_wallet`.
  */
 export function upsertTokenSnapshot(snapshot: TokenSnapshot, db: Db): void {
-  db.prepare(`
+  db.prepare(
+    `
     INSERT INTO tokens (mint, name, symbol, created_at, observed_at, price_sol,
       market_cap_sol, liquidity_sol, total_supply, deployer_wallet, mint_authority,
       freeze_authority, token_program, risky_extensions, source)
@@ -89,7 +90,8 @@ export function upsertTokenSnapshot(snapshot: TokenSnapshot, db: Db): void {
       mint_authority  = excluded.mint_authority,
       freeze_authority = excluded.freeze_authority,
       risky_extensions = excluded.risky_extensions
-  `).run({
+  `,
+  ).run({
     mint: snapshot.mint,
     name: snapshot.name,
     symbol: snapshot.symbol,
@@ -114,10 +116,12 @@ export function upsertTokenSnapshot(snapshot: TokenSnapshot, db: Db): void {
  * dropped rather than erroring.
  */
 export function insertRiskReport(report: RiskReport, db: Db): void {
-  db.prepare(`
+  db.prepare(
+    `
     INSERT OR IGNORE INTO risk_reports (mint, score, tier, sources, checks, computed_at)
     VALUES (@mint, @score, @tier, @sources, @checks, @computed_at)
-  `).run({
+  `,
+  ).run({
     mint: report.mint,
     score: report.score,
     tier: report.tier,
@@ -143,11 +147,13 @@ export function insertTokenHistory(
   riskScore: number,
   db: Db,
 ): void {
-  db.prepare(`
+  db.prepare(
+    `
     INSERT OR IGNORE INTO token_history
       (mint, observed_at, price_sol, market_cap_sol, liquidity_sol, risk_score)
     VALUES (@mint, @observed_at, @price_sol, @market_cap_sol, @liquidity_sol, @risk_score)
-  `).run({
+  `,
+  ).run({
     mint,
     observed_at: snapshot.observedAt,
     price_sol: snapshot.priceSol,
@@ -214,11 +220,13 @@ export function getSignalsForMint(mint: string, db: Db, limit = 50): Signal[] {
  * on the trade's id.
  */
 export function insertTrade(trade: Trade, db: Db, accountId: string | null = null): void {
-  db.prepare(`
+  db.prepare(
+    `
     INSERT OR IGNORE INTO trades
       (id, mode, side, mint, amount_sol, token_amount, fee_sol, status, tx_signature, signal_id, account_id, created_at)
     VALUES (@id, @mode, @side, @mint, @amount_sol, @token_amount, @fee_sol, @status, @tx_signature, @signal_id, @account_id, @created_at)
-  `).run({
+  `,
+  ).run({
     id: trade.id,
     mode: trade.mode,
     side: trade.side,
@@ -241,7 +249,8 @@ export function insertTrade(trade: Trade, db: Db, accountId: string | null = nul
  */
 export function saveSimAccount(account: SimAccount, db: Db, now = Date.now()): void {
   const save = db.transaction(() => {
-    db.prepare(`
+    db.prepare(
+      `
       INSERT INTO sim_accounts
         (id, mode, starting_balance_sol, cash_sol, realized_pnl_sol, unrealized_pnl_sol, updated_at)
       VALUES (@id, @mode, @starting, @cash, @realized, @unrealized, @updated)
@@ -250,7 +259,8 @@ export function saveSimAccount(account: SimAccount, db: Db, now = Date.now()): v
         realized_pnl_sol   = excluded.realized_pnl_sol,
         unrealized_pnl_sol = excluded.unrealized_pnl_sol,
         updated_at         = excluded.updated_at
-    `).run({
+    `,
+    ).run({
       id: account.id,
       mode: account.mode,
       starting: account.startingBalanceSol,
@@ -321,9 +331,10 @@ export function loadSimAccount(id: string, db: Db): SimAccount | null {
   }));
 
   const equityCurve = (
-    db
-      .prepare('SELECT t, equity_sol FROM sim_equity WHERE account_id = ? ORDER BY t')
-      .all(id) as { t: number; equity_sol: number }[]
+    db.prepare('SELECT t, equity_sol FROM sim_equity WHERE account_id = ? ORDER BY t').all(id) as {
+      t: number;
+      equity_sol: number;
+    }[]
   ).map<EquityPoint>((e) => ({ t: e.t, equitySol: e.equity_sol }));
 
   const trades = (
@@ -430,7 +441,8 @@ export function getTokenSnapshot(mint: string, db: Db): TokenSnapshot | null {
  * preserved.
  */
 export function upsertTrackedWallet(wallet: TrackedWallet, db: Db): void {
-  db.prepare(`
+  db.prepare(
+    `
     INSERT INTO tracked_wallets (address, label, category, twitter, notes, added_at)
     VALUES (@address, @label, @category, @twitter, @notes, @added_at)
     ON CONFLICT (address) DO UPDATE SET
@@ -438,7 +450,8 @@ export function upsertTrackedWallet(wallet: TrackedWallet, db: Db): void {
       category = excluded.category,
       twitter  = excluded.twitter,
       notes    = excluded.notes
-  `).run({
+  `,
+  ).run({
     address: wallet.address,
     label: wallet.label,
     category: wallet.category,
@@ -481,13 +494,15 @@ export function removeTrackedWallet(address: string, db: Db): void {
 
 /** Persist one {@link WalletHit}. Idempotent on its id. */
 export function insertWalletHit(hit: WalletHit, db: Db): void {
-  db.prepare(`
+  db.prepare(
+    `
     INSERT OR IGNORE INTO wallet_hits
       (id, address, label, mint, token_name, token_symbol, side, amount_sol,
        token_amount, market_cap_sol, tx_signature, at)
     VALUES (@id, @address, @label, @mint, @token_name, @token_symbol, @side,
        @amount_sol, @token_amount, @market_cap_sol, @tx_signature, @at)
-  `).run({
+  `,
+  ).run({
     id: hit.id,
     address: hit.address,
     label: hit.label,
@@ -600,15 +615,13 @@ export function getTokenHistory(mint: string, db: Db, limit = 200): TokenHistory
     risk_score: number | null;
   }[];
 
-  return rows
-    .reverse()
-    .map((r) => ({
-      observedAt: r.observed_at,
-      priceSol: r.price_sol,
-      marketCapSol: r.market_cap_sol,
-      liquiditySol: r.liquidity_sol,
-      riskScore: r.risk_score,
-    }));
+  return rows.reverse().map((r) => ({
+    observedAt: r.observed_at,
+    priceSol: r.price_sol,
+    marketCapSol: r.market_cap_sol,
+    liquiditySol: r.liquidity_sol,
+    riskScore: r.risk_score,
+  }));
 }
 
 // ---------------------------------------------------------------------------
@@ -629,4 +642,64 @@ export function setSetting(key: string, value: string, db: Db): void {
     `INSERT INTO app_settings (key, value) VALUES (?, ?)
      ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
   ).run(key, value);
+}
+
+// ---------------------------------------------------------------------------
+// Holdings — the manual portfolio book (migration 8)
+// ---------------------------------------------------------------------------
+
+/** One hand-entered holding: a quantity of a coin at an average USD cost. */
+export interface Holding {
+  /** CoinGecko id (stable identity). */
+  coinId: string;
+  symbol: string;
+  name: string;
+  /** Quantity held (whole coins). */
+  amount: number;
+  /** Average cost basis, USD per coin. */
+  avgCostUsd: number;
+  /** Unix ms the holding was first added. */
+  addedAt: number;
+}
+
+interface HoldingRow {
+  coin_id: string;
+  symbol: string;
+  name: string;
+  amount: number;
+  avg_cost_usd: number;
+  added_at: number;
+}
+
+const toHolding = (r: HoldingRow): Holding => ({
+  coinId: r.coin_id,
+  symbol: r.symbol,
+  name: r.name,
+  amount: r.amount,
+  avgCostUsd: r.avg_cost_usd,
+  addedAt: r.added_at,
+});
+
+/** All holdings, newest first. */
+export function listHoldings(db: Db): Holding[] {
+  const rows = db.prepare('SELECT * FROM holdings ORDER BY added_at DESC').all() as HoldingRow[];
+  return rows.map(toHolding);
+}
+
+/** Add or update a holding (keyed by coin id); preserves the original `addedAt`. */
+export function upsertHolding(h: Holding, db: Db): void {
+  db.prepare(
+    `INSERT INTO holdings (coin_id, symbol, name, amount, avg_cost_usd, added_at)
+     VALUES (@coinId, @symbol, @name, @amount, @avgCostUsd, @addedAt)
+     ON CONFLICT(coin_id) DO UPDATE SET
+       symbol = excluded.symbol,
+       name = excluded.name,
+       amount = excluded.amount,
+       avg_cost_usd = excluded.avg_cost_usd`,
+  ).run(h);
+}
+
+/** Remove a holding by coin id. */
+export function removeHolding(coinId: string, db: Db): void {
+  db.prepare('DELETE FROM holdings WHERE coin_id = ?').run(coinId);
 }

@@ -20,6 +20,7 @@ import type {
 } from '../core/market';
 import type { FeedStatus } from '../core/ingestion/websocket';
 import type { TokenHistoryPoint } from '../core/storage';
+import type { PortfolioSummary, PortfolioRow } from '../core/portfolio';
 
 export type {
   FeedStatus,
@@ -44,7 +45,18 @@ export type {
   Ohlc,
   MarketCoin,
   TrendingCoin,
+  PortfolioSummary,
+  PortfolioRow,
 };
+
+/** Fields the user supplies when adding/updating a holding. */
+export interface HoldingInput {
+  coinId: string;
+  symbol: string;
+  name: string;
+  amount: number;
+  avgCostUsd: number;
+}
 
 /** Chart timeframe buttons. */
 export type CandleTimeframe = '1H' | '1D' | '1W' | '1M' | '1Y';
@@ -218,6 +230,9 @@ export const IPC = {
   COIN_CANDLES: 'pumpdeck:market:candles',
   MARKETS: 'pumpdeck:market:markets',
   TRENDING: 'pumpdeck:market:trending',
+  PORTFOLIO_GET: 'pumpdeck:portfolio:get',
+  PORTFOLIO_ADD: 'pumpdeck:portfolio:add',
+  PORTFOLIO_REMOVE: 'pumpdeck:portfolio:remove',
   COINS_GET: 'pumpdeck:coins:get',
   COINS_SET: 'pumpdeck:coins:set',
   COINS_SEARCH: 'pumpdeck:coins:search',
@@ -346,6 +361,12 @@ export interface PumpDeckAPI {
   getMarkets(): Promise<MarketCoin[]>;
   /** The current trending board. */
   getTrending(): Promise<TrendingCoin[]>;
+  /** The valued manual-portfolio book (holdings priced live). */
+  getPortfolio(): Promise<PortfolioSummary>;
+  /** Add or update a holding; returns the recomputed portfolio. */
+  addHolding(input: HoldingInput): Promise<PortfolioSummary>;
+  /** Remove a holding by coin id; returns the recomputed portfolio. */
+  removeHolding(coinId: string): Promise<PortfolioSummary>;
   /** The coin catalog + the user's currently-tracked set (for the coin picker). */
   getCoins(): Promise<CoinSelection>;
   /** Replace the tracked set (ticker + long-term + sim); returns the saved set. */

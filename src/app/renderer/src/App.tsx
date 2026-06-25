@@ -7,6 +7,7 @@ import { LongTermPanel } from './components/LongTermPanel';
 import { SimulationPanel } from './components/SimulationPanel';
 import { MarketsPanel } from './components/MarketsPanel';
 import { ChartsPanel } from './components/ChartsPanel';
+import { PortfolioPanel } from './components/PortfolioPanel';
 import { SettingsPanel } from './components/SettingsPanel';
 import type { ExecutionMode } from '../../ipc-types';
 
@@ -18,6 +19,7 @@ type Tab =
   | 'simulation'
   | 'markets'
   | 'charts'
+  | 'portfolio'
   | 'settings';
 
 const ORDER: Tab[] = [
@@ -28,6 +30,7 @@ const ORDER: Tab[] = [
   'simulation',
   'markets',
   'charts',
+  'portfolio',
   'settings',
 ];
 
@@ -90,6 +93,20 @@ function Icon({ id }: { id: Tab }) {
         <circle cx="10" cy="19" r="1.6" fill="currentColor" stroke="none" />
       </svg>
     );
+  if (id === 'portfolio')
+    return (
+      <svg {...common}>
+        <path d="M12 3v18" />
+        <path d="M12 7c-3 0-4 1.2-4 2.5S9 12 12 12s4 1.2 4 2.5S15 17 12 17" />
+      </svg>
+    );
+  if (id === 'charts')
+    return (
+      <svg {...common}>
+        <path d="M4 19V5M4 19h16" opacity="0.45" />
+        <path d="m7 14 3.5-4 3 2.5L20 6" />
+      </svg>
+    );
   return (
     <svg {...common}>
       <path d="M4 19V5M4 19h16" opacity="0.45" />
@@ -106,6 +123,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'simulation', label: 'Simulation' },
   { id: 'markets', label: 'Markets' },
   { id: 'charts', label: 'Charts' },
+  { id: 'portfolio', label: 'Portfolio' },
 ];
 
 const SPRING = [0.32, 0.72, 0, 1] as const;
@@ -467,6 +485,7 @@ export function App() {
             {tab === 'simulation' && <SimulationPanel />}
             {tab === 'markets' && <MarketsPanel onOpenChart={openChart} />}
             {tab === 'charts' && <ChartsPanel initialCoinId={chartCoin} />}
+            {tab === 'portfolio' && <PortfolioPanel />}
             {tab === 'settings' && <SettingsPanel />}
           </motion.div>
         </AnimatePresence>

@@ -111,6 +111,15 @@ const api: PumpDeckAPI = {
 
   getTrending: () => ipcRenderer.invoke(IPC.TRENDING) as ReturnType<PumpDeckAPI['getTrending']>,
 
+  getPortfolio: () =>
+    ipcRenderer.invoke(IPC.PORTFOLIO_GET) as ReturnType<PumpDeckAPI['getPortfolio']>,
+
+  addHolding: (input) =>
+    ipcRenderer.invoke(IPC.PORTFOLIO_ADD, input) as ReturnType<PumpDeckAPI['addHolding']>,
+
+  removeHolding: (coinId) =>
+    ipcRenderer.invoke(IPC.PORTFOLIO_REMOVE, coinId) as ReturnType<PumpDeckAPI['removeHolding']>,
+
   getCoins: () => ipcRenderer.invoke(IPC.COINS_GET) as ReturnType<PumpDeckAPI['getCoins']>,
 
   setTrackedCoins: (coins) =>

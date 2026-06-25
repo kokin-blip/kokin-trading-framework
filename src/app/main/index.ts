@@ -17,7 +17,12 @@ import {
   loadSimAccount,
   getSetting,
   setSetting,
+  listHoldings,
+  upsertHolding,
+  removeHolding,
+  type Holding,
 } from '../../core/storage';
+import { computePortfolio, type PortfolioSummary } from '../../core/portfolio';
 import { createPaperSession, DEFAULT_PAPER_EXIT, type PaperSession } from '../../core/execution';
 import { createSimAccount, summarizeSimAccount, closedTrades } from '../../core/simulation';
 import type { ClosedTrade } from '../../core/types/simulation';
@@ -56,7 +61,13 @@ import {
   type MarketCoin as MarketCoinRow,
   type TrendingCoin,
 } from '../../core/market';
-import type { LongTermSignal, LongTermSim, CandleTimeframe, CandleSeries } from '../ipc-types';
+import type {
+  LongTermSignal,
+  LongTermSim,
+  CandleTimeframe,
+  CandleSeries,
+  HoldingInput,
+} from '../ipc-types';
 import {
   createDexScreenerEnricher,
   createPumpPortalFeed,
@@ -619,6 +630,30 @@ async function getTrending(): Promise<TrendingCoin[]> {
   const coins = await fetchTrending(marketHttp);
   if (coins.length > 0) trendingCache = { coins, at: Date.now() };
   return trendingCache?.coins ?? [];
+}
+
+/** Live USD prices for an arbitrary set of holdings (CoinGecko, Coinbase fallback). */
+async function priceHoldings(holdings: Holding[]): Promise<Record<string, number | undefined>> {
+  if (holdings.length === 0) return {};
+  const coins: CoinMeta[] = holdings.map((h) => ({
+    id: h.coinId,
+    symbol: h.symbol,
+    name: h.name,
+    kind: 'custom',
+  }));
+  let priced = marketHttp ? await fetchMajorCoins(marketHttp, coins) : [];
+  if (priced.length === 0 && coinbaseHttp) priced = await fetchCoinbaseSpot(coinbaseHttp, coins);
+  const byId: Record<string, number | undefined> = {};
+  for (const p of priced) byId[p.id] = p.priceUsd;
+  return byId;
+}
+
+/** The valued portfolio (holdings priced live). Empty when no DB / no holdings. */
+async function getPortfolio(): Promise<PortfolioSummary> {
+  if (!db) return computePortfolio([], {});
+  const holdings = listHoldings(db);
+  const prices = await priceHoldings(holdings);
+  return computePortfolio(holdings, prices);
 }
 
 /** Chart timeframe → Coinbase granularity, CoinGecko days, and how many candles to keep. */
@@ -1293,6 +1328,31 @@ function registerIpc(): void {
 
   ipcMain.handle(IPC.MARKETS, () => getMarkets());
   ipcMain.handle(IPC.TRENDING, () => getTrending());
+
+  // ── Portfolio (manual holdings book) ──
+  ipcMain.handle(IPC.PORTFOLIO_GET, () => getPortfolio());
+
+  ipcMain.handle(IPC.PORTFOLIO_ADD, (_event, input: HoldingInput): Promise<PortfolioSummary> => {
+    if (db && input && typeof input.coinId === 'string' && input.amount > 0) {
+      upsertHolding(
+        {
+          coinId: input.coinId,
+          symbol: input.symbol,
+          name: input.name,
+          amount: input.amount,
+          avgCostUsd: Math.max(0, input.avgCostUsd),
+          addedAt: Date.now(),
+        },
+        db,
+      );
+    }
+    return getPortfolio();
+  });
+
+  ipcMain.handle(IPC.PORTFOLIO_REMOVE, (_event, coinId: string): Promise<PortfolioSummary> => {
+    if (db && typeof coinId === 'string') removeHolding(coinId, db);
+    return getPortfolio();
+  });
 
   // ── Tracked-coin selection (drives ticker + long-term + simulation) ──
   ipcMain.handle(IPC.COINS_GET, () => ({ catalog: COIN_CATALOG, tracked: trackedCoins }));
