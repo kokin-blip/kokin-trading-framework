@@ -71,9 +71,9 @@ function Candles({ candles }: { candles: Ohlc[] }) {
   );
 }
 
-export function ChartsPanel() {
+export function ChartsPanel({ initialCoinId }: { initialCoinId?: string }) {
   const [catalog, setCatalog] = useState<CoinMeta[]>([]);
-  const [coinId, setCoinId] = useState('bitcoin');
+  const [coinId, setCoinId] = useState(initialCoinId ?? 'bitcoin');
   const [timeframe, setTimeframe] = useState<CandleTimeframe>('1D');
   const [series, setSeries] = useState<CandleSeries | null>(null);
   const [loading, setLoading] = useState(true);
@@ -104,7 +104,17 @@ export function ChartsPanel() {
     };
   }, [coinId, timeframe]);
 
-  const coin = catalog.find((c) => c.id === coinId);
+  // Always include the selected coin in the dropdown, even if it came from
+  // Markets/trending and isn't in the catalog.
+  const options = useMemo(() => {
+    if (catalog.some((c) => c.id === coinId)) return catalog;
+    return [
+      { id: coinId, symbol: coinId.toUpperCase(), name: coinId, kind: 'custom' as const },
+      ...catalog,
+    ];
+  }, [catalog, coinId]);
+
+  const coin = options.find((c) => c.id === coinId);
   const candles = series?.candles ?? [];
   const last = candles[candles.length - 1]?.c ?? null;
   const first = candles[0]?.o ?? null;
@@ -163,7 +173,7 @@ export function ChartsPanel() {
                 outline: 'none',
               }}
             >
-              {catalog.map((c) => (
+              {options.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.symbol} · {c.name}
                 </option>

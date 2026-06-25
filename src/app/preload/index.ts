@@ -107,6 +107,10 @@ const api: PumpDeckAPI = {
       PumpDeckAPI['getCoinCandles']
     >,
 
+  getMarkets: () => ipcRenderer.invoke(IPC.MARKETS) as ReturnType<PumpDeckAPI['getMarkets']>,
+
+  getTrending: () => ipcRenderer.invoke(IPC.TRENDING) as ReturnType<PumpDeckAPI['getTrending']>,
+
   getCoins: () => ipcRenderer.invoke(IPC.COINS_GET) as ReturnType<PumpDeckAPI['getCoins']>,
 
   setTrackedCoins: (coins) =>

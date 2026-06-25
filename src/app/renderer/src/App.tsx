@@ -5,13 +5,31 @@ import { AnalyzePanel } from './components/AnalyzePanel';
 import { FeedPanel } from './components/FeedPanel';
 import { LongTermPanel } from './components/LongTermPanel';
 import { SimulationPanel } from './components/SimulationPanel';
+import { MarketsPanel } from './components/MarketsPanel';
 import { ChartsPanel } from './components/ChartsPanel';
 import { SettingsPanel } from './components/SettingsPanel';
 import type { ExecutionMode } from '../../ipc-types';
 
-type Tab = 'home' | 'analyze' | 'feed' | 'longterm' | 'simulation' | 'charts' | 'settings';
+type Tab =
+  | 'home'
+  | 'analyze'
+  | 'feed'
+  | 'longterm'
+  | 'simulation'
+  | 'markets'
+  | 'charts'
+  | 'settings';
 
-const ORDER: Tab[] = ['home', 'analyze', 'feed', 'longterm', 'simulation', 'charts', 'settings'];
+const ORDER: Tab[] = [
+  'home',
+  'analyze',
+  'feed',
+  'longterm',
+  'simulation',
+  'markets',
+  'charts',
+  'settings',
+];
 
 /** Ultra-light 1.6px line icons (no thick Lucide / emoji). */
 function Icon({ id }: { id: Tab }) {
@@ -63,6 +81,15 @@ function Icon({ id }: { id: Tab }) {
         <path d="M12 8v4l3 2" />
       </svg>
     );
+  if (id === 'markets')
+    return (
+      <svg {...common}>
+        <path d="M3 5h18M3 12h18M3 19h18" />
+        <circle cx="7" cy="5" r="1.6" fill="currentColor" stroke="none" />
+        <circle cx="15" cy="12" r="1.6" fill="currentColor" stroke="none" />
+        <circle cx="10" cy="19" r="1.6" fill="currentColor" stroke="none" />
+      </svg>
+    );
   return (
     <svg {...common}>
       <path d="M4 19V5M4 19h16" opacity="0.45" />
@@ -77,6 +104,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'feed', label: 'Live Feed' },
   { id: 'longterm', label: 'Long-term' },
   { id: 'simulation', label: 'Simulation' },
+  { id: 'markets', label: 'Markets' },
   { id: 'charts', label: 'Charts' },
 ];
 
@@ -201,6 +229,7 @@ export function App() {
   const [tab, setTab] = useState<Tab>('home');
   const [prevIdx, setPrevIdx] = useState(0);
   const [analyzeMint, setAnalyzeMint] = useState<string | undefined>(undefined);
+  const [chartCoin, setChartCoin] = useState<string | undefined>(undefined);
   const [mode, setMode] = useState<ExecutionMode>('paper');
   const [autoTrade, setAutoTrade] = useState(false);
   const tabIdx = ORDER.indexOf(tab);
@@ -226,6 +255,12 @@ export function App() {
   function analyzeFromDashboard(mint: string) {
     setAnalyzeMint(mint);
     switchTab('analyze');
+  }
+
+  // Deep-link from Markets: open a coin in the Charts tab.
+  function openChart(coinId: string) {
+    setChartCoin(coinId);
+    switchTab('charts');
   }
 
   return (
@@ -430,7 +465,8 @@ export function App() {
             {tab === 'feed' && <FeedPanel />}
             {tab === 'longterm' && <LongTermPanel />}
             {tab === 'simulation' && <SimulationPanel />}
-            {tab === 'charts' && <ChartsPanel />}
+            {tab === 'markets' && <MarketsPanel onOpenChart={openChart} />}
+            {tab === 'charts' && <ChartsPanel initialCoinId={chartCoin} />}
             {tab === 'settings' && <SettingsPanel />}
           </motion.div>
         </AnimatePresence>

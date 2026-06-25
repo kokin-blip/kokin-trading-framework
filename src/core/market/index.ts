@@ -14,6 +14,7 @@ export {
   type Ohlc,
 } from './prices';
 export { fetchFearGreed, classify, FNG_HOST, type FearGreed } from './feargreed';
+export { fetchMarkets, fetchTrending, type MarketCoin, type TrendingCoin } from './markets';
 export { fetchUnlock, unlockSlug, UNLOCKS_HOST, type TokenUnlock } from './unlocks';
 export {
   fetchCoinbaseSpot,

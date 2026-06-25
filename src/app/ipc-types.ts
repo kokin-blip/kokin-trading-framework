@@ -15,6 +15,8 @@ import type {
   FearGreed,
   TokenUnlock,
   Ohlc,
+  MarketCoin,
+  TrendingCoin,
 } from '../core/market';
 import type { FeedStatus } from '../core/ingestion/websocket';
 import type { TokenHistoryPoint } from '../core/storage';
@@ -40,6 +42,8 @@ export type {
   FearGreed,
   TokenUnlock,
   Ohlc,
+  MarketCoin,
+  TrendingCoin,
 };
 
 /** Chart timeframe buttons. */
@@ -212,6 +216,8 @@ export const IPC = {
   MARKET_PRICES: 'pumpdeck:market:prices',
   FEAR_GREED: 'pumpdeck:market:feargreed',
   COIN_CANDLES: 'pumpdeck:market:candles',
+  MARKETS: 'pumpdeck:market:markets',
+  TRENDING: 'pumpdeck:market:trending',
   COINS_GET: 'pumpdeck:coins:get',
   COINS_SET: 'pumpdeck:coins:set',
   COINS_SEARCH: 'pumpdeck:coins:search',
@@ -336,6 +342,10 @@ export interface PumpDeckAPI {
   getFearGreedIndex(): Promise<FearGreed | null>;
   /** OHLC candles for a coin at a timeframe (Coinbase, CoinGecko fallback). */
   getCoinCandles(coinId: string, timeframe: CandleTimeframe): Promise<CandleSeries>;
+  /** Top coins by market cap (with 24h/7d moves) for the Markets tab. */
+  getMarkets(): Promise<MarketCoin[]>;
+  /** The current trending board. */
+  getTrending(): Promise<TrendingCoin[]>;
   /** The coin catalog + the user's currently-tracked set (for the coin picker). */
   getCoins(): Promise<CoinSelection>;
   /** Replace the tracked set (ticker + long-term + sim); returns the saved set. */

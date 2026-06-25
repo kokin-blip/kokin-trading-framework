@@ -191,3 +191,51 @@ describe('OHLC candle providers', () => {
     expect(await fetchCoinGeckoOhlc(httpReturning(null, false), 'bitcoin', 7)).toEqual([]);
   });
 });
+
+describe('market discovery providers', () => {
+  it('fetchMarkets maps the CoinGecko markets shape, dropping rows without a price', async () => {
+    const { fetchMarkets } = await import('../src/core/market');
+    const rows = await fetchMarkets(
+      httpReturning([
+        {
+          id: 'bitcoin',
+          symbol: 'btc',
+          name: 'Bitcoin',
+          image: 'x',
+          current_price: 65000,
+          market_cap: 1.3e12,
+          market_cap_rank: 1,
+          total_volume: 2e10,
+          price_change_percentage_24h: 2.5,
+          price_change_percentage_7d_in_currency: -3.1,
+          circulating_supply: 19e6,
+          ath: 99000,
+          ath_change_percentage: -34,
+        },
+        { id: 'noprice', symbol: 'np', name: 'NoPrice' }, // dropped
+      ]),
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      id: 'bitcoin',
+      symbol: 'BTC',
+      priceUsd: 65000,
+      change7dPct: -3.1,
+      rank: 1,
+    });
+  });
+
+  it('fetchTrending maps the trending board; both degrade to [] on failure', async () => {
+    const { fetchMarkets, fetchTrending } = await import('../src/core/market');
+    const t = await fetchTrending(
+      httpReturning({
+        coins: [
+          { item: { id: 'sui', symbol: 'sui', name: 'Sui', market_cap_rank: 12, thumb: 'u' } },
+        ],
+      }),
+    );
+    expect(t).toEqual([{ id: 'sui', symbol: 'SUI', name: 'Sui', rank: 12, thumb: 'u' }]);
+    expect(await fetchMarkets(httpReturning(null, false))).toEqual([]);
+    expect(await fetchTrending(httpReturning(null, false))).toEqual([]);
+  });
+});

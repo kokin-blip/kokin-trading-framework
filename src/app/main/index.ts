@@ -33,6 +33,8 @@ import {
   fetchCoinbaseDailyCloses,
   fetchCoinbaseCandles,
   fetchCoinGeckoOhlc,
+  fetchMarkets,
+  fetchTrending,
   coinbaseProduct,
   fetchUnlock,
   evaluateLongTerm,
@@ -51,6 +53,8 @@ import {
   type TokenUnlock,
   type Ohlc,
   type CoinbaseGranularity,
+  type MarketCoin as MarketCoinRow,
+  type TrendingCoin,
 } from '../../core/market';
 import type { LongTermSignal, LongTermSim, CandleTimeframe, CandleSeries } from '../ipc-types';
 import {
@@ -595,6 +599,28 @@ async function getUnlockCached(coin: CoinMeta): Promise<TokenUnlock | null> {
   return value;
 }
 
+/** Markets snapshot (top coins by mcap) — CoinGecko 429s, so cache ~2 min. */
+let marketsCache: { rows: MarketCoinRow[]; at: number } | null = null;
+const MARKETS_TTL_MS = 2 * 60_000;
+async function getMarkets(): Promise<MarketCoinRow[]> {
+  if (marketsCache && Date.now() - marketsCache.at < MARKETS_TTL_MS) return marketsCache.rows;
+  if (!marketHttp) return marketsCache?.rows ?? [];
+  const rows = await fetchMarkets(marketHttp);
+  if (rows.length > 0) marketsCache = { rows, at: Date.now() };
+  return marketsCache?.rows ?? [];
+}
+
+/** Trending board — cache ~5 min. */
+let trendingCache: { coins: TrendingCoin[]; at: number } | null = null;
+const TRENDING_TTL_MS = 5 * 60_000;
+async function getTrending(): Promise<TrendingCoin[]> {
+  if (trendingCache && Date.now() - trendingCache.at < TRENDING_TTL_MS) return trendingCache.coins;
+  if (!marketHttp) return trendingCache?.coins ?? [];
+  const coins = await fetchTrending(marketHttp);
+  if (coins.length > 0) trendingCache = { coins, at: Date.now() };
+  return trendingCache?.coins ?? [];
+}
+
 /** Chart timeframe → Coinbase granularity, CoinGecko days, and how many candles to keep. */
 const CANDLE_TF: Record<
   CandleTimeframe,
@@ -617,9 +643,16 @@ async function getCoinCandles(coinId: string, timeframe: CandleTimeframe): Promi
   const cached = candleCache.get(key);
   if (cached && Date.now() - cached.at < ttl) return cached.value;
 
-  const coin =
-    COIN_CATALOG.find((c) => c.id === coinId) ?? trackedCoins.find((c) => c.id === coinId);
-  if (!coin) return { candles: [], source: 'none' };
+  // Resolve from the catalog/tracked set, else synthesize a minimal coin so any
+  // CoinGecko id (e.g. a trending coin opened from Markets) still charts via the
+  // CoinGecko OHLC fallback (the Coinbase mapping just won't match unknown symbols).
+  const coin: CoinMeta = COIN_CATALOG.find((c) => c.id === coinId) ??
+    trackedCoins.find((c) => c.id === coinId) ?? {
+      id: coinId,
+      symbol: coinId.toUpperCase(),
+      name: coinId,
+      kind: 'custom',
+    };
   const cfg = CANDLE_TF[timeframe];
 
   let candles: Ohlc[] = [];
@@ -1257,6 +1290,9 @@ function registerIpc(): void {
   ipcMain.handle(IPC.COIN_CANDLES, (_event, coinId: string, timeframe: CandleTimeframe) =>
     getCoinCandles(coinId, timeframe),
   );
+
+  ipcMain.handle(IPC.MARKETS, () => getMarkets());
+  ipcMain.handle(IPC.TRENDING, () => getTrending());
 
   // ── Tracked-coin selection (drives ticker + long-term + simulation) ──
   ipcMain.handle(IPC.COINS_GET, () => ({ catalog: COIN_CATALOG, tracked: trackedCoins }));
