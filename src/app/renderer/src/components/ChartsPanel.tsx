@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import type { CoinMeta, CandleTimeframe, CandleSeries, Ohlc } from '../../../ipc-types';
+import type { CoinMeta, CandleTimeframe, CandleSeries, Ohlc, DcaResult } from '../../../ipc-types';
 
 const TIMEFRAMES: CandleTimeframe[] = ['1H', '1D', '1W', '1M', '1Y'];
 
@@ -280,6 +280,187 @@ export function ChartsPanel({ initialCoinId }: { initialCoinId?: string }) {
           </p>
         )}
       </div>
+
+      <DcaCard coinId={coinId} symbol={coin?.symbol ?? ''} />
+    </div>
+  );
+}
+
+const FREQ: { label: string; days: number }[] = [
+  { label: 'Daily', days: 1 },
+  { label: 'Weekly', days: 7 },
+  { label: 'Monthly', days: 30 },
+];
+
+/** "What if I'd DCA'd into this coin?" — a backtest over the coin's daily history. */
+function DcaCard({ coinId, symbol }: { coinId: string; symbol: string }) {
+  const [contrib, setContrib] = useState('100');
+  const [days, setDays] = useState(7);
+  const [plan, setPlan] = useState<DcaResult | null>(null);
+  const [ran, setRan] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    const amt = Number(contrib);
+    if (!(amt > 0)) return;
+    const t = setTimeout(() => {
+      void window.pumpdeck.getDcaPlan(coinId, amt, days).then((p) => {
+        if (!alive) return;
+        setPlan(p);
+        setRan(true);
+      });
+    }, 350);
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+  }, [coinId, contrib, days]);
+
+  const beatLump = plan !== null && plan.returnPct >= plan.lumpSumReturnPct;
+  const fmt = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`;
+  const pct = (n: number) => `${n >= 0 ? '+' : ''}${n.toFixed(0)}%`;
+
+  return (
+    <div
+      className="glass-card"
+      style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.85rem' }}
+    >
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'baseline',
+          justifyContent: 'space-between',
+          gap: '0.5rem',
+          flexWrap: 'wrap',
+        }}
+      >
+        <h3 className="section-title">DCA simulator · {symbol}</h3>
+        <span style={{ fontSize: '0.66rem', color: 'var(--text-dim)' }}>
+          over the coin&apos;s daily history
+        </span>
+      </div>
+      <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
+        <label
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.4rem',
+            fontSize: '0.78rem',
+            color: 'var(--text-muted)',
+          }}
+        >
+          $
+          <input
+            type="number"
+            value={contrib}
+            onChange={(e) => {
+              setContrib(e.target.value);
+            }}
+            style={{ width: 90 }}
+          />
+        </label>
+        <div
+          style={{
+            display: 'flex',
+            gap: '0.125rem',
+            padding: '0.15rem',
+            borderRadius: '0.6rem',
+            background: 'var(--surface-2)',
+            border: '1px solid var(--border)',
+          }}
+        >
+          {FREQ.map((f) => {
+            const active = days === f.days;
+            return (
+              <button
+                key={f.days}
+                onClick={() => {
+                  setDays(f.days);
+                }}
+                style={{
+                  background: active ? 'var(--accent-soft)' : 'transparent',
+                  border: active ? '1px solid var(--border-bright)' : '1px solid transparent',
+                  color: active ? 'var(--accent)' : 'var(--text-muted)',
+                  borderRadius: '0.45rem',
+                  padding: '0.3rem 0.7rem',
+                  fontSize: '0.72rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  fontFamily: 'inherit',
+                }}
+              >
+                {f.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {plan === null ? (
+        <p style={{ margin: 0, fontSize: '0.78rem', color: 'var(--text-dim)' }}>
+          {ran ? 'Not enough price history to simulate this one yet.' : 'Simulating…'}
+        </p>
+      ) : (
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            gap: '0.75rem 1.75rem',
+            alignItems: 'baseline',
+          }}
+        >
+          <Metric
+            label="Invested"
+            value={fmt(plan.investedUsd)}
+            note={`${plan.contributions} buys`}
+          />
+          <Metric
+            label="Worth now"
+            value={fmt(plan.valueUsd)}
+            color={plan.returnPct >= 0 ? 'var(--tier-low)' : 'var(--tier-high)'}
+            note={pct(plan.returnPct)}
+          />
+          <Metric
+            label="Avg cost"
+            value={`$${plan.avgCostUsd < 1 ? plan.avgCostUsd.toFixed(4) : plan.avgCostUsd.toLocaleString('en-US', { maximumFractionDigits: 2 })}`}
+          />
+          <Metric
+            label="vs lump-sum"
+            value={pct(plan.lumpSumReturnPct)}
+            color={beatLump ? 'var(--tier-low)' : 'var(--text-muted)'}
+            note={beatLump ? 'DCA won' : 'lump-sum won'}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Metric({
+  label,
+  value,
+  note,
+  color,
+}: {
+  label: string;
+  value: string;
+  note?: string;
+  color?: string;
+}) {
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.15rem' }}>
+      <span className="eyebrow">{label}</span>
+      <span
+        style={{
+          fontSize: '1.1rem',
+          fontWeight: 700,
+          color: color ?? 'var(--text)',
+          lineHeight: 1,
+        }}
+      >
+        {value}
+      </span>
+      {note && <span style={{ fontSize: '0.64rem', color: 'var(--text-dim)' }}>{note}</span>}
     </div>
   );
 }

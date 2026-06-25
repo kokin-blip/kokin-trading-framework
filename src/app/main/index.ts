@@ -40,6 +40,8 @@ import {
   fetchCoinGeckoOhlc,
   fetchMarkets,
   fetchTrending,
+  fetchYields,
+  dcaBacktest,
   coinbaseProduct,
   fetchUnlock,
   evaluateLongTerm,
@@ -51,6 +53,7 @@ import {
   COINBASE_HOST,
   FNG_HOST,
   UNLOCKS_HOST,
+  YIELDS_HOST,
   type MajorCoin,
   type CoinMeta,
   type CoinSearchResult,
@@ -60,6 +63,8 @@ import {
   type CoinbaseGranularity,
   type MarketCoin as MarketCoinRow,
   type TrendingCoin,
+  type CoinYield,
+  type DcaResult,
 } from '../../core/market';
 import type {
   LongTermSignal,
@@ -501,6 +506,8 @@ let coinbaseHttp: HttpClient | null = null;
 let fngHttp: HttpClient | null = null;
 /** Free, keyless DefiLlama emissions client for token-unlock schedules. */
 let unlockHttp: HttpClient | null = null;
+/** Free, keyless DefiLlama yields client for earn/staking APYs. */
+let yieldsHttp: HttpClient | null = null;
 /** Last good blue-chip prices + when fetched — served within the TTL and as a
  * fallback when CoinGecko is briefly unreachable (so the ticker never blanks). */
 let marketCache: { coins: MajorCoin[]; at: number } | null = null;
@@ -630,6 +637,34 @@ async function getTrending(): Promise<TrendingCoin[]> {
   const coins = await fetchTrending(marketHttp);
   if (coins.length > 0) trendingCache = { coins, at: Date.now() };
   return trendingCache?.coins ?? [];
+}
+
+/** Earn/staking APYs by symbol (DefiLlama) — large payload, cache 1h. */
+let yieldsCache: { value: Record<string, CoinYield>; at: number } | null = null;
+const YIELDS_TTL_MS = 60 * 60_000;
+async function getYields(): Promise<Record<string, CoinYield>> {
+  if (yieldsCache && Date.now() - yieldsCache.at < YIELDS_TTL_MS) return yieldsCache.value;
+  if (!yieldsHttp) return yieldsCache?.value ?? {};
+  const value = await fetchYields(yieldsHttp);
+  if (Object.keys(value).length > 0) yieldsCache = { value, at: Date.now() };
+  return yieldsCache?.value ?? {};
+}
+
+/** DCA backtest for a coin over its daily closes (reuses the long-term close cache). */
+async function getDcaPlan(
+  coinId: string,
+  contribUsd: number,
+  everyNDays: number,
+): Promise<DcaResult | null> {
+  const coin: CoinMeta = COIN_CATALOG.find((c) => c.id === coinId) ??
+    trackedCoins.find((c) => c.id === coinId) ?? {
+      id: coinId,
+      symbol: coinId.toUpperCase(),
+      name: coinId,
+      kind: 'custom',
+    };
+  const closes = await getClosesCached(coin);
+  return dcaBacktest(closes, contribUsd, everyNDays);
 }
 
 /** Live USD prices for an arbitrary set of holdings (CoinGecko, Coinbase fallback). */
@@ -1068,6 +1103,7 @@ async function initCore(): Promise<void> {
       return unlockBase.getJson<T>(url);
     },
   };
+  yieldsHttp = createFullHttpClient({ rateLimiter: rateRegistry.forDomain(YIELDS_HOST) });
 
   // Live thresholds = config, overlaid with any persisted UI overrides. This one
   // object is shared (by reference) with the pipeline and re-eval, so edits from
@@ -1328,6 +1364,10 @@ function registerIpc(): void {
 
   ipcMain.handle(IPC.MARKETS, () => getMarkets());
   ipcMain.handle(IPC.TRENDING, () => getTrending());
+  ipcMain.handle(IPC.YIELDS, () => getYields());
+  ipcMain.handle(IPC.DCA_PLAN, (_event, coinId: string, contribUsd: number, everyNDays: number) =>
+    getDcaPlan(coinId, contribUsd, everyNDays),
+  );
 
   // ── Portfolio (manual holdings book) ──
   ipcMain.handle(IPC.PORTFOLIO_GET, () => getPortfolio());

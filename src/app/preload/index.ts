@@ -120,6 +120,13 @@ const api: PumpDeckAPI = {
   removeHolding: (coinId) =>
     ipcRenderer.invoke(IPC.PORTFOLIO_REMOVE, coinId) as ReturnType<PumpDeckAPI['removeHolding']>,
 
+  getYields: () => ipcRenderer.invoke(IPC.YIELDS) as ReturnType<PumpDeckAPI['getYields']>,
+
+  getDcaPlan: (coinId, contribUsd, everyNDays) =>
+    ipcRenderer.invoke(IPC.DCA_PLAN, coinId, contribUsd, everyNDays) as ReturnType<
+      PumpDeckAPI['getDcaPlan']
+    >,
+
   getCoins: () => ipcRenderer.invoke(IPC.COINS_GET) as ReturnType<PumpDeckAPI['getCoins']>,
 
   setTrackedCoins: (coins) =>

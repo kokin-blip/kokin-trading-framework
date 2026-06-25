@@ -17,6 +17,8 @@ import type {
   Ohlc,
   MarketCoin,
   TrendingCoin,
+  CoinYield,
+  DcaResult,
 } from '../core/market';
 import type { FeedStatus } from '../core/ingestion/websocket';
 import type { TokenHistoryPoint } from '../core/storage';
@@ -45,6 +47,8 @@ export type {
   Ohlc,
   MarketCoin,
   TrendingCoin,
+  CoinYield,
+  DcaResult,
   PortfolioSummary,
   PortfolioRow,
 };
@@ -233,6 +237,8 @@ export const IPC = {
   PORTFOLIO_GET: 'pumpdeck:portfolio:get',
   PORTFOLIO_ADD: 'pumpdeck:portfolio:add',
   PORTFOLIO_REMOVE: 'pumpdeck:portfolio:remove',
+  YIELDS: 'pumpdeck:market:yields',
+  DCA_PLAN: 'pumpdeck:market:dca',
   COINS_GET: 'pumpdeck:coins:get',
   COINS_SET: 'pumpdeck:coins:set',
   COINS_SEARCH: 'pumpdeck:coins:search',
@@ -367,6 +373,10 @@ export interface PumpDeckAPI {
   addHolding(input: HoldingInput): Promise<PortfolioSummary>;
   /** Remove a holding by coin id; returns the recomputed portfolio. */
   removeHolding(coinId: string): Promise<PortfolioSummary>;
+  /** Best earn/staking APY per token symbol (DefiLlama). */
+  getYields(): Promise<Record<string, CoinYield>>;
+  /** DCA backtest for a coin: $`contribUsd` every `everyNDays` over its history. */
+  getDcaPlan(coinId: string, contribUsd: number, everyNDays: number): Promise<DcaResult | null>;
   /** The coin catalog + the user's currently-tracked set (for the coin picker). */
   getCoins(): Promise<CoinSelection>;
   /** Replace the tracked set (ticker + long-term + sim); returns the saved set. */

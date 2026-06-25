@@ -1,5 +1,10 @@
 import { useState, useEffect, useRef } from 'react';
-import type { PortfolioSummary, PortfolioRow, CoinSearchResult } from '../../../ipc-types';
+import type {
+  PortfolioSummary,
+  PortfolioRow,
+  CoinSearchResult,
+  CoinYield,
+} from '../../../ipc-types';
 
 function fmtUsd(n: number | null, dp = 2): string {
   if (n === null) return '—';
@@ -191,7 +196,15 @@ function AddHolding({ onAdded }: { onAdded: (s: PortfolioSummary) => void }) {
   );
 }
 
-function Row({ r, onRemove }: { r: PortfolioRow; onRemove: (id: string) => void }) {
+function Row({
+  r,
+  yld,
+  onRemove,
+}: {
+  r: PortfolioRow;
+  yld?: CoinYield;
+  onRemove: (id: string) => void;
+}) {
   const up = (r.pnlUsd ?? 0) >= 0;
   const pnlColor =
     r.pnlUsd === null ? 'var(--text-muted)' : up ? 'var(--tier-low)' : 'var(--tier-high)';
@@ -221,6 +234,14 @@ function Row({ r, onRemove }: { r: PortfolioRow; onRemove: (id: string) => void 
           {r.amount.toLocaleString('en-US', { maximumFractionDigits: 6 })} · @{' '}
           {fmtUsd(r.avgCostUsd)}
         </span>
+        {yld && (
+          <span
+            title={`Best earn: ${yld.project} on ${yld.chain} (TVL $${(yld.tvlUsd / 1e6).toFixed(0)}M)`}
+            style={{ fontSize: '0.6rem', fontWeight: 700, color: 'var(--tier-low)' }}
+          >
+            Earn {yld.apyPct.toFixed(1)}% APY
+          </span>
+        )}
       </span>
       <span style={{ textAlign: 'right', color: 'var(--text-muted)' }}>{fmtUsd(r.priceUsd)}</span>
       <span style={{ textAlign: 'right', fontWeight: 600 }}>{fmtUsd(r.valueUsd, 0)}</span>
@@ -258,6 +279,7 @@ function Row({ r, onRemove }: { r: PortfolioRow; onRemove: (id: string) => void 
 
 export function PortfolioPanel() {
   const [p, setP] = useState<PortfolioSummary | null>(null);
+  const [yields, setYields] = useState<Record<string, CoinYield>>({});
 
   useEffect(() => {
     let alive = true;
@@ -267,6 +289,9 @@ export function PortfolioPanel() {
       });
     };
     load();
+    void window.pumpdeck.getYields().then((y) => {
+      if (alive) setYields(y);
+    });
     const t = setInterval(load, 30_000);
     return () => {
       alive = false;
@@ -390,6 +415,7 @@ export function PortfolioPanel() {
             <Row
               key={r.coinId}
               r={r}
+              yld={yields[r.symbol]}
               onRemove={(id) => {
                 void window.pumpdeck.removeHolding(id).then(setP);
               }}
