@@ -1,4 +1,4 @@
-/** Named secrets PumpDeck stores in the OS keychain. */
+/** Named secrets kokintrader stores in the OS keychain. */
 export type SecretKey = 'rpc-url' | 'pumpportal-key' | 'birdeye-key' | 'wallet-private-key';
 
 /** Abstraction over keytar — injectable so tests use an in-memory fake. */
@@ -11,7 +11,7 @@ export interface SecretStore {
 /** Result type for secret reads — never throws across layer boundaries. */
 export type SecretResult = { found: true; value: string } | { found: false; reason: string };
 
-const SERVICE = 'pumpdeck';
+const SERVICE = 'kokintrader';
 
 /** Production SecretStore backed by the OS keychain via keytar. */
 export function createKeytarStore(): SecretStore {

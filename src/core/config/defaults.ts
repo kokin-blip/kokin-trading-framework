@@ -15,7 +15,7 @@ export const defaultConfig: Config = {
   rpcUrl: DEFAULT_RPC_URL,
   feedUrl: DEFAULT_FEED_URL,
   paperTradingDefault: true,
-  databasePath: './data/pumpdeck.db',
+  databasePath: './data/kokintrader.db',
   tradeLimits: {
     maxSolPerTrade: 0.1,
     maxSolPerDay: 1,

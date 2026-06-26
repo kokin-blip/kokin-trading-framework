@@ -1,9 +1,9 @@
 {
-  "name": "pumpdeck",
+  "name": "kokintrader",
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Decision-support tool with protected execution for analyzing (and eventually trading) pump.fun memecoins on Solana. macOS first.",
+  "description": "Long-term crypto portfolio, allocation & rebalancing tool. Coinbase-centric, paper-first. macOS first.",
   "license": "UNLICENSED",
   "packageManager": "pnpm@11.7.0",
   "engines": {
@@ -20,7 +20,7 @@
     "cli": "tsx src/cli/index.ts",
     "analyze": "tsx src/cli/index.ts analyze",
     "app:rebuild": "electron-rebuild -f -w better-sqlite3,keytar",
-    "pumpdeck": "pnpm app:dev",
+    "kokintrader": "pnpm app:dev",
     "app:dev": "pnpm app:rebuild && electron-vite dev",
     "app:build": "pnpm app:rebuild && electron-vite build",
     "app:preview": "electron-vite preview"
