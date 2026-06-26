@@ -14,3 +14,25 @@ export type { TradeMode, TradeSide, TradeStatus, Trade, OrderRequest, Relay, Sub
 export type { ExitTrigger, ExitRung, ExitPlan } from './exit';
 export type { FillModel, SimMode, SimPosition, EquityPoint, SimAccount } from './simulation';
 export type { WalletCategory, TrackedWallet, WalletTradeSide, WalletHit } from './wallet';
+
+// kokintrader — v1 portfolio model (the pivot; supersedes the memecoin types above
+// as those modules retire). See src/core/types/portfolio.ts.
+export type {
+  AssetRef,
+  CostBasisMethod,
+  AcquisitionSource,
+  TaxLot,
+  Disposal,
+  Holding,
+  AllocationSlice,
+  Allocation,
+  AllocationPolicy,
+  RebalancePlan,
+  RebalanceTrade,
+  Candle,
+  PriceSource,
+  AccountSource,
+  AssetCatalog,
+  ExecutionIntent,
+  Executor,
+} from './portfolio';
