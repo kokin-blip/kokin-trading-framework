@@ -1,0 +1,106 @@
+import { describe, expect, it } from 'vitest';
+import { disposeLots } from '../src/core/portfolio/costbasis';
+import type { AssetRef, TaxLot } from '../src/core/types';
+
+const YEAR = 365 * 24 * 60 * 60 * 1000;
+const NOW = 2_000_000_000_000;
+
+function asset(id: string): AssetRef {
+  return { id, symbol: id, name: id, coinbaseProductId: `${id}-USD`, coingeckoId: id.toLowerCase() };
+}
+
+function lot(
+  id: string,
+  assetId: string,
+  quantity: number,
+  costUsd: number,
+  acquiredAt: number,
+  remaining = quantity,
+): TaxLot {
+  return { id, asset: asset(assetId), quantity, remaining, costUsd, acquiredAt, source: 'manual', externalId: null };
+}
+
+// BTC lots: A is old (long-term) + cheap; B is recent (short-term) + expensive.
+const lotA = () => lot('A', 'BTC', 1, 10_000, NOW - 2 * YEAR); // long, $10k/unit
+const lotB = () => lot('B', 'BTC', 1, 20_000, NOW - 30 * 24 * 60 * 60 * 1000); // short, $20k/unit
+
+describe('disposeLots — method ordering', () => {
+  it('FIFO consumes the oldest lot first', () => {
+    const { disposals, updatedLots, shortfall } = disposeLots([lotA(), lotB()], 'BTC', 1, 30_000, 'fifo', NOW);
+    expect(shortfall).toBe(0);
+    expect(disposals).toHaveLength(1);
+    expect(disposals[0]).toMatchObject({ quantity: 1, costBasisUsd: 10_000, realizedPnlUsd: 20_000, longTerm: true });
+    // A fully consumed (dropped), B intact.
+    expect(updatedLots.map((l) => l.id)).toEqual(['B']);
+    expect(updatedLots[0]!.remaining).toBe(1);
+  });
+
+  it('LIFO consumes the newest lot first', () => {
+    const { disposals, updatedLots } = disposeLots([lotA(), lotB()], 'BTC', 1, 30_000, 'lifo', NOW);
+    expect(disposals[0]).toMatchObject({ costBasisUsd: 20_000, realizedPnlUsd: 10_000, longTerm: false });
+    expect(updatedLots.map((l) => l.id)).toEqual(['A']);
+  });
+
+  it('HIFO consumes the highest cost-per-unit lot first', () => {
+    const { disposals, updatedLots } = disposeLots([lotA(), lotB()], 'BTC', 1, 30_000, 'hifo', NOW);
+    expect(disposals[0]).toMatchObject({ costBasisUsd: 20_000, longTerm: false }); // B is pricier
+    expect(updatedLots.map((l) => l.id)).toEqual(['A']);
+  });
+
+  it('average uses a single pooled cost per unit', () => {
+    const { disposals } = disposeLots([lotA(), lotB()], 'BTC', 1, 30_000, 'average', NOW);
+    // pooled = (10k + 20k) / 2 = 15k/unit
+    expect(disposals[0]!.costBasisUsd).toBe(15_000);
+    expect(disposals[0]!.realizedPnlUsd).toBe(15_000);
+  });
+});
+
+describe('disposeLots — holding-period split', () => {
+  it('splits one sale into short- and long-term disposals with pro-rata proceeds', () => {
+    const { disposals, updatedLots, shortfall } = disposeLots([lotA(), lotB()], 'BTC', 2, 60_000, 'fifo', NOW);
+    expect(shortfall).toBe(0);
+    expect(disposals).toHaveLength(2);
+
+    const long = disposals.find((d) => d.longTerm)!;
+    const short = disposals.find((d) => !d.longTerm)!;
+    expect(long).toMatchObject({ quantity: 1, costBasisUsd: 10_000, proceedsUsd: 30_000, realizedPnlUsd: 20_000 });
+    expect(short).toMatchObject({ quantity: 1, costBasisUsd: 20_000, proceedsUsd: 30_000, realizedPnlUsd: 10_000 });
+    expect(updatedLots).toHaveLength(0); // both consumed
+  });
+});
+
+describe('disposeLots — partial + edge cases', () => {
+  it('partially consumes a lot, reducing remaining', () => {
+    const big = lot('C', 'ETH', 10, 1_000, NOW - 2 * YEAR); // $100/unit
+    const { disposals, updatedLots } = disposeLots([big], 'ETH', 3, 600, 'fifo', NOW);
+    expect(disposals[0]).toMatchObject({ quantity: 3, costBasisUsd: 300, realizedPnlUsd: 300, longTerm: true });
+    expect(updatedLots).toHaveLength(1);
+    expect(updatedLots[0]!.remaining).toBe(7);
+  });
+
+  it('reports a shortfall when lots are exhausted', () => {
+    const { disposals, shortfall, updatedLots } = disposeLots([lotA()], 'BTC', 3, 90_000, 'fifo', NOW);
+    expect(shortfall).toBe(2); // only 1 unit was available
+    expect(disposals[0]!.quantity).toBe(1);
+    expect(updatedLots).toHaveLength(0);
+  });
+
+  it('passes through lots of other assets untouched', () => {
+    const eth = lot('E', 'ETH', 5, 5_000, NOW - 2 * YEAR);
+    const { updatedLots } = disposeLots([lotA(), eth], 'BTC', 1, 30_000, 'fifo', NOW);
+    const ethOut = updatedLots.find((l) => l.id === 'E')!;
+    expect(ethOut.remaining).toBe(5);
+  });
+
+  it('does nothing for a non-positive quantity', () => {
+    const { disposals, shortfall } = disposeLots([lotA()], 'BTC', 0, 0, 'fifo', NOW);
+    expect(disposals).toHaveLength(0);
+    expect(shortfall).toBe(0);
+  });
+
+  it('does nothing when no lots match the asset', () => {
+    const { disposals, shortfall } = disposeLots([lotA()], 'SOL', 1, 100, 'fifo', NOW);
+    expect(disposals).toHaveLength(0);
+    expect(shortfall).toBe(1);
+  });
+});

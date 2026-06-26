@@ -88,3 +88,12 @@ export function computePortfolio(
     unpriced: rows.filter((r) => r.valueUsd === null).length,
   };
 }
+
+// ── kokintrader v1 — lot-accurate engines (the pivot) ────────────────────────
+// These operate on the new TaxLot ledger + types/Holding. The aggregate
+// computePortfolio above retires once the app shell swaps over to them.
+export { disposeLots } from './costbasis';
+export type { DisposalResult } from './costbasis';
+export { holdingsFromLots } from './holdings';
+export { computeAllocation } from './allocation';
+export { computeRebalancePlan } from './rebalance';
