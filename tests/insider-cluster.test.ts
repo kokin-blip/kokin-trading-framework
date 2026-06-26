@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   checkInsiderCluster,
   checkFreshWallets,
+  checkDeployerHoldings,
   rugCheckToChecks,
   type RiskInput,
 } from '../src/core/risk';
@@ -131,6 +132,35 @@ describe('checkFreshWallets', () => {
     expect(checkFreshWallets(withFresh(5, 6)).status).toBe('fail'); // 83%
     expect(checkFreshWallets(withFresh(3, 6)).status).toBe('warn'); // 50%
     expect(checkFreshWallets(withFresh(1, 6)).status).toBe('pass'); // 17%
+  });
+});
+
+describe('checkDeployerHoldings', () => {
+  const DEV = 'DeployerWa11et1111111111111111111111111111111';
+  function input(devOwns: number, supply = 1000, deployerWallet: string | null = DEV): RiskInput {
+    return {
+      snapshot: { totalSupply: String(supply), deployerWallet } as TokenSnapshot,
+      holders: [
+        { address: 'acctDev', amount: String(devOwns), uiAmount: devOwns },
+        { address: 'acctA', amount: '10', uiAmount: 10 },
+      ],
+      holderOwners: [DEV, 'someone-else'],
+      thresholds: { holderConcentrationHighPct: 35, minLiquiditySol: 5 },
+      excludeAddresses: [],
+    };
+  }
+
+  it('is unknown without a deployer wallet or resolved owners', () => {
+    expect(checkDeployerHoldings(input(100, 1000, null)).status).toBe('unknown');
+    const noOwners = { ...input(100), holderOwners: [] };
+    expect(checkDeployerHoldings(noOwners).status).toBe('unknown');
+  });
+
+  it('fails a big dev bag, warns a moderate one, passes a small/absent one', () => {
+    expect(checkDeployerHoldings(input(150)).status).toBe('fail'); // 15%
+    expect(checkDeployerHoldings(input(70)).status).toBe('warn'); // 7%
+    expect(checkDeployerHoldings(input(20)).status).toBe('pass'); // 2%
+    expect(checkDeployerHoldings(input(0)).detail).toMatch(/not among the top holders/i);
   });
 });
 

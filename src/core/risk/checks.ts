@@ -198,6 +198,61 @@ export function checkInsiderCluster(input: RiskInput): RiskCheck {
 }
 
 /**
+ * Deployer supply share — the classic memecoin red flag (research: a dev holding
+ * more than ~5–6% of supply can dump on buyers). The deployer's bag is the sum of
+ * top-holder token accounts whose OWNER is the deployer wallet, so it needs the
+ * snapshot's `deployerWallet` + resolved {@link RiskInput.holderOwners}; without
+ * either it's `unknown`. A deployer absent from the top holders reads as `pass`.
+ */
+export function checkDeployerHoldings(input: RiskInput): RiskCheck {
+  const id = 'deployer_holdings';
+  const label = 'Deployer supply share';
+  const severity = 'high';
+  const dev = input.snapshot.deployerWallet;
+  const owners = input.holderOwners ?? [];
+  const supply = toBigInt(input.snapshot.totalSupply);
+
+  if (!dev || owners.length === 0 || supply <= 0n) {
+    return { id, label, status: 'unknown', severity, detail: 'Deployer holdings unavailable.' };
+  }
+
+  let devAmount = 0n;
+  input.holders.forEach((h, i) => {
+    if (owners[i] === dev) devAmount += toBigInt(h.amount);
+  });
+  const pct = Number((devAmount * 10000n) / supply) / 100;
+
+  if (pct >= 10) {
+    return {
+      id,
+      label,
+      status: 'fail',
+      severity,
+      detail: `The deployer holds ${pct.toFixed(1)}% of supply — a large bag it can dump on buyers.`,
+    };
+  }
+  if (pct >= 5) {
+    return {
+      id,
+      label,
+      status: 'warn',
+      severity,
+      detail: `The deployer holds ${pct.toFixed(1)}% of supply — above the ~5% caution line.`,
+    };
+  }
+  return {
+    id,
+    label,
+    status: 'pass',
+    severity,
+    detail:
+      devAmount > 0n
+        ? `The deployer holds ${pct.toFixed(1)}% of supply — modest.`
+        : 'The deployer is not among the top holders.',
+  };
+}
+
+/**
  * Fresh-wallet cluster — the 2026 bundle-rug tactic: a creator spins up 20–30
  * brand-new wallets, funds them from one source right before launch, and snipes
  * its own token so the holder list looks distributed. A high share of *freshly-
