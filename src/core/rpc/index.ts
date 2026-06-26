@@ -72,6 +72,13 @@ export interface RpcClient {
    * account. Cheap: a single round-trip for the whole top-holder set.
    */
   getTokenAccountOwners(addresses: string[]): Promise<(string | null)[]>;
+  /**
+   * Count an address's recent signatures, capped at `cap` — a cheap freshness
+   * probe. A result below `cap` means the wallet has only a handful of total
+   * transactions (a freshly-minted sock-puppet); `cap` means "at least this many".
+   * One RPC call.
+   */
+  getSignatureCount(address: string, cap?: number): Promise<number>;
 }
 
 /** Risky Token-2022 extensions on a mint that can trap or rug holders. */
@@ -157,6 +164,12 @@ export function createRpcClientFromConnection(connection: Connection): RpcClient
           return null; // not a token account / unexpected layout — skip it
         }
       });
+    },
+
+    async getSignatureCount(address: string, cap = 11): Promise<number> {
+      _rpcCallCount++;
+      const sigs = await connection.getSignaturesForAddress(new PublicKey(address), { limit: cap });
+      return sigs.length;
     },
   };
 }

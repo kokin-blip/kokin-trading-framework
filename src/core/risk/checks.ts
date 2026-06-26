@@ -23,6 +23,8 @@ export interface RiskInput {
   holderOwners?: (string | null)[];
   /** Buy→sell round-trip simulation (Jupiter); absent ⇒ the sell-path check is `unknown`. */
   honeypot?: HoneypotProbe | null;
+  /** Fresh-wallet probe over the top holders (count of brand-new sock-puppet wallets). */
+  freshWallets?: { fresh: number; considered: number } | null;
   thresholds: RiskThresholds;
   /** Addresses excluded from concentration (LP/pool/curve, known programs). */
   excludeAddresses: string[];
@@ -192,6 +194,58 @@ export function checkInsiderCluster(input: RiskInput): RiskCheck {
     status: 'pass',
     severity,
     detail: `Top ${accounts} holders are ${distinct} distinct wallets — no obvious clustering.`,
+  };
+}
+
+/**
+ * Fresh-wallet cluster — the 2026 bundle-rug tactic: a creator spins up 20–30
+ * brand-new wallets, funds them from one source right before launch, and snipes
+ * its own token so the holder list looks distributed. A high share of *freshly-
+ * minted* wallets (almost no transaction history) among the top holders is the
+ * tell. Needs the probe ({@link RiskInput.freshWallets}); without it the check is
+ * `unknown` (the live feed skips the extra RPC; only the Analyze path probes).
+ */
+export function checkFreshWallets(input: RiskInput): RiskCheck {
+  const id = 'fresh_wallets';
+  const label = 'Fresh-wallet cluster';
+  const severity = 'high';
+  const fw = input.freshWallets;
+
+  if (!fw || fw.considered < 4) {
+    return {
+      id,
+      label,
+      status: 'unknown',
+      severity,
+      detail: 'Holder wallet-age data unavailable.',
+    };
+  }
+  const ratio = fw.fresh / fw.considered;
+  const pct = Math.round(ratio * 100);
+  if (ratio >= 0.7) {
+    return {
+      id,
+      label,
+      status: 'fail',
+      severity,
+      detail: `${fw.fresh}/${fw.considered} top holders are brand-new wallets (${pct}%) — a coordinated bundle/sniper launch.`,
+    };
+  }
+  if (ratio >= 0.5) {
+    return {
+      id,
+      label,
+      status: 'warn',
+      severity,
+      detail: `${fw.fresh}/${fw.considered} top holders are brand-new wallets (${pct}%) — possible insider cluster.`,
+    };
+  }
+  return {
+    id,
+    label,
+    status: 'pass',
+    severity,
+    detail: `${fw.fresh}/${fw.considered} top holders are fresh wallets — no obvious bundle pattern.`,
   };
 }
 

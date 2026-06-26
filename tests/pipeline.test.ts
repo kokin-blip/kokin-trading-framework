@@ -36,6 +36,7 @@ function makeMockRpc(mintInfo?: Partial<MintInfo>): RpcClient {
     getTokenHolders: vi.fn().mockResolvedValue([]),
     getMultipleAccounts: vi.fn().mockResolvedValue([]),
     getTokenAccountOwners: vi.fn().mockResolvedValue([]),
+    getSignatureCount: vi.fn().mockResolvedValue(0),
   };
 }
 

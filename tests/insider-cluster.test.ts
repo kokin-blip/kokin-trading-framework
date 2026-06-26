@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { checkInsiderCluster, rugCheckToChecks, type RiskInput } from '../src/core/risk';
+import {
+  checkInsiderCluster,
+  checkFreshWallets,
+  rugCheckToChecks,
+  type RiskInput,
+} from '../src/core/risk';
 import type { TokenHolder } from '../src/core/rpc';
 import type { TokenSnapshot } from '../src/core/types';
 
@@ -104,6 +109,28 @@ describe('checkInsiderCluster', () => {
       [LP],
     );
     expect(checkInsiderCluster(i).status).toBe('pass');
+  });
+});
+
+describe('checkFreshWallets', () => {
+  const withFresh = (fresh: number, considered: number): RiskInput => ({
+    snapshot: { totalSupply: '1000' } as TokenSnapshot,
+    holders: [],
+    freshWallets: { fresh, considered },
+    thresholds: { holderConcentrationHighPct: 35, minLiquiditySol: 5 },
+    excludeAddresses: [],
+  });
+
+  it('is unknown without a probe or too few resolved owners', () => {
+    const noProbe: RiskInput = { ...withFresh(0, 0), freshWallets: null };
+    expect(checkFreshWallets(noProbe).status).toBe('unknown');
+    expect(checkFreshWallets(withFresh(2, 3)).status).toBe('unknown'); // considered < 4
+  });
+
+  it('fails a heavy fresh-wallet cluster, warns a moderate one, passes a normal book', () => {
+    expect(checkFreshWallets(withFresh(5, 6)).status).toBe('fail'); // 83%
+    expect(checkFreshWallets(withFresh(3, 6)).status).toBe('warn'); // 50%
+    expect(checkFreshWallets(withFresh(1, 6)).status).toBe('pass'); // 17%
   });
 });
 

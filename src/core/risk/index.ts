@@ -5,6 +5,7 @@ import {
   checkFreezeAuthority,
   checkHolderConcentration,
   checkInsiderCluster,
+  checkFreshWallets,
   checkLiquidityDepth,
   checkMintAuthority,
   checkSellPath,
@@ -32,6 +33,8 @@ export interface AssessRiskOptions {
   holderOwners?: (string | null)[];
   /** Buy→sell round-trip probe (Jupiter) for the honeypot check; optional. */
   honeypot?: HoneypotProbe | null;
+  /** Fresh-wallet probe over the top holders, for the bundle/sniper check; optional. */
+  freshWallets?: { fresh: number; considered: number } | null;
   /** Risk thresholds (from config). Defaults to a 35% high-concentration line. */
   thresholds?: RiskThresholds;
   /** Addresses excluded from concentration (LP/pool/curve). */
@@ -55,6 +58,7 @@ export function assessRisk(snapshot: TokenSnapshot, options: AssessRiskOptions =
     holders: options.holders ?? [],
     holderOwners: options.holderOwners ?? [],
     honeypot: options.honeypot ?? null,
+    freshWallets: options.freshWallets ?? null,
     thresholds: options.thresholds ?? DEFAULT_THRESHOLDS,
     excludeAddresses: options.excludeAddresses ?? [],
   };
@@ -64,6 +68,7 @@ export function assessRisk(snapshot: TokenSnapshot, options: AssessRiskOptions =
     checkFreezeAuthority(input),
     checkHolderConcentration(input),
     checkInsiderCluster(input),
+    checkFreshWallets(input),
     checkSellPath(input),
     checkToken2022Extensions(input),
     checkLiquidityDepth(input),

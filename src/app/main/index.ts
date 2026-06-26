@@ -1331,7 +1331,8 @@ async function initCore(): Promise<void> {
 
 function registerIpc(): void {
   ipcMain.handle(IPC.ANALYZE, async (_event, mint: string) => {
-    return analyze(mint);
+    // The user-initiated vet runs the deeper fresh-wallet/bundle probe.
+    return analyze(mint, { probeFreshWallets: true });
   });
 
   ipcMain.handle(IPC.FEED_START, () => {

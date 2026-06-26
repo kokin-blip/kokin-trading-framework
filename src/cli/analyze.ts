@@ -12,6 +12,12 @@ import type { Signal } from '../core/types/signal';
 export interface AnalyzeDeps {
   /** Override the RPC URL (defaults to the loaded config). */
   rpcUrl?: string;
+  /**
+   * Probe top-holder wallet age for the fresh-wallet / bundle check (a handful of
+   * extra RPC calls). On for the user-initiated Analyze view; off for the live
+   * copy path to keep its RPC budget light.
+   */
+  probeFreshWallets?: boolean;
 }
 
 /** Result of {@link analyze}: the core structures, ready to render. */
@@ -58,10 +64,35 @@ export async function analyze(mint: string, deps: AnalyzeDeps = {}): Promise<Ana
     () => null,
   );
 
+  // Fresh-wallet / bundle probe — only on the deep (Analyze) path. For the
+  // distinct top-holder owners, count recent signatures: a wallet with almost no
+  // history is a freshly-minted sock-puppet. Bounded to a few owners; degrades to
+  // null on any failure so it never blocks the report.
+  let freshWallets: { fresh: number; considered: number } | null = null;
+  if (deps.probeFreshWallets) {
+    const FRESH_CAP = 11;
+    const FRESH_THRESHOLD = 8;
+    const MAX_OWNERS = 6;
+    const distinct = [...new Set(holderOwners.filter((o): o is string => o !== null))].slice(
+      0,
+      MAX_OWNERS,
+    );
+    if (distinct.length >= 4) {
+      const counts = await Promise.all(
+        distinct.map((o) => rpc.getSignatureCount(o, FRESH_CAP).catch(() => FRESH_CAP)),
+      );
+      freshWallets = {
+        fresh: counts.filter((c) => c <= FRESH_THRESHOLD).length,
+        considered: distinct.length,
+      };
+    }
+  }
+
   const report = assessRisk(snapshot, {
     holders,
     holderOwners,
     honeypot,
+    freshWallets,
     thresholds: {
       holderConcentrationHighPct: config.thresholds.holderConcentrationHighPct,
       minLiquiditySol: config.thresholds.minLiquiditySol,
