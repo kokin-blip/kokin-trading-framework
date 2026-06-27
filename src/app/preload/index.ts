@@ -17,14 +17,22 @@ const api: PumpDeckAPI = {
 
   getTrending: () => ipcRenderer.invoke(IPC.TRENDING) as ReturnType<PumpDeckAPI['getTrending']>,
 
-  getPortfolio: () =>
-    ipcRenderer.invoke(IPC.PORTFOLIO_GET) as ReturnType<PumpDeckAPI['getPortfolio']>,
+  searchCatalog: (query) =>
+    ipcRenderer.invoke(IPC.CATALOG_SEARCH, query) as ReturnType<PumpDeckAPI['searchCatalog']>,
 
-  addHolding: (input) =>
-    ipcRenderer.invoke(IPC.PORTFOLIO_ADD, input) as ReturnType<PumpDeckAPI['addHolding']>,
+  getPortfolioView: () =>
+    ipcRenderer.invoke(IPC.PORTFOLIO_VIEW) as ReturnType<PumpDeckAPI['getPortfolioView']>,
 
-  removeHolding: (coinId) =>
-    ipcRenderer.invoke(IPC.PORTFOLIO_REMOVE, coinId) as ReturnType<PumpDeckAPI['removeHolding']>,
+  addLot: (input) => ipcRenderer.invoke(IPC.LOT_ADD, input) as ReturnType<PumpDeckAPI['addLot']>,
+
+  listAssetLots: (assetId) =>
+    ipcRenderer.invoke(IPC.ASSET_LOTS, assetId) as ReturnType<PumpDeckAPI['listAssetLots']>,
+
+  removeLot: (lotId) =>
+    ipcRenderer.invoke(IPC.LOT_REMOVE, lotId) as ReturnType<PumpDeckAPI['removeLot']>,
+
+  removeAsset: (assetId) =>
+    ipcRenderer.invoke(IPC.ASSET_REMOVE, assetId) as ReturnType<PumpDeckAPI['removeAsset']>,
 
   getYields: () => ipcRenderer.invoke(IPC.YIELDS) as ReturnType<PumpDeckAPI['getYields']>,
 

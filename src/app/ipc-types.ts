@@ -14,7 +14,7 @@ import type {
   CoinYield,
   DcaResult,
 } from '../core/market';
-import type { PortfolioSummary, PortfolioRow } from '../core/portfolio';
+import type { AssetRef, TaxLot, Holding } from '../core/types';
 
 export type {
   MajorCoin,
@@ -31,17 +31,31 @@ export type {
   TrendingCoin,
   CoinYield,
   DcaResult,
-  PortfolioSummary,
-  PortfolioRow,
+  AssetRef,
+  TaxLot,
+  Holding,
 };
 
-/** Fields the user supplies when adding/updating a holding. */
-export interface HoldingInput {
-  coinId: string;
-  symbol: string;
-  name: string;
-  amount: number;
-  avgCostUsd: number;
+/** The valued portfolio derived from the open tax-lot ledger. */
+export interface PortfolioView {
+  holdings: Holding[];
+  totalValueUsd: number;
+  totalCostUsd: number;
+  totalUnrealizedPnlUsd: number;
+  /** Total P&L as a percent of cost, or null when cost is zero. */
+  totalUnrealizedPnlPct: number | null;
+  /** Holdings the price lookup couldn't value. */
+  unpriced: number;
+  asOf: number;
+}
+
+/** Fields the user supplies when adding one lot (an acquisition of an asset). */
+export interface AddLotInput {
+  asset: AssetRef;
+  quantity: number;
+  costUsd: number;
+  /** Unix ms; defaults to now if omitted. */
+  acquiredAt?: number;
 }
 
 /** Chart timeframe buttons. */
@@ -132,9 +146,12 @@ export const IPC = {
   TRENDING: 'kokintrader:market:trending',
   YIELDS: 'kokintrader:market:yields',
   DCA_PLAN: 'kokintrader:market:dca',
-  PORTFOLIO_GET: 'kokintrader:portfolio:get',
-  PORTFOLIO_ADD: 'kokintrader:portfolio:add',
-  PORTFOLIO_REMOVE: 'kokintrader:portfolio:remove',
+  CATALOG_SEARCH: 'kokintrader:catalog:search',
+  PORTFOLIO_VIEW: 'kokintrader:portfolio:view',
+  LOT_ADD: 'kokintrader:portfolio:lot:add',
+  LOT_REMOVE: 'kokintrader:portfolio:lot:remove',
+  ASSET_LOTS: 'kokintrader:portfolio:asset:lots',
+  ASSET_REMOVE: 'kokintrader:portfolio:asset:remove',
   COINS_GET: 'kokintrader:coins:get',
   COINS_SET: 'kokintrader:coins:set',
   COINS_SEARCH: 'kokintrader:coins:search',
@@ -156,12 +173,18 @@ export interface PumpDeckAPI {
   getMarkets(): Promise<MarketCoin[]>;
   /** The current trending board. */
   getTrending(): Promise<TrendingCoin[]>;
-  /** The valued manual-portfolio book (holdings priced live). */
-  getPortfolio(): Promise<PortfolioSummary>;
-  /** Add or update a holding; returns the recomputed portfolio. */
-  addHolding(input: HoldingInput): Promise<PortfolioSummary>;
-  /** Remove a holding by coin id; returns the recomputed portfolio. */
-  removeHolding(coinId: string): Promise<PortfolioSummary>;
+  /** Search the Coinbase-vetted universe for an asset to add (returns AssetRefs). */
+  searchCatalog(query: string): Promise<AssetRef[]>;
+  /** The valued portfolio derived from the open lot ledger, priced live. */
+  getPortfolioView(): Promise<PortfolioView>;
+  /** Add one lot (an acquisition); returns the recomputed portfolio. */
+  addLot(input: AddLotInput): Promise<PortfolioView>;
+  /** The open lots for one asset (drill-down). */
+  listAssetLots(assetId: string): Promise<TaxLot[]>;
+  /** Remove one lot by id; returns the recomputed portfolio. */
+  removeLot(lotId: string): Promise<PortfolioView>;
+  /** Remove an entire position (all its lots); returns the recomputed portfolio. */
+  removeAsset(assetId: string): Promise<PortfolioView>;
   /** Best earn/staking APY per token symbol (DefiLlama). */
   getYields(): Promise<Record<string, CoinYield>>;
   /** DCA backtest for a coin: $`contribUsd` every `everyNDays` over its history. */

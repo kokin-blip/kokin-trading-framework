@@ -1,17 +1,18 @@
 import { app, BrowserWindow, ipcMain, shell } from 'electron';
 import { join } from 'path';
+import { randomUUID } from 'node:crypto';
 import { loadConfigAsync, defaultConfig, type Config } from '../../core/config';
 import {
   openDatabase,
   getSetting,
   setSetting,
-  listHoldings,
-  upsertHolding,
-  removeHolding,
-  type Holding,
+  listTaxLots,
+  upsertTaxLot,
+  deleteTaxLot,
   type Db,
 } from '../../core/storage';
-import { computePortfolio, type PortfolioSummary } from '../../core/portfolio';
+import { holdingsFromLots } from '../../core/portfolio';
+import type { AssetRef, TaxLot, Holding, PriceSource } from '../../core/types';
 import {
   fetchMajorCoins,
   fetchDailyCloses,
@@ -28,6 +29,9 @@ import {
   dcaBacktest,
   coinbaseProduct,
   createCoinbaseAssetCatalog,
+  createCoinbasePriceSource,
+  createCoinGeckoPriceSource,
+  withFallback,
   fetchUnlock,
   evaluateLongTerm,
   backtestLongTerm,
@@ -50,6 +54,7 @@ import {
   type TrendingCoin,
   type CoinYield,
   type DcaResult,
+  type AssetRegistry,
 } from '../../core/market';
 import {
   IPC,
@@ -57,7 +62,8 @@ import {
   type LongTermSim,
   type CandleTimeframe,
   type CandleSeries,
-  type HoldingInput,
+  type PortfolioView,
+  type AddLotInput,
   type UserSettings,
 } from '../ipc-types';
 import { createFullHttpClient, createRateLimiterRegistry } from '../../core/http';
@@ -323,30 +329,170 @@ async function getDcaPlan(
 }
 
 // ---------------------------------------------------------------------------
-// Portfolio (the manual holdings book, priced live)
+// Portfolio (derived from the tax-lot ledger, priced live)
 // ---------------------------------------------------------------------------
 
-/** Live USD prices for an arbitrary set of holdings (CoinGecko, Coinbase fallback). */
-async function priceHoldings(holdings: Holding[]): Promise<Record<string, number | undefined>> {
-  if (holdings.length === 0) return {};
-  const coins: CoinMeta[] = holdings.map((h) => ({
-    id: h.coinId,
-    symbol: h.symbol,
-    name: h.name,
-    kind: 'custom',
-  }));
-  let priced = marketHttp ? await fetchMajorCoins(marketHttp, coins) : [];
-  if (priced.length === 0 && coinbaseHttp) priced = await fetchCoinbaseSpot(coinbaseHttp, coins);
-  const byId: Record<string, number | undefined> = {};
-  for (const p of priced) byId[p.id] = p.priceUsd;
-  return byId;
+/** Narrow an inbound (IPC) value into a trusted AssetRef, or drop it. */
+function sanitizeAssetRef(v: unknown): AssetRef | null {
+  if (typeof v !== 'object' || v === null) return null;
+  const r = v as Record<string, unknown>;
+  if (typeof r.id !== 'string' || !r.id.trim()) return null;
+  return {
+    id: r.id.trim(),
+    symbol: typeof r.symbol === 'string' && r.symbol.trim() ? r.symbol.trim() : r.id.trim(),
+    name: typeof r.name === 'string' && r.name.trim() ? r.name.trim() : r.id.trim(),
+    coinbaseProductId: typeof r.coinbaseProductId === 'string' ? r.coinbaseProductId : null,
+    coingeckoId: typeof r.coingeckoId === 'string' ? r.coingeckoId : null,
+  };
 }
 
-async function getPortfolio(): Promise<PortfolioSummary> {
-  if (!db) return computePortfolio([], {});
-  const holdings = listHoldings(db);
-  const prices = await priceHoldings(holdings);
-  return computePortfolio(holdings, prices);
+/** A curated major → AssetRef (canonical id = the Coinbase base / uppercase symbol). */
+function coinMetaToAssetRef(c: CoinMeta): AssetRef {
+  return {
+    id: c.symbol.toUpperCase(),
+    symbol: c.symbol.toUpperCase(),
+    name: c.name,
+    coinbaseProductId: coinbaseProduct(c),
+    coingeckoId: c.kind === 'custom' ? null : c.id,
+  };
+}
+
+/** Backfill a catalog AssetRef's CoinGecko id from the curated majors (by symbol). */
+function enrichAssetRef(a: AssetRef): AssetRef {
+  if (a.coingeckoId) return a;
+  const curated = COIN_CATALOG.find(
+    (c) => c.kind !== 'custom' && c.symbol.toUpperCase() === a.symbol.toUpperCase(),
+  );
+  return curated ? { ...a, coingeckoId: curated.id } : a;
+}
+
+/** Search the Coinbase-vetted universe; degrade to the curated majors offline. */
+async function searchCatalog(query: string): Promise<AssetRef[]> {
+  const q = typeof query === 'string' ? query.trim() : '';
+  if (!q) return [];
+  const remote = assetCatalog ? (await assetCatalog.search(q, 25)).map(enrichAssetRef) : [];
+  if (remote.length > 0) return remote;
+  const lc = q.toLowerCase();
+  return COIN_CATALOG.filter(
+    (c) => c.symbol.toLowerCase().includes(lc) || c.name.toLowerCase().includes(lc),
+  )
+    .slice(0, 25)
+    .map(coinMetaToAssetRef);
+}
+
+/**
+ * Build the price source for a set of assets, honoring the user's data-source
+ * prefs. Coinbase covers the whole universe; CoinGecko is the optional fallback.
+ */
+function buildPriceSource(assets: AssetRef[]): PriceSource | null {
+  const registry: AssetRegistry = {};
+  for (const a of assets) registry[a.id] = a;
+  const s = currentSettings();
+  const cb = coinbaseHttp ? createCoinbasePriceSource(coinbaseHttp, registry) : null;
+  const cg = marketHttp ? createCoinGeckoPriceSource(marketHttp, registry) : null;
+  if (s.coinbasePrimary) {
+    if (!cb) return cg;
+    return cg && s.coinGeckoFallback ? withFallback(cb, cg) : cb;
+  }
+  if (!cg) return cb;
+  return cb ? withFallback(cg, cb) : cg;
+}
+
+/** Live USD spot for the given assets, keyed by canonical `AssetRef.id`. */
+async function priceAssets(assets: AssetRef[]): Promise<Record<string, number | undefined>> {
+  if (assets.length === 0) return {};
+  const source = buildPriceSource(assets);
+  if (!source) return {};
+  const ids = [...new Set(assets.map((a) => a.id))];
+  return source.spot(ids);
+}
+
+/** Collapse open lots into the valued portfolio view (priced live). */
+function summarizePortfolio(holdings: Holding[], asOf: number): PortfolioView {
+  let totalValueUsd = 0;
+  let totalCostUsd = 0;
+  let pricedCostUsd = 0;
+  let totalUnrealizedPnlUsd = 0;
+  let unpriced = 0;
+  for (const h of holdings) {
+    const cost = h.avgCostUsd * h.quantity;
+    totalCostUsd += cost;
+    if (h.valueUsd === null || h.unrealizedPnlUsd === null) {
+      unpriced++;
+      continue;
+    }
+    totalValueUsd += h.valueUsd;
+    pricedCostUsd += cost;
+    totalUnrealizedPnlUsd += h.unrealizedPnlUsd;
+  }
+  const totalUnrealizedPnlPct =
+    pricedCostUsd > 0 ? (totalUnrealizedPnlUsd / pricedCostUsd) * 100 : null;
+  return {
+    holdings,
+    totalValueUsd,
+    totalCostUsd,
+    totalUnrealizedPnlUsd,
+    totalUnrealizedPnlPct,
+    unpriced,
+    asOf,
+  };
+}
+
+async function getPortfolioView(): Promise<PortfolioView> {
+  const asOf = Date.now();
+  if (!db) return summarizePortfolio([], asOf);
+  const openLots = listTaxLots(db, true);
+  const assets = [...new Map(openLots.map((l) => [l.asset.id, l.asset])).values()];
+  const prices = await priceAssets(assets);
+  return summarizePortfolio(holdingsFromLots(openLots, prices), asOf);
+}
+
+/** Add one lot (an acquisition) from a sanitized input; returns the new view. */
+async function addLot(input: AddLotInput): Promise<PortfolioView> {
+  const asset = input ? sanitizeAssetRef(input.asset) : null;
+  const quantity = Number(input?.quantity);
+  if (db && asset && Number.isFinite(quantity) && quantity > 0) {
+    const acquiredAt =
+      typeof input.acquiredAt === 'number' && Number.isFinite(input.acquiredAt)
+        ? input.acquiredAt
+        : Date.now();
+    const lot: TaxLot = {
+      id: randomUUID(),
+      asset,
+      quantity,
+      remaining: quantity,
+      costUsd: Math.max(0, Number(input.costUsd) || 0),
+      acquiredAt,
+      source: 'manual',
+      externalId: null,
+    };
+    upsertTaxLot(lot, db);
+  }
+  return getPortfolioView();
+}
+
+/** The open lots for one asset, newest first (the drill-down view). */
+function listAssetLots(assetId: string): TaxLot[] {
+  if (!db || typeof assetId !== 'string') return [];
+  return listTaxLots(db, true)
+    .filter((l) => l.asset.id === assetId)
+    .sort((a, b) => b.acquiredAt - a.acquiredAt);
+}
+
+/** Remove one lot by id; returns the recomputed view. */
+async function removeLot(lotId: string): Promise<PortfolioView> {
+  if (db && typeof lotId === 'string') deleteTaxLot(lotId, db);
+  return getPortfolioView();
+}
+
+/** Remove an entire position (all of an asset's lots); returns the recomputed view. */
+async function removeAsset(assetId: string): Promise<PortfolioView> {
+  if (db && typeof assetId === 'string') {
+    for (const l of listTaxLots(db, false)) {
+      if (l.asset.id === assetId) deleteTaxLot(l.id, db);
+    }
+  }
+  return getPortfolioView();
 }
 
 // ---------------------------------------------------------------------------
@@ -572,27 +718,12 @@ function registerIpc(): void {
     getDcaPlan(coinId, contribUsd, everyNDays),
   );
 
-  ipcMain.handle(IPC.PORTFOLIO_GET, () => getPortfolio());
-  ipcMain.handle(IPC.PORTFOLIO_ADD, (_event, input: HoldingInput): Promise<PortfolioSummary> => {
-    if (db && input && typeof input.coinId === 'string' && input.amount > 0) {
-      upsertHolding(
-        {
-          coinId: input.coinId,
-          symbol: input.symbol,
-          name: input.name,
-          amount: input.amount,
-          avgCostUsd: Math.max(0, input.avgCostUsd),
-          addedAt: Date.now(),
-        },
-        db,
-      );
-    }
-    return getPortfolio();
-  });
-  ipcMain.handle(IPC.PORTFOLIO_REMOVE, (_event, coinId: string): Promise<PortfolioSummary> => {
-    if (db && typeof coinId === 'string') removeHolding(coinId, db);
-    return getPortfolio();
-  });
+  ipcMain.handle(IPC.CATALOG_SEARCH, (_event, query: string) => searchCatalog(query));
+  ipcMain.handle(IPC.PORTFOLIO_VIEW, () => getPortfolioView());
+  ipcMain.handle(IPC.LOT_ADD, (_event, input: AddLotInput) => addLot(input));
+  ipcMain.handle(IPC.ASSET_LOTS, (_event, assetId: string): TaxLot[] => listAssetLots(assetId));
+  ipcMain.handle(IPC.LOT_REMOVE, (_event, lotId: string) => removeLot(lotId));
+  ipcMain.handle(IPC.ASSET_REMOVE, (_event, assetId: string) => removeAsset(assetId));
 
   ipcMain.handle(IPC.COINS_GET, async () => ({
     catalog: await getFullCatalog(),
@@ -621,6 +752,12 @@ function registerIpc(): void {
 // ---------------------------------------------------------------------------
 // App lifecycle
 // ---------------------------------------------------------------------------
+
+// Opt-in remote debugging for the CDP verify loop (scripts/cdp.mjs). Inert
+// unless PUMPDECK_DEBUG_PORT is set; lets us screenshot the renderer without
+// macOS Screen Recording permission. Must be set before the app is ready.
+const debugPort = process.env['PUMPDECK_DEBUG_PORT'];
+if (debugPort) app.commandLine.appendSwitch('remote-debugging-port', debugPort);
 
 void app.whenReady().then(async () => {
   await initCore();

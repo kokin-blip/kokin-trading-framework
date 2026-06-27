@@ -1,10 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import type {
-  PortfolioSummary,
-  PortfolioRow,
-  CoinSearchResult,
-  CoinYield,
-} from '../../../ipc-types';
+import type { PortfolioView, AssetRef, TaxLot, Holding, CoinYield } from '../../../ipc-types';
 
 function fmtUsd(n: number | null, dp = 2): string {
   if (n === null) return '—';
@@ -18,24 +13,33 @@ function signed(n: number | null): string {
   return `${n >= 0 ? '+' : '−'}$${Math.abs(n).toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
 }
 
-/** Add-holding form: search a coin, then enter amount + average cost. */
-function AddHolding({ onAdded }: { onAdded: (s: PortfolioSummary) => void }) {
+function fmtQty(n: number): string {
+  return n.toLocaleString('en-US', { maximumFractionDigits: 6 });
+}
+
+function fmtDate(ms: number): string {
+  return new Date(ms).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
+}
+
+/** Add-lot form: search the Coinbase universe, then enter quantity + cost (+ date). */
+function AddLot({ onAdded }: { onAdded: (v: PortfolioView) => void }) {
   const [query, setQuery] = useState('');
-  const [results, setResults] = useState<CoinSearchResult[]>([]);
-  const [picked, setPicked] = useState<CoinSearchResult | null>(null);
-  const [amount, setAmount] = useState('');
+  const [results, setResults] = useState<AssetRef[]>([]);
+  const [picked, setPicked] = useState<AssetRef | null>(null);
+  const [quantity, setQuantity] = useState('');
   const [cost, setCost] = useState('');
+  const [date, setDate] = useState('');
   const seq = useRef(0);
 
   useEffect(() => {
     const q = query.trim();
-    if (q.length < 2 || picked) {
+    if (q.length < 1 || picked) {
       setResults([]);
       return;
     }
     const id = ++seq.current;
     const t = setTimeout(() => {
-      void window.pumpdeck.searchCoins(q).then((r) => {
+      void window.pumpdeck.searchCatalog(q).then((r) => {
         if (id === seq.current) setResults(r);
       });
     }, 300);
@@ -45,19 +49,20 @@ function AddHolding({ onAdded }: { onAdded: (s: PortfolioSummary) => void }) {
   }, [query, picked]);
 
   async function submit() {
-    if (!picked || !(Number(amount) > 0)) return;
-    const s = await window.pumpdeck.addHolding({
-      coinId: picked.id,
-      symbol: picked.symbol,
-      name: picked.name,
-      amount: Number(amount),
-      avgCostUsd: Number(cost) || 0,
+    if (!picked || !(Number(quantity) > 0)) return;
+    const acquiredAt = date ? new Date(date).getTime() : undefined;
+    const v = await window.pumpdeck.addLot({
+      asset: picked,
+      quantity: Number(quantity),
+      costUsd: Number(cost) || 0,
+      ...(acquiredAt !== undefined && Number.isFinite(acquiredAt) ? { acquiredAt } : {}),
     });
-    onAdded(s);
+    onAdded(v);
     setQuery('');
     setPicked(null);
-    setAmount('');
+    setQuantity('');
     setCost('');
+    setDate('');
     setResults([]);
   }
 
@@ -66,7 +71,7 @@ function AddHolding({ onAdded }: { onAdded: (s: PortfolioSummary) => void }) {
       className="glass-card"
       style={{ padding: '1rem 1.25rem', display: 'flex', flexDirection: 'column', gap: '0.6rem' }}
     >
-      <span className="eyebrow">Add a holding</span>
+      <span className="eyebrow">Add a lot</span>
       {picked ? (
         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
           <span
@@ -99,31 +104,40 @@ function AddHolding({ onAdded }: { onAdded: (s: PortfolioSummary) => void }) {
           </span>
           <input
             type="number"
-            placeholder="Amount"
-            value={amount}
+            placeholder="Quantity"
+            value={quantity}
             onChange={(e) => {
-              setAmount(e.target.value);
+              setQuantity(e.target.value);
             }}
             style={{ width: 120 }}
           />
           <input
             type="number"
-            placeholder="Avg cost (USD)"
+            placeholder="Total cost (USD)"
             value={cost}
             onChange={(e) => {
               setCost(e.target.value);
             }}
+            style={{ width: 140 }}
+          />
+          <input
+            type="date"
+            title="Acquisition date (defaults to today)"
+            value={date}
+            onChange={(e) => {
+              setDate(e.target.value);
+            }}
             onKeyDown={(e) => {
               if (e.key === 'Enter') void submit();
             }}
-            style={{ width: 140 }}
+            style={{ width: 150 }}
           />
           <button
             className="btn-primary"
-            disabled={!(Number(amount) > 0)}
+            disabled={!(Number(quantity) > 0)}
             onClick={() => void submit()}
           >
-            Add
+            Add lot
           </button>
         </div>
       ) : (
@@ -146,7 +160,7 @@ function AddHolding({ onAdded }: { onAdded: (s: PortfolioSummary) => void }) {
                 marginTop: '0.4rem',
               }}
             >
-              {results.slice(0, 6).map((r) => (
+              {results.slice(0, 8).map((r) => (
                 <button
                   key={r.id}
                   onClick={() => {
@@ -181,11 +195,6 @@ function AddHolding({ onAdded }: { onAdded: (s: PortfolioSummary) => void }) {
                   >
                     {r.name}
                   </span>
-                  {r.marketCapRank !== null && (
-                    <span style={{ fontSize: '0.66rem', color: 'var(--text-dim)' }}>
-                      #{r.marketCapRank}
-                    </span>
-                  )}
                 </button>
               ))}
             </div>
@@ -196,96 +205,190 @@ function AddHolding({ onAdded }: { onAdded: (s: PortfolioSummary) => void }) {
   );
 }
 
-function Row({
-  r,
-  yld,
-  onRemove,
+/** Drill-down: the open lots backing one position, each removable. */
+function LotList({
+  assetId,
+  onChanged,
 }: {
-  r: PortfolioRow;
-  yld?: CoinYield;
-  onRemove: (id: string) => void;
+  assetId: string;
+  onChanged: (v: PortfolioView) => void;
 }) {
-  const up = (r.pnlUsd ?? 0) >= 0;
-  const pnlColor =
-    r.pnlUsd === null ? 'var(--text-muted)' : up ? 'var(--tier-low)' : 'var(--tier-high)';
+  const [lots, setLots] = useState<TaxLot[] | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    void window.pumpdeck.listAssetLots(assetId).then((l) => {
+      if (alive) setLots(l);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [assetId]);
+
+  if (lots === null) return null;
+
   return (
     <div
       style={{
-        display: 'grid',
-        gridTemplateColumns: '1.4fr 5rem 6rem 7rem 5rem 1.6rem',
-        gap: '0.5rem',
-        alignItems: 'center',
-        padding: '0.6rem 0.9rem',
+        background: 'var(--surface-2)',
         borderTop: '1px solid var(--border)',
-        fontSize: '0.8rem',
+        padding: '0.4rem 0.9rem 0.7rem',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '0.3rem',
       }}
     >
-      <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-        <strong>{r.symbol}</strong>
-        <span
+      {lots.map((lot) => (
+        <div
+          key={lot.id}
           style={{
-            fontSize: '0.66rem',
-            color: 'var(--text-dim)',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
+            display: 'grid',
+            gridTemplateColumns: '6.5rem 1fr 1fr 1.6rem',
+            gap: '0.5rem',
+            alignItems: 'center',
+            fontSize: '0.72rem',
+            color: 'var(--text-muted)',
           }}
         >
-          {r.amount.toLocaleString('en-US', { maximumFractionDigits: 6 })} · @{' '}
-          {fmtUsd(r.avgCostUsd)}
-        </span>
-        {yld && (
-          <span
-            title={`Best earn: ${yld.project} on ${yld.chain} (TVL $${(yld.tvlUsd / 1e6).toFixed(0)}M)`}
-            style={{ fontSize: '0.6rem', fontWeight: 700, color: 'var(--tier-low)' }}
+          <span style={{ color: 'var(--text-dim)' }}>{fmtDate(lot.acquiredAt)}</span>
+          <span>{fmtQty(lot.remaining)} units</span>
+          <span>
+            {fmtUsd(lot.costUsd)} cost · @ {fmtUsd(lot.quantity > 0 ? lot.costUsd / lot.quantity : 0)}
+          </span>
+          <button
+            aria-label="Remove lot"
+            onClick={() => {
+              void window.pumpdeck.removeLot(lot.id).then(onChanged);
+            }}
+            style={{
+              background: 'transparent',
+              border: 'none',
+              color: 'var(--text-dim)',
+              cursor: 'pointer',
+              fontSize: '0.85rem',
+            }}
           >
-            Earn {yld.apyPct.toFixed(1)}% APY
-          </span>
-        )}
-      </span>
-      <span style={{ textAlign: 'right', color: 'var(--text-muted)' }}>{fmtUsd(r.priceUsd)}</span>
-      <span style={{ textAlign: 'right', fontWeight: 600 }}>{fmtUsd(r.valueUsd, 0)}</span>
-      <span style={{ textAlign: 'right', color: pnlColor, fontWeight: 600 }}>
-        {signed(r.pnlUsd)}
-        {r.pnlPct !== null && (
-          <span style={{ fontSize: '0.66rem' }}>
-            {' '}
-            ({r.pnlPct >= 0 ? '+' : ''}
-            {r.pnlPct.toFixed(0)}%)
-          </span>
-        )}
-      </span>
-      <span style={{ textAlign: 'right', color: 'var(--text-dim)', fontSize: '0.72rem' }}>
-        {r.allocationPct.toFixed(0)}%
-      </span>
+            ×
+          </button>
+        </div>
+      ))}
       <button
-        aria-label="Remove"
         onClick={() => {
-          onRemove(r.coinId);
+          void window.pumpdeck.removeAsset(assetId).then(onChanged);
         }}
         style={{
+          alignSelf: 'flex-start',
+          marginTop: '0.2rem',
           background: 'transparent',
-          border: 'none',
-          color: 'var(--text-dim)',
+          border: '1px solid var(--border)',
+          borderRadius: '0.5rem',
+          color: 'var(--tier-high)',
           cursor: 'pointer',
-          fontSize: '0.95rem',
+          fontSize: '0.66rem',
+          padding: '0.2rem 0.5rem',
         }}
       >
-        ×
+        Remove entire position
       </button>
     </div>
   );
 }
 
+function Row({
+  h,
+  weightPct,
+  yld,
+  expanded,
+  onToggle,
+  onChanged,
+}: {
+  h: Holding;
+  weightPct: number | null;
+  yld?: CoinYield;
+  expanded: boolean;
+  onToggle: () => void;
+  onChanged: (v: PortfolioView) => void;
+}) {
+  const up = (h.unrealizedPnlUsd ?? 0) >= 0;
+  const pnlColor =
+    h.unrealizedPnlUsd === null ? 'var(--text-muted)' : up ? 'var(--tier-low)' : 'var(--tier-high)';
+  return (
+    <div style={{ borderTop: '1px solid var(--border)' }}>
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={onToggle}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') onToggle();
+        }}
+        style={{
+          display: 'grid',
+          gridTemplateColumns: '1.4fr 5rem 6rem 7rem 5rem',
+          gap: '0.5rem',
+          alignItems: 'center',
+          padding: '0.6rem 0.9rem',
+          fontSize: '0.8rem',
+          cursor: 'pointer',
+        }}
+      >
+        <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+          <strong>
+            <span style={{ color: 'var(--text-dim)', fontSize: '0.7rem', marginRight: '0.3rem' }}>
+              {expanded ? '▾' : '▸'}
+            </span>
+            {h.asset.symbol}
+          </strong>
+          <span
+            style={{
+              fontSize: '0.66rem',
+              color: 'var(--text-dim)',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {fmtQty(h.quantity)} · @ {fmtUsd(h.avgCostUsd)}
+          </span>
+          {yld && (
+            <span
+              title={`Best earn: ${yld.project} on ${yld.chain} (TVL $${(yld.tvlUsd / 1e6).toFixed(0)}M)`}
+              style={{ fontSize: '0.6rem', fontWeight: 700, color: 'var(--tier-low)' }}
+            >
+              Earn {yld.apyPct.toFixed(1)}% APY
+            </span>
+          )}
+        </span>
+        <span style={{ textAlign: 'right', color: 'var(--text-muted)' }}>{fmtUsd(h.priceUsd)}</span>
+        <span style={{ textAlign: 'right', fontWeight: 600 }}>{fmtUsd(h.valueUsd, 0)}</span>
+        <span style={{ textAlign: 'right', color: pnlColor, fontWeight: 600 }}>
+          {signed(h.unrealizedPnlUsd)}
+          {h.unrealizedPnlPct !== null && (
+            <span style={{ fontSize: '0.66rem' }}>
+              {' '}
+              ({h.unrealizedPnlPct >= 0 ? '+' : ''}
+              {h.unrealizedPnlPct.toFixed(0)}%)
+            </span>
+          )}
+        </span>
+        <span style={{ textAlign: 'right', color: 'var(--text-dim)', fontSize: '0.72rem' }}>
+          {weightPct === null ? '—' : `${weightPct.toFixed(0)}%`}
+        </span>
+      </div>
+      {expanded && <LotList assetId={h.asset.id} onChanged={onChanged} />}
+    </div>
+  );
+}
+
 export function PortfolioPanel() {
-  const [p, setP] = useState<PortfolioSummary | null>(null);
+  const [p, setP] = useState<PortfolioView | null>(null);
   const [yields, setYields] = useState<Record<string, CoinYield>>({});
+  const [expanded, setExpanded] = useState<string | null>(null);
 
   useEffect(() => {
     let alive = true;
     const load = () => {
-      void window.pumpdeck.getPortfolio().then((s) => {
-        if (alive) setP(s);
+      void window.pumpdeck.getPortfolioView().then((v) => {
+        if (alive) setP(v);
       });
     };
     load();
@@ -299,8 +402,8 @@ export function PortfolioPanel() {
     };
   }, []);
 
-  const totalUp = (p?.totalPnlUsd ?? 0) >= 0;
-  const rows = p?.rows ?? [];
+  const totalUp = (p?.totalUnrealizedPnlUsd ?? 0) >= 0;
+  const holdings = p?.holdings ?? [];
 
   return (
     <div
@@ -322,7 +425,7 @@ export function PortfolioPanel() {
       </div>
 
       {/* Totals */}
-      {p && rows.length > 0 && (
+      {p && holdings.length > 0 && (
         <div
           className="glass-card"
           style={{
@@ -347,7 +450,7 @@ export function PortfolioPanel() {
             </div>
           </div>
           <div>
-            <span className="eyebrow">Total P&amp;L</span>
+            <span className="eyebrow">Unrealized P&amp;L</span>
             <div
               style={{
                 fontSize: '1.4rem',
@@ -355,11 +458,11 @@ export function PortfolioPanel() {
                 color: totalUp ? 'var(--tier-low)' : 'var(--tier-high)',
               }}
             >
-              {signed(p.totalPnlUsd)}{' '}
-              {p.totalPnlPct !== null && (
+              {signed(p.totalUnrealizedPnlUsd)}{' '}
+              {p.totalUnrealizedPnlPct !== null && (
                 <span style={{ fontSize: '0.85rem' }}>
-                  ({p.totalPnlPct >= 0 ? '+' : ''}
-                  {p.totalPnlPct.toFixed(1)}%)
+                  ({p.totalUnrealizedPnlPct >= 0 ? '+' : ''}
+                  {p.totalUnrealizedPnlPct.toFixed(1)}%)
                 </span>
               )}
             </div>
@@ -373,10 +476,10 @@ export function PortfolioPanel() {
         </div>
       )}
 
-      <AddHolding onAdded={setP} />
+      <AddLot onAdded={setP} />
 
       {/* Holdings table */}
-      {rows.length === 0 ? (
+      {holdings.length === 0 ? (
         <div
           className="glass-card"
           style={{
@@ -388,14 +491,14 @@ export function PortfolioPanel() {
         >
           {p === null
             ? 'Loading…'
-            : 'No holdings yet — search a coin above and enter how much you hold.'}
+            : 'No lots yet — search a coin above and add what you bought (quantity + cost).'}
         </div>
       ) : (
         <div className="glass-card" style={{ padding: '0.5rem 0.25rem' }}>
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: '1.4fr 5rem 6rem 7rem 5rem 1.6rem',
+              gridTemplateColumns: '1.4fr 5rem 6rem 7rem 5rem',
               gap: '0.5rem',
               padding: '0.4rem 0.9rem',
               fontSize: '0.62rem',
@@ -409,16 +512,22 @@ export function PortfolioPanel() {
             <span style={{ textAlign: 'right' }}>Value</span>
             <span style={{ textAlign: 'right' }}>P&amp;L</span>
             <span style={{ textAlign: 'right' }}>Alloc</span>
-            <span />
           </div>
-          {rows.map((r) => (
+          {holdings.map((h) => (
             <Row
-              key={r.coinId}
-              r={r}
-              yld={yields[r.symbol]}
-              onRemove={(id) => {
-                void window.pumpdeck.removeHolding(id).then(setP);
+              key={h.asset.id}
+              h={h}
+              weightPct={
+                p && p.totalValueUsd > 0 && h.valueUsd !== null
+                  ? (h.valueUsd / p.totalValueUsd) * 100
+                  : null
+              }
+              yld={yields[h.asset.symbol]}
+              expanded={expanded === h.asset.id}
+              onToggle={() => {
+                setExpanded((cur) => (cur === h.asset.id ? null : h.asset.id));
               }}
+              onChanged={setP}
             />
           ))}
           {p && p.unpriced > 0 && (
@@ -437,8 +546,9 @@ export function PortfolioPanel() {
         </div>
       )}
       <p style={{ margin: 0, fontSize: '0.66rem', color: 'var(--text-dim)' }}>
-        Manual tracker — hand-entered holdings priced live off free market data. Wallet sync arrives
-        with the Coinbase integration.
+        Lot-accurate tracker — each acquisition is a tax lot (cost basis preserved), priced live off
+        free market data. Click a position to see its lots. Wallet sync arrives with the Coinbase
+        integration.
       </p>
     </div>
   );
