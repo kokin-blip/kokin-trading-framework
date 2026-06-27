@@ -97,3 +97,5 @@ export type { DisposalResult } from './costbasis';
 export { holdingsFromLots } from './holdings';
 export { computeAllocation } from './allocation';
 export { computeRebalancePlan } from './rebalance';
+export { summarizeDisposals } from './tax';
+export type { TaxSummary } from './tax';

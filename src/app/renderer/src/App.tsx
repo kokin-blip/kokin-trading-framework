@@ -6,14 +6,24 @@ import { MarketsPanel } from './components/MarketsPanel';
 import { ChartsPanel } from './components/ChartsPanel';
 import { PortfolioPanel } from './components/PortfolioPanel';
 import { AllocationPanel } from './components/AllocationPanel';
+import { TaxPanel } from './components/TaxPanel';
 import { SettingsPanel } from './components/SettingsPanel';
 
-type Tab = 'dashboard' | 'portfolio' | 'allocation' | 'markets' | 'charts' | 'longterm' | 'settings';
+type Tab =
+  | 'dashboard'
+  | 'portfolio'
+  | 'allocation'
+  | 'tax'
+  | 'markets'
+  | 'charts'
+  | 'longterm'
+  | 'settings';
 
 const ORDER: Tab[] = [
   'dashboard',
   'portfolio',
   'allocation',
+  'tax',
   'markets',
   'charts',
   'longterm',
@@ -56,6 +66,13 @@ function Icon({ id }: { id: Tab }) {
         <path d="M12 12l6.5 4" />
       </svg>
     );
+  if (id === 'tax')
+    return (
+      <svg {...common}>
+        <path d="M6 3h9l3 3v15l-2-1-2 1-2-1-2 1-2-1-2 1V3Z" />
+        <path d="M9 8h6M9 12h6M9 16h4" />
+      </svg>
+    );
   if (id === 'markets')
     return (
       <svg {...common}>
@@ -86,6 +103,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'dashboard', label: 'Home' },
   { id: 'portfolio', label: 'Portfolio' },
   { id: 'allocation', label: 'Allocation' },
+  { id: 'tax', label: 'Tax' },
   { id: 'markets', label: 'Markets' },
   { id: 'charts', label: 'Charts' },
   { id: 'longterm', label: 'Long-term' },
@@ -337,6 +355,7 @@ export function App() {
                 }}
               />
             )}
+            {tab === 'tax' && <TaxPanel />}
             {tab === 'markets' && <MarketsPanel onOpenChart={openChart} />}
             {tab === 'charts' && <ChartsPanel initialCoinId={chartCoin} />}
             {tab === 'longterm' && <LongTermPanel />}

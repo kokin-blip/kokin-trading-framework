@@ -8,12 +8,21 @@ import {
   setSetting,
   listTaxLots,
   upsertTaxLot,
+  saveTaxLots,
   deleteTaxLot,
+  listDisposals,
+  insertDisposals,
   getAllocationPolicy,
   saveAllocationPolicy,
   type Db,
 } from '../../core/storage';
-import { holdingsFromLots, computeAllocation, computeRebalancePlan } from '../../core/portfolio';
+import {
+  holdingsFromLots,
+  computeAllocation,
+  computeRebalancePlan,
+  disposeLots,
+  summarizeDisposals,
+} from '../../core/portfolio';
 import type {
   AssetRef,
   TaxLot,
@@ -76,6 +85,9 @@ import {
   type AllocationView,
   type AllocationTargetInput,
   type SuggestedTargets,
+  type TaxView,
+  type RecordSaleInput,
+  type RecordSaleResult,
   type UserSettings,
 } from '../ipc-types';
 import { createFullHttpClient, createRateLimiterRegistry } from '../../core/http';
@@ -620,6 +632,58 @@ async function saveAllocationTargets(targets: AllocationTargetInput[]): Promise<
 }
 
 // ---------------------------------------------------------------------------
+// Tax / disposals (record sales → realized P&L ledger)
+// ---------------------------------------------------------------------------
+
+/** The disposals ledger + realized-P&L summary (YTD/all-time, short/long split). */
+function getTaxView(): TaxView {
+  const disposals = db ? listDisposals(db) : [];
+  return { disposals, summary: summarizeDisposals(disposals, Date.now()) };
+}
+
+/**
+ * Record a sale: run the cost-basis engine over the open lots (method from
+ * Settings), then persist the aftermath in ONE transaction — drop fully-consumed
+ * lots, upsert reduced ones, insert the disposals. Reports any uncovered
+ * quantity (sold more than held) so the UI can warn.
+ */
+async function recordSale(input: RecordSaleInput): Promise<RecordSaleResult> {
+  let shortfall = 0;
+  const dbRef = db;
+  if (dbRef && input && typeof input.assetId === 'string') {
+    const quantity = Number(input.quantity);
+    const proceedsUsd = Math.max(0, Number(input.proceedsUsd) || 0);
+    if (Number.isFinite(quantity) && quantity > 0) {
+      const disposedAt =
+        typeof input.disposedAt === 'number' && Number.isFinite(input.disposedAt)
+          ? input.disposedAt
+          : Date.now();
+      const openLots = listTaxLots(dbRef, true);
+      const result = disposeLots(
+        openLots,
+        input.assetId,
+        quantity,
+        proceedsUsd,
+        currentSettings().costBasisMethod,
+        disposedAt,
+      );
+      shortfall = result.shortfall;
+      const survivors = result.updatedLots.filter((l) => l.asset.id === input.assetId);
+      const afterIds = new Set(survivors.map((l) => l.id));
+      const persist = dbRef.transaction(() => {
+        for (const l of openLots) {
+          if (l.asset.id === input.assetId && !afterIds.has(l.id)) deleteTaxLot(l.id, dbRef);
+        }
+        saveTaxLots(survivors, dbRef);
+        insertDisposals(result.disposals, dbRef);
+      });
+      persist();
+    }
+  }
+  return { taxView: getTaxView(), portfolio: await getPortfolioView(), shortfall };
+}
+
+// ---------------------------------------------------------------------------
 // Charts (Coinbase candles primary, CoinGecko OHLC fallback)
 // ---------------------------------------------------------------------------
 
@@ -854,6 +918,8 @@ function registerIpc(): void {
     saveAllocationTargets(targets),
   );
   ipcMain.handle(IPC.ALLOCATION_SUGGEST, () => getSuggestedTargets());
+  ipcMain.handle(IPC.TAX_VIEW, () => getTaxView());
+  ipcMain.handle(IPC.RECORD_SALE, (_event, input: RecordSaleInput) => recordSale(input));
 
   ipcMain.handle(IPC.COINS_GET, async () => ({
     catalog: await getFullCatalog(),

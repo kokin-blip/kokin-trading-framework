@@ -25,6 +25,7 @@ import type {
   RebalancePlan,
   RebalanceTrade,
 } from '../core/types';
+import type { TaxSummary } from '../core/portfolio';
 
 export type {
   MajorCoin,
@@ -50,7 +51,32 @@ export type {
   AllocationPolicy,
   RebalancePlan,
   RebalanceTrade,
+  TaxSummary,
 };
+
+/** The tax view: the disposals ledger + realized-P&L summary. */
+export interface TaxView {
+  disposals: Disposal[];
+  summary: TaxSummary;
+}
+
+/** Fields the user supplies to record a sale (a disposal against open lots). */
+export interface RecordSaleInput {
+  assetId: string;
+  quantity: number;
+  /** Total proceeds in USD, net of fees. */
+  proceedsUsd: number;
+  /** Unix ms; defaults to now if omitted. */
+  disposedAt?: number;
+}
+
+/** Result of recording a sale: fresh views + any uncovered quantity. */
+export interface RecordSaleResult {
+  taxView: TaxView;
+  portfolio: PortfolioView;
+  /** Units that couldn't be covered (sold more than held); 0 when fully covered. */
+  shortfall: number;
+}
 
 /** The allocation view + estimate-only rebalance plan + the saved policy. */
 export interface AllocationView {
@@ -204,6 +230,8 @@ export const IPC = {
   ALLOCATION_VIEW: 'kokintrader:allocation:view',
   ALLOCATION_SAVE_TARGETS: 'kokintrader:allocation:save-targets',
   ALLOCATION_SUGGEST: 'kokintrader:allocation:suggest',
+  TAX_VIEW: 'kokintrader:tax:view',
+  RECORD_SALE: 'kokintrader:tax:record-sale',
   COINS_GET: 'kokintrader:coins:get',
   COINS_SET: 'kokintrader:coins:set',
   COINS_SEARCH: 'kokintrader:coins:search',
@@ -245,6 +273,10 @@ export interface PumpDeckAPI {
   saveAllocationTargets(targets: AllocationTargetInput[]): Promise<AllocationView>;
   /** An algorithm-suggested target mix over current holdings (cap-weighted). */
   getSuggestedTargets(): Promise<SuggestedTargets>;
+  /** The disposals ledger + realized-P&L summary (YTD/all-time, short/long). */
+  getTaxView(): Promise<TaxView>;
+  /** Record a sale → disposals; returns fresh tax + portfolio views + shortfall. */
+  recordSale(input: RecordSaleInput): Promise<RecordSaleResult>;
   /** Best earn/staking APY per token symbol (DefiLlama). */
   getYields(): Promise<Record<string, CoinYield>>;
   /** DCA backtest for a coin: $`contribUsd` every `everyNDays` over its history. */

@@ -48,6 +48,11 @@ const api: PumpDeckAPI = {
   getSuggestedTargets: () =>
     ipcRenderer.invoke(IPC.ALLOCATION_SUGGEST) as ReturnType<PumpDeckAPI['getSuggestedTargets']>,
 
+  getTaxView: () => ipcRenderer.invoke(IPC.TAX_VIEW) as ReturnType<PumpDeckAPI['getTaxView']>,
+
+  recordSale: (input) =>
+    ipcRenderer.invoke(IPC.RECORD_SALE, input) as ReturnType<PumpDeckAPI['recordSale']>,
+
   getYields: () => ipcRenderer.invoke(IPC.YIELDS) as ReturnType<PumpDeckAPI['getYields']>,
 
   getDcaPlan: (coinId, contribUsd, everyNDays) =>

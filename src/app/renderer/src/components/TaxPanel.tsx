@@ -1,0 +1,314 @@
+import { useState, useEffect } from 'react';
+import type { TaxView, Holding, UserSettings } from '../../../ipc-types';
+
+function fmtUsd(n: number | null, dp = 2): string {
+  if (n === null) return '—';
+  const abs = Math.abs(n);
+  const s = abs >= 1 ? abs.toLocaleString('en-US', { maximumFractionDigits: dp }) : abs.toFixed(2);
+  return `${n < 0 ? '−' : ''}$${s}`;
+}
+
+function signed(n: number): string {
+  return `${n >= 0 ? '+' : '−'}$${Math.abs(n).toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
+}
+
+function fmtQty(n: number): string {
+  return n.toLocaleString('en-US', { maximumFractionDigits: 6 });
+}
+
+function fmtDate(ms: number): string {
+  return new Date(ms).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
+}
+
+function pnlColor(n: number): string {
+  return n >= 0 ? 'var(--tier-low)' : 'var(--tier-high)';
+}
+
+const control: React.CSSProperties = {
+  background: 'var(--surface-2)',
+  border: '1px solid var(--border)',
+  borderRadius: '0.5rem',
+  color: 'var(--text)',
+  padding: '0.4rem 0.6rem',
+  fontSize: '0.8rem',
+  fontFamily: 'inherit',
+};
+
+const COST_BASIS_LABEL: Record<UserSettings['costBasisMethod'], string> = {
+  fifo: 'FIFO',
+  lifo: 'LIFO',
+  hifo: 'HIFO',
+  average: 'Average cost',
+};
+
+function RecordSale({
+  holdings,
+  method,
+  onRecorded,
+}: {
+  holdings: Holding[];
+  method: UserSettings['costBasisMethod'] | null;
+  onRecorded: (tax: TaxView, holdings: Holding[]) => void;
+}) {
+  const [assetId, setAssetId] = useState('');
+  const [quantity, setQuantity] = useState('');
+  const [proceeds, setProceeds] = useState('');
+  const [date, setDate] = useState('');
+  const [warn, setWarn] = useState<string | null>(null);
+
+  async function submit() {
+    if (!assetId || !(Number(quantity) > 0)) return;
+    const disposedAt = date ? new Date(date).getTime() : undefined;
+    const res = await window.pumpdeck.recordSale({
+      assetId,
+      quantity: Number(quantity),
+      proceedsUsd: Number(proceeds) || 0,
+      ...(disposedAt !== undefined && Number.isFinite(disposedAt) ? { disposedAt } : {}),
+    });
+    onRecorded(res.taxView, res.portfolio.holdings);
+    setWarn(
+      res.shortfall > 0
+        ? `Sold ${fmtQty(res.shortfall)} more than you held — only the held units were disposed.`
+        : null,
+    );
+    setQuantity('');
+    setProceeds('');
+    setDate('');
+  }
+
+  return (
+    <div
+      className="glass-card"
+      style={{ padding: '1rem 1.25rem', display: 'flex', flexDirection: 'column', gap: '0.6rem' }}
+    >
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+        <span className="eyebrow">Record a sale</span>
+        <span style={{ fontSize: '0.66rem', color: 'var(--text-dim)' }}>
+          {method ? `Cost basis: ${COST_BASIS_LABEL[method]} (set in Settings)` : ''}
+        </span>
+      </div>
+      {holdings.length === 0 ? (
+        <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--text-dim)' }}>
+          No holdings to sell — add lots in Portfolio first.
+        </p>
+      ) : (
+        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
+          <select
+            value={assetId}
+            onChange={(e) => {
+              setAssetId(e.target.value);
+            }}
+            style={{ ...control, minWidth: 160 }}
+          >
+            <option value="">Select asset…</option>
+            {holdings.map((h) => (
+              <option key={h.asset.id} value={h.asset.id}>
+                {h.asset.symbol} — {fmtQty(h.quantity)} held
+              </option>
+            ))}
+          </select>
+          <input
+            type="number"
+            placeholder="Quantity sold"
+            value={quantity}
+            onChange={(e) => {
+              setQuantity(e.target.value);
+            }}
+            style={{ ...control, width: 130 }}
+          />
+          <input
+            type="number"
+            placeholder="Proceeds (USD)"
+            value={proceeds}
+            onChange={(e) => {
+              setProceeds(e.target.value);
+            }}
+            style={{ ...control, width: 140 }}
+          />
+          <input
+            type="date"
+            title="Sale date (defaults to today)"
+            value={date}
+            onChange={(e) => {
+              setDate(e.target.value);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') void submit();
+            }}
+            style={{ ...control, width: 150 }}
+          />
+          <button
+            className="btn-primary"
+            disabled={!assetId || !(Number(quantity) > 0)}
+            onClick={() => void submit()}
+          >
+            Record sale
+          </button>
+        </div>
+      )}
+      {warn && (
+        <p style={{ margin: 0, fontSize: '0.72rem', color: 'var(--tier-medium)' }}>{warn}</p>
+      )}
+    </div>
+  );
+}
+
+function SummaryCards({ view }: { view: TaxView }) {
+  const s = view.summary;
+  const card = (label: string, value: number, sub?: string) => (
+    <div className="glass-card" style={{ padding: '1rem 1.25rem', flex: '1 1 200px' }}>
+      <span className="eyebrow">{label}</span>
+      <div style={{ fontSize: '1.4rem', fontWeight: 700, color: pnlColor(value) }}>
+        {signed(value)}
+      </div>
+      {sub && <div style={{ fontSize: '0.66rem', color: 'var(--text-dim)' }}>{sub}</div>}
+    </div>
+  );
+  return (
+    <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap' }}>
+      {card(
+        'Realized P&L · YTD',
+        s.ytdRealizedUsd,
+        `short ${signed(s.ytdShortTermUsd)} · long ${signed(s.ytdLongTermUsd)}`,
+      )}
+      {card(
+        'Realized P&L · all-time',
+        s.allTimeRealizedUsd,
+        `short ${signed(s.shortTermRealizedUsd)} · long ${signed(s.longTermRealizedUsd)}`,
+      )}
+    </div>
+  );
+}
+
+export function TaxPanel() {
+  const [view, setView] = useState<TaxView | null>(null);
+  const [holdings, setHoldings] = useState<Holding[]>([]);
+  const [method, setMethod] = useState<UserSettings['costBasisMethod'] | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    void window.pumpdeck.getTaxView().then((v) => {
+      if (alive) setView(v);
+    });
+    void window.pumpdeck.getPortfolioView().then((p) => {
+      if (alive) setHoldings(p.holdings);
+    });
+    void window.pumpdeck.getSettings().then((s) => {
+      if (alive) setMethod(s.costBasisMethod);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const disposals = view?.disposals ?? [];
+
+  return (
+    <div
+      style={{
+        maxWidth: '1000px',
+        margin: '0 auto',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '1.1rem',
+      }}
+    >
+      <div className="fade-up">
+        <p className="eyebrow" style={{ marginBottom: '0.4rem' }}>
+          Tax
+        </p>
+        <h1 className="display" style={{ margin: 0, fontSize: '1.75rem', lineHeight: 1.05 }}>
+          Realized gains, lot by lot.
+        </h1>
+      </div>
+
+      {view && disposals.length > 0 && <SummaryCards view={view} />}
+
+      <RecordSale
+        holdings={holdings}
+        method={method}
+        onRecorded={(tax, h) => {
+          setView(tax);
+          setHoldings(h);
+        }}
+      />
+
+      {/* Disposals ledger */}
+      {disposals.length === 0 ? (
+        <div
+          className="glass-card"
+          style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-dim)', fontSize: '0.85rem' }}
+        >
+          {view === null
+            ? 'Loading…'
+            : 'No sales recorded yet — record one above to build your realized-P&L ledger.'}
+        </div>
+      ) : (
+        <div className="glass-card" style={{ padding: '0.5rem 0.25rem' }}>
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: '6.5rem 1fr 5rem 6rem 6rem 6rem 4rem',
+              gap: '0.5rem',
+              padding: '0.4rem 0.9rem',
+              fontSize: '0.6rem',
+              textTransform: 'uppercase',
+              letterSpacing: '0.05em',
+              color: 'var(--text-dim)',
+            }}
+          >
+            <span>Date</span>
+            <span>Asset</span>
+            <span style={{ textAlign: 'right' }}>Qty</span>
+            <span style={{ textAlign: 'right' }}>Proceeds</span>
+            <span style={{ textAlign: 'right' }}>Cost</span>
+            <span style={{ textAlign: 'right' }}>P&amp;L</span>
+            <span style={{ textAlign: 'right' }}>Term</span>
+          </div>
+          {disposals.map((d) => (
+            <div
+              key={d.id}
+              style={{
+                display: 'grid',
+                gridTemplateColumns: '6.5rem 1fr 5rem 6rem 6rem 6rem 4rem',
+                gap: '0.5rem',
+                alignItems: 'center',
+                padding: '0.5rem 0.9rem',
+                borderTop: '1px solid var(--border)',
+                fontSize: '0.78rem',
+              }}
+            >
+              <span style={{ color: 'var(--text-dim)' }}>{fmtDate(d.disposedAt)}</span>
+              <strong>{d.asset.symbol}</strong>
+              <span style={{ textAlign: 'right', color: 'var(--text-muted)' }}>
+                {fmtQty(d.quantity)}
+              </span>
+              <span style={{ textAlign: 'right' }}>{fmtUsd(d.proceedsUsd)}</span>
+              <span style={{ textAlign: 'right', color: 'var(--text-muted)' }}>
+                {fmtUsd(d.costBasisUsd)}
+              </span>
+              <span style={{ textAlign: 'right', fontWeight: 600, color: pnlColor(d.realizedPnlUsd) }}>
+                {signed(d.realizedPnlUsd)}
+              </span>
+              <span
+                style={{
+                  textAlign: 'right',
+                  fontSize: '0.6rem',
+                  fontWeight: 700,
+                  textTransform: 'uppercase',
+                  color: d.longTerm ? 'var(--tier-low)' : 'var(--text-muted)',
+                }}
+              >
+                {d.longTerm ? 'Long' : 'Short'}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+      <p style={{ margin: 0, fontSize: '0.66rem', color: 'var(--text-dim)' }}>
+        Recording a sale consumes open lots by your cost-basis method and splits the gain into
+        short- vs long-term (the 1-year line). Decision support — not tax advice.
+      </p>
+    </div>
+  );
+}
