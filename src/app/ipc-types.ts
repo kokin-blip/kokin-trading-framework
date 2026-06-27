@@ -49,6 +49,18 @@ export interface PortfolioView {
   asOf: number;
 }
 
+/** One held asset on the dashboard's top-movers strip (24h move + live value). */
+export interface DashboardMover {
+  assetId: string;
+  symbol: string;
+  name: string;
+  priceUsd: number | null;
+  /** 24h percent change (Coinbase), or null when unavailable. */
+  change24hPct: number | null;
+  /** Live position value (quantity × price), or null when unpriced. */
+  valueUsd: number | null;
+}
+
 /** Fields the user supplies when adding one lot (an acquisition of an asset). */
 export interface AddLotInput {
   asset: AssetRef;
@@ -152,6 +164,7 @@ export const IPC = {
   LOT_REMOVE: 'kokintrader:portfolio:lot:remove',
   ASSET_LOTS: 'kokintrader:portfolio:asset:lots',
   ASSET_REMOVE: 'kokintrader:portfolio:asset:remove',
+  DASHBOARD_MOVERS: 'kokintrader:dashboard:movers',
   COINS_GET: 'kokintrader:coins:get',
   COINS_SET: 'kokintrader:coins:set',
   COINS_SEARCH: 'kokintrader:coins:search',
@@ -185,6 +198,8 @@ export interface PumpDeckAPI {
   removeLot(lotId: string): Promise<PortfolioView>;
   /** Remove an entire position (all its lots); returns the recomputed portfolio. */
   removeAsset(assetId: string): Promise<PortfolioView>;
+  /** Held assets with their 24h move + live value, for the dashboard movers strip. */
+  getDashboardMovers(): Promise<DashboardMover[]>;
   /** Best earn/staking APY per token symbol (DefiLlama). */
   getYields(): Promise<Record<string, CoinYield>>;
   /** DCA backtest for a coin: $`contribUsd` every `everyNDays` over its history. */

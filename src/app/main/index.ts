@@ -64,6 +64,7 @@ import {
   type CandleSeries,
   type PortfolioView,
   type AddLotInput,
+  type DashboardMover,
   type UserSettings,
 } from '../ipc-types';
 import { createFullHttpClient, createRateLimiterRegistry } from '../../core/http';
@@ -495,6 +496,43 @@ async function removeAsset(assetId: string): Promise<PortfolioView> {
   return getPortfolioView();
 }
 
+/**
+ * Held assets with their 24h move + live value, biggest absolute move first —
+ * the dashboard movers strip. Coinbase `/stats` carries both spot and 24h change.
+ */
+async function getDashboardMovers(): Promise<DashboardMover[]> {
+  if (!db || !coinbaseHttp) return [];
+  const byAsset = new Map<string, { asset: AssetRef; qty: number }>();
+  for (const l of listTaxLots(db, true)) {
+    const e = byAsset.get(l.asset.id) ?? { asset: l.asset, qty: 0 };
+    e.qty += l.remaining;
+    byAsset.set(l.asset.id, e);
+  }
+  if (byAsset.size === 0) return [];
+  const coins: CoinMeta[] = [...byAsset.values()].map(({ asset }) => ({
+    id: asset.id,
+    symbol: asset.symbol,
+    name: asset.name,
+    kind: 'custom',
+  }));
+  const spots = await fetchCoinbaseSpot(coinbaseHttp, coins);
+  const spotById = new Map(spots.map((s) => [s.id, s]));
+  const movers: DashboardMover[] = [...byAsset.values()].map(({ asset, qty }) => {
+    const s = spotById.get(asset.id);
+    const priceUsd = s ? s.priceUsd : null;
+    return {
+      assetId: asset.id,
+      symbol: asset.symbol,
+      name: asset.name,
+      priceUsd,
+      change24hPct: s ? s.change24hPct : null,
+      valueUsd: priceUsd !== null ? qty * priceUsd : null,
+    };
+  });
+  movers.sort((x, y) => Math.abs(y.change24hPct ?? 0) - Math.abs(x.change24hPct ?? 0));
+  return movers;
+}
+
 // ---------------------------------------------------------------------------
 // Charts (Coinbase candles primary, CoinGecko OHLC fallback)
 // ---------------------------------------------------------------------------
@@ -724,6 +762,7 @@ function registerIpc(): void {
   ipcMain.handle(IPC.ASSET_LOTS, (_event, assetId: string): TaxLot[] => listAssetLots(assetId));
   ipcMain.handle(IPC.LOT_REMOVE, (_event, lotId: string) => removeLot(lotId));
   ipcMain.handle(IPC.ASSET_REMOVE, (_event, assetId: string) => removeAsset(assetId));
+  ipcMain.handle(IPC.DASHBOARD_MOVERS, () => getDashboardMovers());
 
   ipcMain.handle(IPC.COINS_GET, async () => ({
     catalog: await getFullCatalog(),

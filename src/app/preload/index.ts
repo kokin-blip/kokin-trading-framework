@@ -34,6 +34,9 @@ const api: PumpDeckAPI = {
   removeAsset: (assetId) =>
     ipcRenderer.invoke(IPC.ASSET_REMOVE, assetId) as ReturnType<PumpDeckAPI['removeAsset']>,
 
+  getDashboardMovers: () =>
+    ipcRenderer.invoke(IPC.DASHBOARD_MOVERS) as ReturnType<PumpDeckAPI['getDashboardMovers']>,
+
   getYields: () => ipcRenderer.invoke(IPC.YIELDS) as ReturnType<PumpDeckAPI['getYields']>,
 
   getDcaPlan: (coinId, contribUsd, everyNDays) =>

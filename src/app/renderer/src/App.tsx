@@ -1,14 +1,15 @@
 import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { DashboardPanel } from './components/DashboardPanel';
 import { LongTermPanel } from './components/LongTermPanel';
 import { MarketsPanel } from './components/MarketsPanel';
 import { ChartsPanel } from './components/ChartsPanel';
 import { PortfolioPanel } from './components/PortfolioPanel';
 import { SettingsPanel } from './components/SettingsPanel';
 
-type Tab = 'portfolio' | 'markets' | 'charts' | 'longterm' | 'settings';
+type Tab = 'dashboard' | 'portfolio' | 'markets' | 'charts' | 'longterm' | 'settings';
 
-const ORDER: Tab[] = ['portfolio', 'markets', 'charts', 'longterm', 'settings'];
+const ORDER: Tab[] = ['dashboard', 'portfolio', 'markets', 'charts', 'longterm', 'settings'];
 
 /** Ultra-light 1.6px line icons (no thick Lucide / emoji). */
 function Icon({ id }: { id: Tab }) {
@@ -22,6 +23,15 @@ function Icon({ id }: { id: Tab }) {
     strokeLinecap: 'round' as const,
     strokeLinejoin: 'round' as const,
   };
+  if (id === 'dashboard')
+    return (
+      <svg {...common}>
+        <rect x="3" y="3" width="7" height="9" rx="1.4" />
+        <rect x="14" y="3" width="7" height="5" rx="1.4" />
+        <rect x="14" y="12" width="7" height="9" rx="1.4" />
+        <rect x="3" y="16" width="7" height="5" rx="1.4" />
+      </svg>
+    );
   if (id === 'portfolio')
     return (
       <svg {...common}>
@@ -56,6 +66,7 @@ function Icon({ id }: { id: Tab }) {
 }
 
 const TABS: { id: Tab; label: string }[] = [
+  { id: 'dashboard', label: 'Home' },
   { id: 'portfolio', label: 'Portfolio' },
   { id: 'markets', label: 'Markets' },
   { id: 'charts', label: 'Charts' },
@@ -108,7 +119,7 @@ function Logo() {
 }
 
 export function App() {
-  const [tab, setTab] = useState<Tab>('portfolio');
+  const [tab, setTab] = useState<Tab>('dashboard');
   const [prevIdx, setPrevIdx] = useState(0);
   const [chartCoin, setChartCoin] = useState<string | undefined>(undefined);
   const tabIdx = ORDER.indexOf(tab);
@@ -293,6 +304,13 @@ export function App() {
             exit="exit"
             style={{ height: '100%', overflow: 'auto', padding: '2rem 1.5rem' }}
           >
+            {tab === 'dashboard' && (
+              <DashboardPanel
+                onGoToPortfolio={() => {
+                  switchTab('portfolio');
+                }}
+              />
+            )}
             {tab === 'portfolio' && <PortfolioPanel />}
             {tab === 'markets' && <MarketsPanel onOpenChart={openChart} />}
             {tab === 'charts' && <ChartsPanel initialCoinId={chartCoin} />}
