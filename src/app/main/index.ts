@@ -75,6 +75,7 @@ import {
   type DashboardMover,
   type AllocationView,
   type AllocationTargetInput,
+  type SuggestedTargets,
   type UserSettings,
 } from '../ipc-types';
 import { createFullHttpClient, createRateLimiterRegistry } from '../../core/http';
@@ -569,6 +570,41 @@ async function getAllocationView(): Promise<AllocationView> {
   };
 }
 
+/**
+ * An algorithm-suggested target mix over the CURRENT holdings: market-cap
+ * weighted ("mirror the market") when every held asset's cap is known, else a
+ * graceful equal-weight fallback. A suggestion only — the user can tweak before
+ * saving, and nothing is executed (v1 invariant).
+ */
+async function getSuggestedTargets(): Promise<SuggestedTargets> {
+  const assets = (await pricedHoldings()).map((h) => h.asset);
+  if (assets.length === 0) return { targets: [], method: 'equal_weight' };
+
+  const markets = await getMarkets();
+  const capByGecko = new Map<string, number>();
+  const capBySymbol = new Map<string, number>();
+  for (const m of markets) {
+    if (m.marketCap && m.marketCap > 0) {
+      capByGecko.set(m.id, m.marketCap);
+      capBySymbol.set(m.symbol.toUpperCase(), m.marketCap);
+    }
+  }
+  const caps = assets.map((a) => {
+    const byId = a.coingeckoId ? capByGecko.get(a.coingeckoId) : undefined;
+    return byId ?? capBySymbol.get(a.symbol.toUpperCase()) ?? null;
+  });
+
+  const total = caps.reduce<number>((s, c) => s + (c ?? 0), 0);
+  if (caps.every((c) => c !== null && c > 0) && total > 0) {
+    return {
+      method: 'market_cap',
+      targets: assets.map((a, i) => ({ assetId: a.id, weight: (caps[i] ?? 0) / total })),
+    };
+  }
+  const w = 1 / assets.length;
+  return { method: 'equal_weight', targets: assets.map((a) => ({ assetId: a.id, weight: w })) };
+}
+
 /** Replace the saved target weights (band tracks Settings); returns the new view. */
 async function saveAllocationTargets(targets: AllocationTargetInput[]): Promise<AllocationView> {
   if (db && Array.isArray(targets)) {
@@ -817,6 +853,7 @@ function registerIpc(): void {
   ipcMain.handle(IPC.ALLOCATION_SAVE_TARGETS, (_event, targets: AllocationTargetInput[]) =>
     saveAllocationTargets(targets),
   );
+  ipcMain.handle(IPC.ALLOCATION_SUGGEST, () => getSuggestedTargets());
 
   ipcMain.handle(IPC.COINS_GET, async () => ({
     catalog: await getFullCatalog(),

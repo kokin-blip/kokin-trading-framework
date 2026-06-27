@@ -65,6 +65,13 @@ export interface AllocationTargetInput {
   weight: number;
 }
 
+/** An algorithm-suggested target mix over current holdings + the method used. */
+export interface SuggestedTargets {
+  targets: AllocationTargetInput[];
+  /** `market_cap` = cap-weighted; `equal_weight` = fallback when caps unknown. */
+  method: 'market_cap' | 'equal_weight';
+}
+
 /** The valued portfolio derived from the open tax-lot ledger. */
 export interface PortfolioView {
   holdings: Holding[];
@@ -196,6 +203,7 @@ export const IPC = {
   DASHBOARD_MOVERS: 'kokintrader:dashboard:movers',
   ALLOCATION_VIEW: 'kokintrader:allocation:view',
   ALLOCATION_SAVE_TARGETS: 'kokintrader:allocation:save-targets',
+  ALLOCATION_SUGGEST: 'kokintrader:allocation:suggest',
   COINS_GET: 'kokintrader:coins:get',
   COINS_SET: 'kokintrader:coins:set',
   COINS_SEARCH: 'kokintrader:coins:search',
@@ -235,6 +243,8 @@ export interface PumpDeckAPI {
   getAllocationView(): Promise<AllocationView>;
   /** Replace the target weights; returns the recomputed allocation view. */
   saveAllocationTargets(targets: AllocationTargetInput[]): Promise<AllocationView>;
+  /** An algorithm-suggested target mix over current holdings (cap-weighted). */
+  getSuggestedTargets(): Promise<SuggestedTargets>;
   /** Best earn/staking APY per token symbol (DefiLlama). */
   getYields(): Promise<Record<string, CoinYield>>;
   /** DCA backtest for a coin: $`contribUsd` every `everyNDays` over its history. */

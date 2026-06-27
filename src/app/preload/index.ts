@@ -45,6 +45,9 @@ const api: PumpDeckAPI = {
       PumpDeckAPI['saveAllocationTargets']
     >,
 
+  getSuggestedTargets: () =>
+    ipcRenderer.invoke(IPC.ALLOCATION_SUGGEST) as ReturnType<PumpDeckAPI['getSuggestedTargets']>,
+
   getYields: () => ipcRenderer.invoke(IPC.YIELDS) as ReturnType<PumpDeckAPI['getYields']>,
 
   getDcaPlan: (coinId, contribUsd, everyNDays) =>

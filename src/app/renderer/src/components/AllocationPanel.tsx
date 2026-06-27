@@ -39,6 +39,7 @@ function TargetsEditor({
     ),
   );
   const [saving, setSaving] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
 
   const sum = useMemo(
     () => Object.values(draft).reduce((a, v) => a + (Number(v) || 0), 0),
@@ -49,6 +50,22 @@ function TargetsEditor({
   function distributeEvenly() {
     const each = (100 / slices.length).toFixed(1);
     setDraft(Object.fromEntries(slices.map((s) => [s.asset.id, each])));
+    setNote('Equal weight applied — tweak as you like, then save.');
+  }
+
+  async function suggest() {
+    const s = await window.pumpdeck.getSuggestedTargets();
+    const byId = new Map(s.targets.map((t) => [t.assetId, t.weight]));
+    setDraft(
+      Object.fromEntries(
+        slices.map((sl) => [sl.asset.id, ((byId.get(sl.asset.id) ?? 0) * 100).toFixed(1)]),
+      ),
+    );
+    setNote(
+      s.method === 'market_cap'
+        ? 'Suggested: market-cap weighted (mirror the market). Review and save.'
+        : 'Suggested: equal weight (market caps unavailable). Review and save.',
+    );
   }
 
   async function save() {
@@ -139,14 +156,34 @@ function TargetsEditor({
           borderTop: '1px solid var(--border)',
         }}
       >
-        <span style={{ fontSize: '0.72rem', color: 'var(--text-dim)' }}>
+        <span style={{ fontSize: '0.72rem', color: 'var(--text-dim)', maxWidth: '50%' }}>
           Targets sum to{' '}
           <strong style={{ color: canSave ? 'var(--tier-low)' : 'var(--tier-high)' }}>
             {sum.toFixed(1)}%
           </strong>{' '}
           {sum === 0 ? '(saving clears targets)' : '(must total 100%)'}
+          {note && (
+            <span style={{ display: 'block', marginTop: '0.2rem', color: 'var(--accent)' }}>
+              {note}
+            </span>
+          )}
         </span>
         <div style={{ display: 'flex', gap: '0.5rem' }}>
+          <button
+            onClick={() => void suggest()}
+            style={{
+              background: 'var(--accent-soft)',
+              border: '1px solid var(--border-bright)',
+              borderRadius: '0.5rem',
+              color: 'var(--accent)',
+              cursor: 'pointer',
+              fontSize: '0.72rem',
+              fontWeight: 600,
+              padding: '0.3rem 0.6rem',
+            }}
+          >
+            ✦ Suggest mix
+          </button>
           <button
             onClick={distributeEvenly}
             style={{
