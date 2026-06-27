@@ -246,4 +246,58 @@ export const migrations: Migration[] = [
       `);
     },
   },
+  {
+    version: 9,
+    name: 'kokintrader_lot_ledger',
+    // The pivot's lot-accurate ledger (CLAUDE.md §5): tax_lots is the source of
+    // truth for quantity + cost basis; disposals are the realized tax events;
+    // allocation_targets holds the user's target mix. The AssetRef is denormalized
+    // onto each row so a lot/disposal renders correctly on its own. The earlier
+    // memecoin tables (1–8) are untouched and retire separately.
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS tax_lots (
+          id                  TEXT PRIMARY KEY,
+          asset_id            TEXT NOT NULL,
+          asset_symbol        TEXT NOT NULL,
+          asset_name          TEXT NOT NULL,
+          coinbase_product_id TEXT,
+          coingecko_id        TEXT,
+          quantity            REAL NOT NULL,
+          remaining           REAL NOT NULL,
+          cost_usd            REAL NOT NULL,
+          acquired_at         INTEGER NOT NULL,
+          source              TEXT NOT NULL,
+          external_id         TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS disposals (
+          id                  TEXT PRIMARY KEY,
+          asset_id            TEXT NOT NULL,
+          asset_symbol        TEXT NOT NULL,
+          asset_name          TEXT NOT NULL,
+          coinbase_product_id TEXT,
+          coingecko_id        TEXT,
+          quantity            REAL NOT NULL,
+          proceeds_usd        REAL NOT NULL,
+          cost_basis_usd      REAL NOT NULL,
+          realized_pnl_usd    REAL NOT NULL,
+          long_term           INTEGER NOT NULL,
+          disposed_at         INTEGER NOT NULL,
+          method              TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS allocation_targets (
+          asset_id TEXT PRIMARY KEY,
+          weight   REAL NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_tax_lots_asset ON tax_lots (asset_id);
+        CREATE INDEX IF NOT EXISTS idx_tax_lots_open ON tax_lots (remaining);
+        CREATE INDEX IF NOT EXISTS idx_tax_lots_external ON tax_lots (external_id);
+        CREATE INDEX IF NOT EXISTS idx_disposals_asset ON disposals (asset_id);
+        CREATE INDEX IF NOT EXISTS idx_disposals_disposed_at ON disposals (disposed_at);
+      `);
+    },
+  },
 ];
