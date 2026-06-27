@@ -1,17 +1,107 @@
-import { useState } from 'react';
+import { useState, useEffect, type CSSProperties, type ReactNode } from 'react';
 import { motion } from 'framer-motion';
 import { COLORWAYS, applyTheme, saveTheme, loadTheme, swatchGradient } from '../theme';
+import type { UserSettings } from '../../../ipc-types';
 
-/**
- * Settings — theme picker for now. The memecoin strategy/risk knobs were retired
- * in the kokintrader pivot; the real portfolio settings (base currency,
- * cost-basis method, rebalance band, data-source prefs) land with the config
- * rewrite.
- */
+const COST_BASIS_LABELS: Record<UserSettings['costBasisMethod'], string> = {
+  fifo: 'FIFO — first in, first out',
+  lifo: 'LIFO — last in, first out',
+  hifo: 'HIFO — highest cost first (minimizes gains)',
+  average: 'Average cost',
+};
+
+const labelStyle: CSSProperties = {
+  fontSize: '0.8125rem',
+  fontWeight: 600,
+  color: 'var(--text)',
+};
+const hintStyle: CSSProperties = {
+  fontSize: '0.75rem',
+  color: 'var(--text-muted)',
+  marginTop: '0.15rem',
+};
+const sectionTitle: CSSProperties = {
+  fontSize: '0.75rem',
+  fontWeight: 600,
+  color: 'var(--text-muted)',
+  textTransform: 'uppercase',
+  letterSpacing: '0.06em',
+  margin: '1.75rem 0 0.85rem',
+};
+const controlStyle: CSSProperties = {
+  background: 'var(--surface-2)',
+  border: '1px solid var(--border)',
+  borderRadius: '0.5rem',
+  color: 'var(--text)',
+  padding: '0.4rem 0.6rem',
+  fontSize: '0.8125rem',
+  fontFamily: 'inherit',
+};
+
+function Row({ children }: { children: ReactNode }) {
+  return (
+    <div
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: '1rem',
+        padding: '0.75rem 0',
+        borderBottom: '1px solid var(--border)',
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+
+function Toggle({ on, onClick }: { on: boolean; onClick: () => void }) {
+  return (
+    <button
+      onClick={onClick}
+      aria-pressed={on}
+      style={{
+        width: 42,
+        height: 24,
+        borderRadius: 9999,
+        border: '1px solid var(--border)',
+        background: on ? 'var(--accent)' : 'var(--surface-2)',
+        position: 'relative',
+        cursor: 'pointer',
+        transition: 'background 200ms var(--ease-spring)',
+        flexShrink: 0,
+      }}
+    >
+      <motion.span
+        animate={{ x: on ? 19 : 2 }}
+        transition={{ duration: 0.2, ease: [0.32, 0.72, 0, 1] }}
+        style={{
+          position: 'absolute',
+          top: 2,
+          left: 0,
+          width: 18,
+          height: 18,
+          borderRadius: '50%',
+          background: on ? '#04130d' : 'var(--text-muted)',
+        }}
+      />
+    </button>
+  );
+}
+
 export function SettingsPanel() {
   const [theme, setTheme] = useState(loadTheme);
+  const [settings, setSettings] = useState<UserSettings | null>(null);
 
-  function pick(id: string) {
+  useEffect(() => {
+    void window.pumpdeck.getSettings().then(setSettings);
+  }, []);
+
+  function update(patch: Partial<UserSettings>) {
+    void window.pumpdeck.setSettings(patch).then(setSettings);
+  }
+
+  function pickTheme(id: string) {
     setTheme(id);
     applyTheme(id);
     saveTheme(id);
@@ -24,23 +114,92 @@ export function SettingsPanel() {
       >
         Settings
       </h1>
-      <p style={{ color: 'var(--text-muted)', fontSize: '0.875rem', lineHeight: 1.6, marginTop: 0 }}>
-        Portfolio settings — base currency, cost-basis method (FIFO/LIFO/HIFO/average), rebalance
-        band, and data-source preferences — arrive with the next build phase.
+      <p style={{ ...hintStyle, marginTop: 0 }}>
+        Accounting and data preferences for your portfolio. Saved automatically.
       </p>
 
-      <h2
-        style={{
-          fontSize: '0.8125rem',
-          fontWeight: 600,
-          color: 'var(--text-muted)',
-          textTransform: 'uppercase',
-          letterSpacing: '0.06em',
-          margin: '1.75rem 0 0.75rem',
-        }}
-      >
-        Appearance
-      </h2>
+      {/* ── Accounting ── */}
+      <h2 style={sectionTitle}>Accounting</h2>
+      <Row>
+        <div>
+          <div style={labelStyle}>Base currency</div>
+          <div style={hintStyle}>The currency everything is valued in. USD in v1.</div>
+        </div>
+        <select value={settings?.baseCurrency ?? 'USD'} disabled style={{ ...controlStyle, opacity: 0.7 }}>
+          <option value="USD">USD</option>
+        </select>
+      </Row>
+      <Row>
+        <div>
+          <div style={labelStyle}>Cost-basis method</div>
+          <div style={hintStyle}>How sales are matched against lots for realized P&amp;L and tax.</div>
+        </div>
+        <select
+          value={settings?.costBasisMethod ?? 'fifo'}
+          disabled={!settings}
+          onChange={(e) => {
+            update({ costBasisMethod: e.target.value as UserSettings['costBasisMethod'] });
+          }}
+          style={{ ...controlStyle, maxWidth: 260 }}
+        >
+          {(Object.keys(COST_BASIS_LABELS) as UserSettings['costBasisMethod'][]).map((m) => (
+            <option key={m} value={m}>
+              {COST_BASIS_LABELS[m]}
+            </option>
+          ))}
+        </select>
+      </Row>
+      <Row>
+        <div>
+          <div style={labelStyle}>Rebalance band</div>
+          <div style={hintStyle}>Drift (in percentage points) that flags a holding to rebalance.</div>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+          <input
+            type="number"
+            min={0.5}
+            step={0.5}
+            value={settings?.rebalanceBandPct ?? 5}
+            disabled={!settings}
+            onChange={(e) => {
+              const v = Number(e.target.value);
+              if (Number.isFinite(v) && v > 0) update({ rebalanceBandPct: v });
+            }}
+            style={{ ...controlStyle, width: 80, textAlign: 'right' }}
+          />
+          <span style={hintStyle}>pp</span>
+        </div>
+      </Row>
+
+      {/* ── Data sources ── */}
+      <h2 style={sectionTitle}>Data sources</h2>
+      <Row>
+        <div>
+          <div style={labelStyle}>Coinbase primary</div>
+          <div style={hintStyle}>Use Coinbase for prices, candles, and the coin catalog.</div>
+        </div>
+        <Toggle
+          on={settings?.coinbasePrimary ?? true}
+          onClick={() => {
+            update({ coinbasePrimary: !(settings?.coinbasePrimary ?? true) });
+          }}
+        />
+      </Row>
+      <Row>
+        <div>
+          <div style={labelStyle}>CoinGecko fallback</div>
+          <div style={hintStyle}>Fill gaps from CoinGecko&apos;s free tier when Coinbase has no data.</div>
+        </div>
+        <Toggle
+          on={settings?.coinGeckoFallback ?? true}
+          onClick={() => {
+            update({ coinGeckoFallback: !(settings?.coinGeckoFallback ?? true) });
+          }}
+        />
+      </Row>
+
+      {/* ── Appearance ── */}
+      <h2 style={sectionTitle}>Appearance</h2>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.625rem' }}>
         {COLORWAYS.map((c) => {
           const active = c.id === theme;
@@ -48,7 +207,7 @@ export function SettingsPanel() {
             <motion.button
               key={c.id}
               onClick={() => {
-                pick(c.id);
+                pickTheme(c.id);
               }}
               whileTap={{ scale: 0.96 }}
               style={{

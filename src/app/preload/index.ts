@@ -48,6 +48,11 @@ const api: PumpDeckAPI = {
     ipcRenderer.invoke(IPC.LONG_TERM_SIM, coinId, windowDays) as ReturnType<
       PumpDeckAPI['runLongTermSim']
     >,
+
+  getSettings: () => ipcRenderer.invoke(IPC.SETTINGS_GET) as ReturnType<PumpDeckAPI['getSettings']>,
+
+  setSettings: (patch) =>
+    ipcRenderer.invoke(IPC.SETTINGS_SET, patch) as ReturnType<PumpDeckAPI['setSettings']>,
 };
 
 contextBridge.exposeInMainWorld('pumpdeck', api);

@@ -106,6 +106,20 @@ export interface LongTermSim {
   asOf: number;
 }
 
+/** User-editable settings, persisted in app_settings and seeded from config. */
+export interface UserSettings {
+  /** Display / accounting currency (USD in v1). */
+  baseCurrency: string;
+  /** Default cost-basis method for disposals. */
+  costBasisMethod: 'fifo' | 'lifo' | 'hifo' | 'average';
+  /** Default allocation drift band (pp) that flags a slice for rebalancing. */
+  rebalanceBandPct: number;
+  /** Use Coinbase as the primary price/candle/catalog source. */
+  coinbasePrimary: boolean;
+  /** Fall back to CoinGecko's free tier when Coinbase has no data. */
+  coinGeckoFallback: boolean;
+}
+
 // ---------------------------------------------------------------------------
 // IPC channel constants — shared between main, preload, and renderer
 // ---------------------------------------------------------------------------
@@ -126,6 +140,8 @@ export const IPC = {
   COINS_SEARCH: 'kokintrader:coins:search',
   LONG_TERM: 'kokintrader:longterm:signals',
   LONG_TERM_SIM: 'kokintrader:longterm:sim',
+  SETTINGS_GET: 'kokintrader:settings:get',
+  SETTINGS_SET: 'kokintrader:settings:set',
 } as const;
 
 /** Typed API exposed on `window.pumpdeck` via the preload contextBridge. */
@@ -160,6 +176,10 @@ export interface PumpDeckAPI {
   getLongTermSignals(): Promise<LongTermSignal[]>;
   /** Run a windowed backtest for one coin. */
   runLongTermSim(coinId: string, windowDays: number): Promise<LongTermSim>;
+  /** The user-editable settings (currency, cost-basis method, rebalance band, data sources). */
+  getSettings(): Promise<UserSettings>;
+  /** Update settings (partial); returns the merged + persisted result. */
+  setSettings(patch: Partial<UserSettings>): Promise<UserSettings>;
 }
 
 // Augment the global Window type so the renderer gets full type safety.

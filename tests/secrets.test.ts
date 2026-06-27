@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { createMemoryStore, readSecret } from '../src/core/secrets';
-import { loadConfigAsync } from '../src/core/config';
 
 describe('createMemoryStore', () => {
   it('set → get → found', async () => {
@@ -37,47 +36,5 @@ describe('createMemoryStore', () => {
     if (!result.found) {
       expect(result.reason).toContain('Keychain is locked');
     }
-  });
-});
-
-describe('loadConfigAsync with secretStore', () => {
-  it('keychain rpc-url wins over env var', async () => {
-    const store = createMemoryStore({ 'rpc-url': 'https://keychain.rpc.com' });
-    const { config } = await loadConfigAsync({
-      env: { PUMPDECK_RPC_URL: 'https://env.rpc.com' },
-      secretStore: store,
-    });
-    expect(config.rpcUrl).toBe('https://keychain.rpc.com');
-  });
-
-  it('falls back to env var when no keychain entry', async () => {
-    const store = createMemoryStore();
-    const { config } = await loadConfigAsync({
-      env: { PUMPDECK_RPC_URL: 'https://env.rpc.com' },
-      secretStore: store,
-    });
-    expect(config.rpcUrl).toBe('https://env.rpc.com');
-  });
-
-  it('falls back to default when neither keychain nor env is set', async () => {
-    const store = createMemoryStore();
-    const { config, warnings } = await loadConfigAsync({ env: {}, secretStore: store });
-    expect(config.rpcUrl).toContain('mainnet-beta.solana.com');
-    expect(warnings.some((w) => w.includes('public Solana RPC'))).toBe(true);
-  });
-
-  it('no public-RPC warning when keychain provides a non-default URL', async () => {
-    const store = createMemoryStore({ 'rpc-url': 'https://paid-rpc.io' });
-    const { warnings } = await loadConfigAsync({ env: {}, secretStore: store });
-    expect(warnings.every((w) => !w.includes('public Solana RPC'))).toBe(true);
-  });
-
-  it('nudge warning when using env var instead of keychain', async () => {
-    const store = createMemoryStore();
-    const { warnings } = await loadConfigAsync({
-      env: { PUMPDECK_RPC_URL: 'https://env.rpc.com' },
-      secretStore: store,
-    });
-    expect(warnings.some((w) => w.includes('pnpm cli setup'))).toBe(true);
   });
 });

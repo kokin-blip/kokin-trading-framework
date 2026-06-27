@@ -1,6 +1,6 @@
 import { app, BrowserWindow, ipcMain, shell } from 'electron';
 import { join } from 'path';
-import { loadConfigAsync } from '../../core/config';
+import { loadConfigAsync, defaultConfig, type Config } from '../../core/config';
 import {
   openDatabase,
   getSetting,
@@ -58,6 +58,7 @@ import {
   type CandleTimeframe,
   type CandleSeries,
   type HoldingInput,
+  type UserSettings,
 } from '../ipc-types';
 import { createFullHttpClient, createRateLimiterRegistry } from '../../core/http';
 import type { HttpClient, RateLimiterRegistry } from '../../core/http';
@@ -173,6 +174,61 @@ async function getFullCatalog(): Promise<CoinMeta[]> {
   const coins = [...COIN_CATALOG, ...extras];
   fullCatalogCache = { coins, at: Date.now() };
   return coins;
+}
+
+// ---------------------------------------------------------------------------
+// User settings (persisted in app_settings, seeded from config)
+// ---------------------------------------------------------------------------
+
+let appConfig: Config | null = null;
+let userSettings: UserSettings | null = null;
+const USER_SETTINGS_KEY = 'user_settings';
+const COST_BASIS_METHODS: UserSettings['costBasisMethod'][] = ['fifo', 'lifo', 'hifo', 'average'];
+
+function defaultUserSettings(config: Config): UserSettings {
+  return {
+    baseCurrency: config.baseCurrency,
+    costBasisMethod: config.costBasisMethod,
+    rebalanceBandPct: config.rebalanceBandPct,
+    coinbasePrimary: config.dataSource.coinbasePrimary,
+    coinGeckoFallback: config.dataSource.coinGeckoFallback,
+  };
+}
+
+function loadUserSettings(config: Config): UserSettings {
+  const defaults = defaultUserSettings(config);
+  if (!db) return defaults;
+  const raw = getSetting(USER_SETTINGS_KEY, db);
+  if (!raw) return defaults;
+  try {
+    return { ...defaults, ...(JSON.parse(raw) as Partial<UserSettings>) };
+  } catch {
+    return defaults;
+  }
+}
+
+function currentSettings(): UserSettings {
+  return userSettings ?? defaultUserSettings(appConfig ?? defaultConfig);
+}
+
+/** Validate + narrow an inbound patch to the settings we accept. */
+function sanitizeSettingsPatch(patch: Partial<UserSettings>): Partial<UserSettings> {
+  const out: Partial<UserSettings> = {};
+  if (typeof patch.baseCurrency === 'string' && patch.baseCurrency.trim())
+    out.baseCurrency = patch.baseCurrency.trim().toUpperCase();
+  if (patch.costBasisMethod && COST_BASIS_METHODS.includes(patch.costBasisMethod))
+    out.costBasisMethod = patch.costBasisMethod;
+  if (typeof patch.rebalanceBandPct === 'number' && patch.rebalanceBandPct > 0)
+    out.rebalanceBandPct = patch.rebalanceBandPct;
+  if (typeof patch.coinbasePrimary === 'boolean') out.coinbasePrimary = patch.coinbasePrimary;
+  if (typeof patch.coinGeckoFallback === 'boolean') out.coinGeckoFallback = patch.coinGeckoFallback;
+  return out;
+}
+
+function saveUserSettings(patch: Partial<UserSettings>): UserSettings {
+  userSettings = { ...currentSettings(), ...sanitizeSettingsPatch(patch) };
+  if (db) setSetting(USER_SETTINGS_KEY, JSON.stringify(userSettings), db);
+  return userSettings;
 }
 
 // ---------------------------------------------------------------------------
@@ -485,8 +541,10 @@ function createWindow(): void {
 
 async function initCore(): Promise<void> {
   const { config } = await loadConfigAsync();
+  appConfig = config;
   db = openDatabase(config.databasePath);
   loadTrackedCoins();
+  userSettings = loadUserSettings(config);
 
   rateRegistry = createRateLimiterRegistry();
   marketHttp = createFullHttpClient({ rateLimiter: rateRegistry.forDomain(COINGECKO_HOST) });
@@ -552,6 +610,11 @@ function registerIpc(): void {
   ipcMain.handle(IPC.LONG_TERM, () => getLongTermSignals());
   ipcMain.handle(IPC.LONG_TERM_SIM, (_event, coinId: string, windowDays: number) =>
     runLongTermSim(coinId, windowDays),
+  );
+
+  ipcMain.handle(IPC.SETTINGS_GET, (): UserSettings => currentSettings());
+  ipcMain.handle(IPC.SETTINGS_SET, (_event, patch: Partial<UserSettings>): UserSettings =>
+    saveUserSettings(patch),
   );
 }
 
