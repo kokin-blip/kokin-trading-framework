@@ -1,5 +1,5 @@
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
-import { createCache, createTokenSnapshotCache, createRiskReportCache } from '../src/core/cache';
+import { createCache } from '../src/core/cache';
 
 describe('createCache', () => {
   beforeEach(() => { vi.useFakeTimers(); });
@@ -60,17 +60,5 @@ describe('createCache', () => {
     expect(cache.get('a')).toBe(1);
     expect(cache.get('c')).toBe(3);
     expect(cache.get('b')).toBeUndefined();
-  });
-});
-
-describe('pre-configured cache factories', () => {
-  it('createTokenSnapshotCache() creates a usable cache', () => {
-    const cache = createTokenSnapshotCache();
-    expect(cache.size()).toBe(0);
-  });
-
-  it('createRiskReportCache() creates a usable cache', () => {
-    const cache = createRiskReportCache();
-    expect(cache.size()).toBe(0);
   });
 });

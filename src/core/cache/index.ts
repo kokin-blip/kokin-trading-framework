@@ -1,6 +1,4 @@
 import { LRUCache } from 'lru-cache';
-import type { TokenSnapshot } from '../types';
-import type { RiskReport } from '../types';
 
 export interface CacheOptions {
   /** Maximum number of entries before LRU eviction. */
@@ -30,14 +28,4 @@ export function createCache<K extends string | number, V extends NonNullable<unk
     clear: () => { lru.clear(); },
     size: () => lru.size,
   };
-}
-
-/** Pre-configured cache for TokenSnapshot — TTL 30s, max 1000 entries. */
-export function createTokenSnapshotCache(): Cache<string, TokenSnapshot> {
-  return createCache<string, TokenSnapshot>({ maxSize: 1000, ttlMs: 30_000 });
-}
-
-/** Pre-configured cache for RiskReport — TTL 60s, max 1000 entries. */
-export function createRiskReportCache(): Cache<string, RiskReport> {
-  return createCache<string, RiskReport>({ maxSize: 1000, ttlMs: 60_000 });
 }

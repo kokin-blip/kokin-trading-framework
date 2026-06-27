@@ -17,8 +17,6 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "cli": "tsx src/cli/index.ts",
-    "analyze": "tsx src/cli/index.ts analyze",
     "app:rebuild": "electron-rebuild -f -w better-sqlite3,keytar",
     "kokintrader": "pnpm app:dev",
     "app:dev": "pnpm app:rebuild && electron-vite dev",
