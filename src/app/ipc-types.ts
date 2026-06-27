@@ -14,7 +14,17 @@ import type {
   CoinYield,
   DcaResult,
 } from '../core/market';
-import type { AssetRef, TaxLot, Holding } from '../core/types';
+import type {
+  AssetRef,
+  TaxLot,
+  Holding,
+  Disposal,
+  Allocation,
+  AllocationSlice,
+  AllocationPolicy,
+  RebalancePlan,
+  RebalanceTrade,
+} from '../core/types';
 
 export type {
   MajorCoin,
@@ -34,7 +44,26 @@ export type {
   AssetRef,
   TaxLot,
   Holding,
+  Disposal,
+  Allocation,
+  AllocationSlice,
+  AllocationPolicy,
+  RebalancePlan,
+  RebalanceTrade,
 };
+
+/** The allocation view + estimate-only rebalance plan + the saved policy. */
+export interface AllocationView {
+  allocation: Allocation;
+  plan: RebalancePlan;
+  policy: AllocationPolicy;
+}
+
+/** One target weight the user sets (weight is 0–1 of total value). */
+export interface AllocationTargetInput {
+  assetId: string;
+  weight: number;
+}
 
 /** The valued portfolio derived from the open tax-lot ledger. */
 export interface PortfolioView {
@@ -165,6 +194,8 @@ export const IPC = {
   ASSET_LOTS: 'kokintrader:portfolio:asset:lots',
   ASSET_REMOVE: 'kokintrader:portfolio:asset:remove',
   DASHBOARD_MOVERS: 'kokintrader:dashboard:movers',
+  ALLOCATION_VIEW: 'kokintrader:allocation:view',
+  ALLOCATION_SAVE_TARGETS: 'kokintrader:allocation:save-targets',
   COINS_GET: 'kokintrader:coins:get',
   COINS_SET: 'kokintrader:coins:set',
   COINS_SEARCH: 'kokintrader:coins:search',
@@ -200,6 +231,10 @@ export interface PumpDeckAPI {
   removeAsset(assetId: string): Promise<PortfolioView>;
   /** Held assets with their 24h move + live value, for the dashboard movers strip. */
   getDashboardMovers(): Promise<DashboardMover[]>;
+  /** Actual-vs-target allocation + an estimate-only rebalance plan + the saved policy. */
+  getAllocationView(): Promise<AllocationView>;
+  /** Replace the target weights; returns the recomputed allocation view. */
+  saveAllocationTargets(targets: AllocationTargetInput[]): Promise<AllocationView>;
   /** Best earn/staking APY per token symbol (DefiLlama). */
   getYields(): Promise<Record<string, CoinYield>>;
   /** DCA backtest for a coin: $`contribUsd` every `everyNDays` over its history. */

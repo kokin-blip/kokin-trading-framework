@@ -37,6 +37,14 @@ const api: PumpDeckAPI = {
   getDashboardMovers: () =>
     ipcRenderer.invoke(IPC.DASHBOARD_MOVERS) as ReturnType<PumpDeckAPI['getDashboardMovers']>,
 
+  getAllocationView: () =>
+    ipcRenderer.invoke(IPC.ALLOCATION_VIEW) as ReturnType<PumpDeckAPI['getAllocationView']>,
+
+  saveAllocationTargets: (targets) =>
+    ipcRenderer.invoke(IPC.ALLOCATION_SAVE_TARGETS, targets) as ReturnType<
+      PumpDeckAPI['saveAllocationTargets']
+    >,
+
   getYields: () => ipcRenderer.invoke(IPC.YIELDS) as ReturnType<PumpDeckAPI['getYields']>,
 
   getDcaPlan: (coinId, contribUsd, everyNDays) =>

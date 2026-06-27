@@ -5,11 +5,20 @@ import { LongTermPanel } from './components/LongTermPanel';
 import { MarketsPanel } from './components/MarketsPanel';
 import { ChartsPanel } from './components/ChartsPanel';
 import { PortfolioPanel } from './components/PortfolioPanel';
+import { AllocationPanel } from './components/AllocationPanel';
 import { SettingsPanel } from './components/SettingsPanel';
 
-type Tab = 'dashboard' | 'portfolio' | 'markets' | 'charts' | 'longterm' | 'settings';
+type Tab = 'dashboard' | 'portfolio' | 'allocation' | 'markets' | 'charts' | 'longterm' | 'settings';
 
-const ORDER: Tab[] = ['dashboard', 'portfolio', 'markets', 'charts', 'longterm', 'settings'];
+const ORDER: Tab[] = [
+  'dashboard',
+  'portfolio',
+  'allocation',
+  'markets',
+  'charts',
+  'longterm',
+  'settings',
+];
 
 /** Ultra-light 1.6px line icons (no thick Lucide / emoji). */
 function Icon({ id }: { id: Tab }) {
@@ -37,6 +46,14 @@ function Icon({ id }: { id: Tab }) {
       <svg {...common}>
         <path d="M12 3v18" />
         <path d="M12 7c-3 0-4 1.2-4 2.5S9 12 12 12s4 1.2 4 2.5S15 17 12 17" />
+      </svg>
+    );
+  if (id === 'allocation')
+    return (
+      <svg {...common}>
+        <circle cx="12" cy="12" r="8" />
+        <path d="M12 12V4" />
+        <path d="M12 12l6.5 4" />
       </svg>
     );
   if (id === 'markets')
@@ -68,6 +85,7 @@ function Icon({ id }: { id: Tab }) {
 const TABS: { id: Tab; label: string }[] = [
   { id: 'dashboard', label: 'Home' },
   { id: 'portfolio', label: 'Portfolio' },
+  { id: 'allocation', label: 'Allocation' },
   { id: 'markets', label: 'Markets' },
   { id: 'charts', label: 'Charts' },
   { id: 'longterm', label: 'Long-term' },
@@ -312,6 +330,13 @@ export function App() {
               />
             )}
             {tab === 'portfolio' && <PortfolioPanel />}
+            {tab === 'allocation' && (
+              <AllocationPanel
+                onGoToPortfolio={() => {
+                  switchTab('portfolio');
+                }}
+              />
+            )}
             {tab === 'markets' && <MarketsPanel onOpenChart={openChart} />}
             {tab === 'charts' && <ChartsPanel initialCoinId={chartCoin} />}
             {tab === 'longterm' && <LongTermPanel />}

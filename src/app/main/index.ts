@@ -9,10 +9,18 @@ import {
   listTaxLots,
   upsertTaxLot,
   deleteTaxLot,
+  getAllocationPolicy,
+  saveAllocationPolicy,
   type Db,
 } from '../../core/storage';
-import { holdingsFromLots } from '../../core/portfolio';
-import type { AssetRef, TaxLot, Holding, PriceSource } from '../../core/types';
+import { holdingsFromLots, computeAllocation, computeRebalancePlan } from '../../core/portfolio';
+import type {
+  AssetRef,
+  TaxLot,
+  Holding,
+  PriceSource,
+  AllocationPolicy,
+} from '../../core/types';
 import {
   fetchMajorCoins,
   fetchDailyCloses,
@@ -65,6 +73,8 @@ import {
   type PortfolioView,
   type AddLotInput,
   type DashboardMover,
+  type AllocationView,
+  type AllocationTargetInput,
   type UserSettings,
 } from '../ipc-types';
 import { createFullHttpClient, createRateLimiterRegistry } from '../../core/http';
@@ -439,13 +449,17 @@ function summarizePortfolio(holdings: Holding[], asOf: number): PortfolioView {
   };
 }
 
-async function getPortfolioView(): Promise<PortfolioView> {
-  const asOf = Date.now();
-  if (!db) return summarizePortfolio([], asOf);
+/** Open lots → live-priced {@link Holding}s. Shared by the portfolio + allocation views. */
+async function pricedHoldings(): Promise<Holding[]> {
+  if (!db) return [];
   const openLots = listTaxLots(db, true);
   const assets = [...new Map(openLots.map((l) => [l.asset.id, l.asset])).values()];
   const prices = await priceAssets(assets);
-  return summarizePortfolio(holdingsFromLots(openLots, prices), asOf);
+  return holdingsFromLots(openLots, prices);
+}
+
+async function getPortfolioView(): Promise<PortfolioView> {
+  return summarizePortfolio(await pricedHoldings(), Date.now());
 }
 
 /** Add one lot (an acquisition) from a sanitized input; returns the new view. */
@@ -531,6 +545,42 @@ async function getDashboardMovers(): Promise<DashboardMover[]> {
   });
   movers.sort((x, y) => Math.abs(y.change24hPct ?? 0) - Math.abs(x.change24hPct ?? 0));
   return movers;
+}
+
+// ---------------------------------------------------------------------------
+// Allocation & rebalance (actual vs target weights, estimate-only plan)
+// ---------------------------------------------------------------------------
+
+/**
+ * The allocation view: actual-vs-target weights + an estimate-only rebalance
+ * plan. The rebalance band is sourced from user Settings (the single place the
+ * user edits it), not the policy's stored band.
+ */
+async function getAllocationView(): Promise<AllocationView> {
+  const asOf = Date.now();
+  const band = currentSettings().rebalanceBandPct;
+  const stored = db ? getAllocationPolicy(db) : { targets: [], rebalanceBandPct: band };
+  const policy: AllocationPolicy = { targets: stored.targets, rebalanceBandPct: band };
+  const holdings = await pricedHoldings();
+  return {
+    allocation: computeAllocation(holdings, asOf, policy),
+    plan: computeRebalancePlan(holdings, policy, asOf),
+    policy,
+  };
+}
+
+/** Replace the saved target weights (band tracks Settings); returns the new view. */
+async function saveAllocationTargets(targets: AllocationTargetInput[]): Promise<AllocationView> {
+  if (db && Array.isArray(targets)) {
+    const clean = targets
+      .filter(
+        (t): t is AllocationTargetInput =>
+          !!t && typeof t.assetId === 'string' && Number.isFinite(t.weight) && t.weight > 0,
+      )
+      .map((t) => ({ assetId: t.assetId, weight: t.weight }));
+    saveAllocationPolicy({ targets: clean, rebalanceBandPct: currentSettings().rebalanceBandPct }, db);
+  }
+  return getAllocationView();
 }
 
 // ---------------------------------------------------------------------------
@@ -763,6 +813,10 @@ function registerIpc(): void {
   ipcMain.handle(IPC.LOT_REMOVE, (_event, lotId: string) => removeLot(lotId));
   ipcMain.handle(IPC.ASSET_REMOVE, (_event, assetId: string) => removeAsset(assetId));
   ipcMain.handle(IPC.DASHBOARD_MOVERS, () => getDashboardMovers());
+  ipcMain.handle(IPC.ALLOCATION_VIEW, () => getAllocationView());
+  ipcMain.handle(IPC.ALLOCATION_SAVE_TARGETS, (_event, targets: AllocationTargetInput[]) =>
+    saveAllocationTargets(targets),
+  );
 
   ipcMain.handle(IPC.COINS_GET, async () => ({
     catalog: await getFullCatalog(),
