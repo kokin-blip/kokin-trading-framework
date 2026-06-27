@@ -27,6 +27,7 @@ import {
   fetchYields,
   dcaBacktest,
   coinbaseProduct,
+  createCoinbaseAssetCatalog,
   fetchUnlock,
   evaluateLongTerm,
   backtestLongTerm,
@@ -140,17 +141,58 @@ function setTrackedCoins(list: unknown[]): CoinMeta[] {
   return trackedCoins;
 }
 
+/** The full Coinbase-vetted universe as a coin catalog (the search/picker list). */
+let assetCatalog: ReturnType<typeof createCoinbaseAssetCatalog> | null = null;
+let fullCatalogCache: { coins: CoinMeta[]; at: number } | null = null;
+const CATALOG_TTL_MS = 60 * 60 * 1000;
+
+/**
+ * The catalog the picker searches: the curated majors (which keep their
+ * CoinGecko ids for pricing/history) followed by every other Coinbase-vetted
+ * USD coin (mapped to a Coinbase-priced `custom` entry, deduped by symbol).
+ * Cached an hour; falls back to the static catalog if Coinbase is unreachable.
+ */
+async function getFullCatalog(): Promise<CoinMeta[]> {
+  if (fullCatalogCache && Date.now() - fullCatalogCache.at < CATALOG_TTL_MS)
+    return fullCatalogCache.coins;
+  if (!assetCatalog) return COIN_CATALOG;
+  const universe = await assetCatalog.page(0, 1000);
+  if (universe.length === 0) return fullCatalogCache?.coins ?? COIN_CATALOG;
+
+  const knownBySymbol = new Map(COIN_CATALOG.map((c) => [c.symbol.toUpperCase(), c]));
+  const seenIds = new Set(COIN_CATALOG.map((c) => c.id));
+  const extras: CoinMeta[] = [];
+  for (const a of universe) {
+    if (knownBySymbol.has(a.symbol.toUpperCase())) continue; // already curated (keeps CoinGecko id)
+    if (seenIds.has(a.id)) continue;
+    seenIds.add(a.id);
+    extras.push({ id: a.id, symbol: a.symbol, name: a.name, kind: 'custom' });
+  }
+  extras.sort((x, y) => x.symbol.localeCompare(y.symbol));
+
+  const coins = [...COIN_CATALOG, ...extras];
+  fullCatalogCache = { coins, at: Date.now() };
+  return coins;
+}
+
 // ---------------------------------------------------------------------------
 // Market data (cached, free/keyless — Coinbase primary, CoinGecko fallback)
 // ---------------------------------------------------------------------------
 
-/** Cached blue-chip prices; CoinGecko primary, Coinbase fallback so it never blanks. */
+/**
+ * Cached prices for the tracked coins. CoinGecko first; then Coinbase fills in
+ * any coin CoinGecko didn't price (per-coin, not all-or-nothing) — so a coin
+ * that's on Coinbase but unmapped in CoinGecko still gets a live price.
+ */
 async function getMarketPrices(): Promise<MajorCoin[]> {
   if (marketCache && Date.now() - marketCache.at < MARKET_TTL_MS) return marketCache.coins;
   if (!marketHttp) return marketCache?.coins ?? [];
   let coins = await fetchMajorCoins(marketHttp, trackedCoins);
-  if (coins.length === 0 && coinbaseHttp) {
-    coins = await fetchCoinbaseSpot(coinbaseHttp, trackedCoins);
+  const priced = new Set(coins.map((c) => c.id));
+  const missing = trackedCoins.filter((c) => !priced.has(c.id));
+  if (missing.length > 0 && coinbaseHttp) {
+    const cb = await fetchCoinbaseSpot(coinbaseHttp, missing);
+    if (cb.length > 0) coins = [...coins, ...cb];
   }
   if (coins.length > 0) marketCache = { coins, at: Date.now() };
   return marketCache?.coins ?? [];
@@ -449,6 +491,7 @@ async function initCore(): Promise<void> {
   rateRegistry = createRateLimiterRegistry();
   marketHttp = createFullHttpClient({ rateLimiter: rateRegistry.forDomain(COINGECKO_HOST) });
   coinbaseHttp = createFullHttpClient({ rateLimiter: rateRegistry.forDomain(COINBASE_HOST) });
+  assetCatalog = createCoinbaseAssetCatalog(coinbaseHttp);
   fngHttp = createFullHttpClient({ rateLimiter: rateRegistry.forDomain(FNG_HOST) });
   unlockHttp = createFullHttpClient({ rateLimiter: rateRegistry.forDomain(UNLOCKS_HOST) });
   yieldsHttp = createFullHttpClient({ rateLimiter: rateRegistry.forDomain(YIELDS_HOST) });
@@ -493,7 +536,10 @@ function registerIpc(): void {
     return getPortfolio();
   });
 
-  ipcMain.handle(IPC.COINS_GET, () => ({ catalog: COIN_CATALOG, tracked: trackedCoins }));
+  ipcMain.handle(IPC.COINS_GET, async () => ({
+    catalog: await getFullCatalog(),
+    tracked: trackedCoins,
+  }));
   ipcMain.handle(IPC.COINS_SET, (_event, list: unknown[]): CoinMeta[] =>
     setTrackedCoins(Array.isArray(list) ? list : []),
   );
