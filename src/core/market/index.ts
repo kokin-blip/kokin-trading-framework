@@ -40,3 +40,11 @@ export {
   type BacktestMark,
   type MarketRegime,
 } from './longterm';
+export {
+  createCoinbasePriceSource,
+  createCoinGeckoPriceSource,
+  withFallback,
+  createCoinbaseAssetCatalog,
+  createManualAccountSource,
+  type AssetRegistry,
+} from './adapters';
