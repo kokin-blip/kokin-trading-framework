@@ -53,6 +53,18 @@ const api: PumpDeckAPI = {
   recordSale: (input) =>
     ipcRenderer.invoke(IPC.RECORD_SALE, input) as ReturnType<PumpDeckAPI['recordSale']>,
 
+  getCoinbaseStatus: () =>
+    ipcRenderer.invoke(IPC.COINBASE_STATUS) as ReturnType<PumpDeckAPI['getCoinbaseStatus']>,
+
+  connectCoinbase: (input) =>
+    ipcRenderer.invoke(IPC.COINBASE_CONNECT, input) as ReturnType<PumpDeckAPI['connectCoinbase']>,
+
+  syncCoinbase: () =>
+    ipcRenderer.invoke(IPC.COINBASE_SYNC) as ReturnType<PumpDeckAPI['syncCoinbase']>,
+
+  disconnectCoinbase: () =>
+    ipcRenderer.invoke(IPC.COINBASE_DISCONNECT) as ReturnType<PumpDeckAPI['disconnectCoinbase']>,
+
   getYields: () => ipcRenderer.invoke(IPC.YIELDS) as ReturnType<PumpDeckAPI['getYields']>,
 
   getDcaPlan: (coinId, contribUsd, everyNDays) =>

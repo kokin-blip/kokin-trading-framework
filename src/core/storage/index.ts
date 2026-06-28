@@ -245,6 +245,11 @@ export function deleteTaxLot(id: string, db: Db): void {
   db.prepare('DELETE FROM tax_lots WHERE id = ?').run(id);
 }
 
+/** Delete all lots from one acquisition source (e.g. replacing synced 'coinbase' lots). */
+export function deleteLotsBySource(source: TaxLot['source'], db: Db): void {
+  db.prepare('DELETE FROM tax_lots WHERE source = ?').run(source);
+}
+
 interface DisposalRow extends AssetCols {
   id: string;
   quantity: number;

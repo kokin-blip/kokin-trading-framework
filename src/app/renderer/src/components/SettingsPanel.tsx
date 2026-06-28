@@ -1,7 +1,7 @@
 import { useState, useEffect, type CSSProperties, type ReactNode } from 'react';
 import { motion } from 'framer-motion';
 import { COLORWAYS, applyTheme, saveTheme, loadTheme, swatchGradient } from '../theme';
-import type { UserSettings } from '../../../ipc-types';
+import type { UserSettings, CoinbaseStatus } from '../../../ipc-types';
 
 const COST_BASIS_LABELS: Record<UserSettings['costBasisMethod'], string> = {
   fifo: 'FIFO — first in, first out',
@@ -93,12 +93,52 @@ export function SettingsPanel() {
   const [theme, setTheme] = useState(loadTheme);
   const [settings, setSettings] = useState<UserSettings | null>(null);
 
+  // Coinbase connection state
+  const [cb, setCb] = useState<CoinbaseStatus | null>(null);
+  const [cbKey, setCbKey] = useState('');
+  const [cbSecret, setCbSecret] = useState('');
+  const [cbMsg, setCbMsg] = useState<string | null>(null);
+  const [cbBusy, setCbBusy] = useState(false);
+
   useEffect(() => {
     void window.pumpdeck.getSettings().then(setSettings);
+    void window.pumpdeck.getCoinbaseStatus().then(setCb);
   }, []);
 
   function update(patch: Partial<UserSettings>) {
     void window.pumpdeck.setSettings(patch).then(setSettings);
+  }
+
+  async function connectCb() {
+    if (!cbKey.trim() || !cbSecret.trim()) return;
+    setCbBusy(true);
+    setCbMsg(null);
+    const s = await window.pumpdeck.connectCoinbase({ key: cbKey, secret: cbSecret });
+    setCb(s);
+    setCbKey('');
+    setCbSecret('');
+    setCbMsg(s.connected ? 'Connected. Click “Sync now” to import your holdings.' : 'Could not save the key.');
+    setCbBusy(false);
+  }
+
+  async function syncCb() {
+    setCbBusy(true);
+    setCbMsg('Syncing…');
+    const r = await window.pumpdeck.syncCoinbase();
+    setCbMsg(
+      r.error
+        ? `Sync failed: ${r.error}`
+        : `Imported ${r.imported} holding${r.imported === 1 ? '' : 's'} from Coinbase — see the Portfolio tab.`,
+    );
+    setCbBusy(false);
+  }
+
+  async function disconnectCb() {
+    setCbBusy(true);
+    const r = await window.pumpdeck.disconnectCoinbase();
+    setCb(r.status);
+    setCbMsg('Disconnected — Coinbase-synced holdings removed (manual lots kept).');
+    setCbBusy(false);
   }
 
   function pickTheme(id: string) {
@@ -170,6 +210,77 @@ export function SettingsPanel() {
           <span style={hintStyle}>pp</span>
         </div>
       </Row>
+
+      {/* ── Connect Coinbase ── */}
+      <h2 style={sectionTitle}>Connect Coinbase</h2>
+      {cb?.connected ? (
+        <Row>
+          <div>
+            <div style={labelStyle}>
+              Coinbase <span style={{ color: 'var(--tier-low)' }}>● Connected</span>
+            </div>
+            <div style={hintStyle}>
+              Read-only key in your macOS keychain. Sync imports your balances as holdings.
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: '0.5rem' }}>
+            <button className="btn-primary" disabled={cbBusy} onClick={() => void syncCb()}>
+              {cbBusy ? 'Working…' : 'Sync now'}
+            </button>
+            <button
+              disabled={cbBusy}
+              onClick={() => void disconnectCb()}
+              style={{ ...controlStyle, cursor: 'pointer', color: 'var(--tier-high)' }}
+            >
+              Disconnect
+            </button>
+          </div>
+        </Row>
+      ) : (
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '0.6rem',
+            padding: '0.75rem 0',
+            borderBottom: '1px solid var(--border)',
+          }}
+        >
+          <div style={hintStyle}>
+            Paste a <strong>read-only</strong> Coinbase Advanced Trade API key to auto-import your
+            holdings. Stored encrypted in your macOS keychain — it never leaves this machine. Manual
+            entry still works alongside it.
+          </div>
+          <input
+            type="text"
+            placeholder="API key name"
+            value={cbKey}
+            onChange={(e) => {
+              setCbKey(e.target.value);
+            }}
+            style={controlStyle}
+          />
+          <textarea
+            placeholder="API private key (PEM or base64)"
+            value={cbSecret}
+            onChange={(e) => {
+              setCbSecret(e.target.value);
+            }}
+            style={{ ...controlStyle, minHeight: 64, fontFamily: 'monospace', resize: 'vertical' }}
+          />
+          <button
+            className="btn-primary"
+            disabled={cbBusy || !cbKey.trim() || !cbSecret.trim()}
+            onClick={() => void connectCb()}
+            style={{ alignSelf: 'flex-start' }}
+          >
+            {cbBusy ? 'Connecting…' : 'Connect'}
+          </button>
+        </div>
+      )}
+      {cbMsg && (
+        <div style={{ ...hintStyle, color: 'var(--accent)', marginTop: '0.5rem' }}>{cbMsg}</div>
+      )}
 
       {/* ── Data sources ── */}
       <h2 style={sectionTitle}>Data sources</h2>

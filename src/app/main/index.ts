@@ -10,12 +10,14 @@ import {
   upsertTaxLot,
   saveTaxLots,
   deleteTaxLot,
+  deleteLotsBySource,
   listDisposals,
   insertDisposals,
   getAllocationPolicy,
   saveAllocationPolicy,
   type Db,
 } from '../../core/storage';
+import { createKeytarStore, readSecret, type SecretStore } from '../../core/secrets';
 import {
   holdingsFromLots,
   computeAllocation,
@@ -48,6 +50,9 @@ import {
   createCoinbaseAssetCatalog,
   createCoinbasePriceSource,
   createCoinGeckoPriceSource,
+  createCoinbaseSignedFetch,
+  createCoinbaseAccountSource,
+  COINBASE_API_HOST,
   withFallback,
   fetchUnlock,
   evaluateLongTerm,
@@ -88,6 +93,10 @@ import {
   type TaxView,
   type RecordSaleInput,
   type RecordSaleResult,
+  type CoinbaseStatus,
+  type CoinbaseConnectInput,
+  type CoinbaseSyncResult,
+  type CoinbaseDisconnectResult,
   type UserSettings,
 } from '../ipc-types';
 import { createFullHttpClient, createRateLimiterRegistry } from '../../core/http';
@@ -99,6 +108,8 @@ import type { HttpClient, RateLimiterRegistry } from '../../core/http';
 
 let mainWindow: BrowserWindow | null = null;
 let db: Db | null = null;
+/** OS keychain (keytar) — holds the optional read-only Coinbase API key. */
+let secretStore: SecretStore | null = null;
 
 let rateRegistry: RateLimiterRegistry | null = null;
 /** HTTP client for the (free, keyless) CoinGecko market data. */
@@ -684,6 +695,84 @@ async function recordSale(input: RecordSaleInput): Promise<RecordSaleResult> {
 }
 
 // ---------------------------------------------------------------------------
+// Coinbase import (read-only API key → holdings as lots). Optional, fail-safe.
+// ---------------------------------------------------------------------------
+
+/** Read the stored read-only Coinbase API key from the keychain, if connected. */
+async function coinbaseCreds(): Promise<{ keyName: string; privateKey: string } | null> {
+  if (!secretStore) return null;
+  const key = await readSecret(secretStore, 'coinbase-api-key');
+  const secret = await readSecret(secretStore, 'coinbase-api-secret');
+  if (!key.found || !secret.found) return null;
+  return { keyName: key.value, privateKey: secret.value };
+}
+
+async function getCoinbaseStatus(): Promise<CoinbaseStatus> {
+  return { connected: (await coinbaseCreds()) !== null };
+}
+
+async function connectCoinbase(input: CoinbaseConnectInput): Promise<CoinbaseStatus> {
+  if (
+    secretStore &&
+    input &&
+    typeof input.key === 'string' &&
+    input.key.trim() &&
+    typeof input.secret === 'string' &&
+    input.secret.trim()
+  ) {
+    await secretStore.set('coinbase-api-key', input.key.trim());
+    await secretStore.set('coinbase-api-secret', input.secret.trim());
+  }
+  return getCoinbaseStatus();
+}
+
+async function disconnectCoinbase(): Promise<CoinbaseDisconnectResult> {
+  if (secretStore) {
+    await secretStore.delete('coinbase-api-key');
+    await secretStore.delete('coinbase-api-secret');
+  }
+  if (db) deleteLotsBySource('coinbase', db);
+  return { status: await getCoinbaseStatus(), portfolio: await getPortfolioView() };
+}
+
+/**
+ * Import current Coinbase holdings as `coinbase`-sourced lots, replacing any
+ * prior ones in a single transaction. Fail-safe: a probe validates auth first,
+ * and any error leaves the existing ledger untouched.
+ */
+async function syncCoinbase(): Promise<CoinbaseSyncResult> {
+  const creds = await coinbaseCreds();
+  const dbRef = db;
+  if (!creds) return { imported: 0, error: 'Not connected', portfolio: await getPortfolioView() };
+  if (!dbRef) return { imported: 0, error: 'No database', portfolio: await getPortfolioView() };
+  try {
+    const http = createFullHttpClient({
+      fetch: createCoinbaseSignedFetch(creds),
+      ...(rateRegistry ? { rateLimiter: rateRegistry.forDomain(COINBASE_API_HOST) } : {}),
+    });
+    // Probe distinguishes a real auth/network failure from a genuinely empty account.
+    const probe = await http.getJson(`https://${COINBASE_API_HOST}/api/v3/brokerage/accounts?limit=1`);
+    if (!probe.ok) {
+      const hint = probe.status === 401 ? 'invalid or non-read key?' : `HTTP ${probe.status}`;
+      return { imported: 0, error: `Coinbase request failed (${hint})`, portfolio: await getPortfolioView() };
+    }
+    const lots = await createCoinbaseAccountSource({ http }).syncLots();
+    const persist = dbRef.transaction(() => {
+      deleteLotsBySource('coinbase', dbRef);
+      saveTaxLots(lots, dbRef);
+    });
+    persist();
+    return { imported: lots.length, error: null, portfolio: await getPortfolioView() };
+  } catch (e) {
+    return {
+      imported: 0,
+      error: e instanceof Error ? e.message : String(e),
+      portfolio: await getPortfolioView(),
+    };
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Charts (Coinbase candles primary, CoinGecko OHLC fallback)
 // ---------------------------------------------------------------------------
 
@@ -877,6 +966,7 @@ async function initCore(): Promise<void> {
   const { config } = await loadConfigAsync();
   appConfig = config;
   db = openDatabase(config.databasePath);
+  secretStore = createKeytarStore();
   loadTrackedCoins();
   userSettings = loadUserSettings(config);
 
@@ -920,6 +1010,12 @@ function registerIpc(): void {
   ipcMain.handle(IPC.ALLOCATION_SUGGEST, () => getSuggestedTargets());
   ipcMain.handle(IPC.TAX_VIEW, () => getTaxView());
   ipcMain.handle(IPC.RECORD_SALE, (_event, input: RecordSaleInput) => recordSale(input));
+  ipcMain.handle(IPC.COINBASE_STATUS, () => getCoinbaseStatus());
+  ipcMain.handle(IPC.COINBASE_CONNECT, (_event, input: CoinbaseConnectInput) =>
+    connectCoinbase(input),
+  );
+  ipcMain.handle(IPC.COINBASE_SYNC, () => syncCoinbase());
+  ipcMain.handle(IPC.COINBASE_DISCONNECT, () => disconnectCoinbase());
 
   ipcMain.handle(IPC.COINS_GET, async () => ({
     catalog: await getFullCatalog(),

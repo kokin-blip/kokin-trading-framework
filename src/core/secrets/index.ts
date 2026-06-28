@@ -1,5 +1,11 @@
 /** Named secrets kokintrader stores in the OS keychain. */
-export type SecretKey = 'rpc-url' | 'pumpportal-key' | 'birdeye-key' | 'wallet-private-key';
+export type SecretKey =
+  | 'rpc-url'
+  | 'pumpportal-key'
+  | 'birdeye-key'
+  | 'wallet-private-key'
+  | 'coinbase-api-key'
+  | 'coinbase-api-secret';
 
 /** Abstraction over keytar — injectable so tests use an in-memory fake. */
 export interface SecretStore {
@@ -18,7 +24,13 @@ export function createKeytarStore(): SecretStore {
   // Dynamic import keeps keytar out of test bundles that use createMemoryStore.
   let _keytar: typeof import('keytar') | undefined;
   async function keytar() {
-    if (!_keytar) _keytar = await import('keytar');
+    if (!_keytar) {
+      // keytar is CommonJS; bundlers (esbuild) expose its functions under `.default`.
+      const mod = (await import('keytar')) as typeof import('keytar') & {
+        default?: typeof import('keytar');
+      };
+      _keytar = mod.default ?? mod;
+    }
     return _keytar;
   }
 

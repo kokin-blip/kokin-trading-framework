@@ -48,3 +48,10 @@ export {
   createManualAccountSource,
   type AssetRegistry,
 } from './adapters';
+export {
+  buildCoinbaseJwt,
+  createCoinbaseSignedFetch,
+  COINBASE_API_HOST,
+  type CoinbaseCreds,
+} from './coinbase-auth';
+export { createCoinbaseAccountSource, type CoinbaseAccountOptions } from './coinbase-account';

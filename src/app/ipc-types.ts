@@ -78,6 +78,32 @@ export interface RecordSaleResult {
   shortfall: number;
 }
 
+/** Whether a read-only Coinbase API key is connected (stored in the keychain). */
+export interface CoinbaseStatus {
+  connected: boolean;
+}
+
+/** The read-only Coinbase API key the user pastes to connect. */
+export interface CoinbaseConnectInput {
+  /** The CDP API key name/id. */
+  key: string;
+  /** The private key (PEM for ES256, base64 for Ed25519). */
+  secret: string;
+}
+
+/** Result of a Coinbase sync: how many holdings imported + any error + fresh view. */
+export interface CoinbaseSyncResult {
+  imported: number;
+  error: string | null;
+  portfolio: PortfolioView;
+}
+
+/** Result of disconnecting Coinbase: new status + the (coinbase-lots-removed) view. */
+export interface CoinbaseDisconnectResult {
+  status: CoinbaseStatus;
+  portfolio: PortfolioView;
+}
+
 /** The allocation view + estimate-only rebalance plan + the saved policy. */
 export interface AllocationView {
   allocation: Allocation;
@@ -232,6 +258,10 @@ export const IPC = {
   ALLOCATION_SUGGEST: 'kokintrader:allocation:suggest',
   TAX_VIEW: 'kokintrader:tax:view',
   RECORD_SALE: 'kokintrader:tax:record-sale',
+  COINBASE_STATUS: 'kokintrader:coinbase:status',
+  COINBASE_CONNECT: 'kokintrader:coinbase:connect',
+  COINBASE_SYNC: 'kokintrader:coinbase:sync',
+  COINBASE_DISCONNECT: 'kokintrader:coinbase:disconnect',
   COINS_GET: 'kokintrader:coins:get',
   COINS_SET: 'kokintrader:coins:set',
   COINS_SEARCH: 'kokintrader:coins:search',
@@ -277,6 +307,14 @@ export interface PumpDeckAPI {
   getTaxView(): Promise<TaxView>;
   /** Record a sale → disposals; returns fresh tax + portfolio views + shortfall. */
   recordSale(input: RecordSaleInput): Promise<RecordSaleResult>;
+  /** Whether a read-only Coinbase API key is connected. */
+  getCoinbaseStatus(): Promise<CoinbaseStatus>;
+  /** Store a read-only Coinbase API key in the keychain; returns the new status. */
+  connectCoinbase(input: CoinbaseConnectInput): Promise<CoinbaseStatus>;
+  /** Import current Coinbase holdings as lots (replaces prior coinbase lots). */
+  syncCoinbase(): Promise<CoinbaseSyncResult>;
+  /** Remove the stored key + all coinbase-sourced lots; returns status + view. */
+  disconnectCoinbase(): Promise<CoinbaseDisconnectResult>;
   /** Best earn/staking APY per token symbol (DefiLlama). */
   getYields(): Promise<Record<string, CoinYield>>;
   /** DCA backtest for a coin: $`contribUsd` every `everyNDays` over its history. */
