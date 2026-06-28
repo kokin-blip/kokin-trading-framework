@@ -26,6 +26,7 @@ import type {
   RebalanceTrade,
 } from '../core/types';
 import type { TaxSummary } from '../core/portfolio';
+import type { AutoTradeMode, PaperResult, PaperTrade, PaperPosition } from '../core/execution';
 
 export type {
   MajorCoin,
@@ -52,7 +53,18 @@ export type {
   RebalancePlan,
   RebalanceTrade,
   TaxSummary,
+  AutoTradeMode,
+  PaperResult,
+  PaperTrade,
+  PaperPosition,
 };
+
+/** The auto-trade activation state. `off` = tracking only (default). */
+export interface AutoTradeState {
+  mode: AutoTradeMode;
+  /** When true, all automation is halted (the kill switch). */
+  killed: boolean;
+}
 
 /** The tax view: the disposals ledger + realized-P&L summary. */
 export interface TaxView {
@@ -262,6 +274,10 @@ export const IPC = {
   COINBASE_CONNECT: 'kokintrader:coinbase:connect',
   COINBASE_SYNC: 'kokintrader:coinbase:sync',
   COINBASE_DISCONNECT: 'kokintrader:coinbase:disconnect',
+  AUTOTRADE_GET: 'kokintrader:autotrade:get',
+  AUTOTRADE_SET_MODE: 'kokintrader:autotrade:set-mode',
+  AUTOTRADE_KILL: 'kokintrader:autotrade:kill',
+  AUTOTRADE_RUN: 'kokintrader:autotrade:run',
   COINS_GET: 'kokintrader:coins:get',
   COINS_SET: 'kokintrader:coins:set',
   COINS_SEARCH: 'kokintrader:coins:search',
@@ -315,6 +331,14 @@ export interface PumpDeckAPI {
   syncCoinbase(): Promise<CoinbaseSyncResult>;
   /** Remove the stored key + all coinbase-sourced lots; returns status + view. */
   disconnectCoinbase(): Promise<CoinbaseDisconnectResult>;
+  /** Current auto-trade activation state (mode + kill switch). */
+  getAutoTrade(): Promise<AutoTradeState>;
+  /** Set the auto-trade mode ('off' | 'paper'; 'live' is reserved → coerced off). */
+  setAutoTradeMode(mode: AutoTradeMode): Promise<AutoTradeState>;
+  /** Toggle the kill switch (halts all automation). */
+  setKillSwitch(on: boolean): Promise<AutoTradeState>;
+  /** Run one paper auto-rebalance simulation; null when not armed/executable. */
+  runAutoTrade(): Promise<PaperResult | null>;
   /** Best earn/staking APY per token symbol (DefiLlama). */
   getYields(): Promise<Record<string, CoinYield>>;
   /** DCA backtest for a coin: $`contribUsd` every `everyNDays` over its history. */

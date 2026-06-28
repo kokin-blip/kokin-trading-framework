@@ -8,6 +8,7 @@ import { PortfolioPanel } from './components/PortfolioPanel';
 import { AllocationPanel } from './components/AllocationPanel';
 import { TaxPanel } from './components/TaxPanel';
 import { SettingsPanel } from './components/SettingsPanel';
+import { AutoTradeControl } from './components/AutoTradeControl';
 
 type Tab =
   | 'dashboard'
@@ -287,6 +288,7 @@ export function App() {
             WebkitAppRegion: 'no-drag' as never,
           }}
         >
+          <AutoTradeControl />
           <button
             onClick={() => {
               switchTab('settings');

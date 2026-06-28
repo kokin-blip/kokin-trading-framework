@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { InfoHint } from './InfoHint';
+import { PaperAutoCard } from './PaperAutoCard';
 import type {
   PortfolioView,
   DashboardMover,
@@ -371,6 +372,7 @@ export function DashboardPanel({ onGoToPortfolio }: { onGoToPortfolio: () => voi
             {p && <Allocation p={p} />}
             <Movers movers={movers} />
           </div>
+          <PaperAutoCard />
           <Regime signals={regime} />
           <p style={{ margin: 0, fontSize: '0.66rem', color: 'var(--text-dim)' }}>
             Live off free market data. Allocation upgrades to actual-vs-target once you set targets.

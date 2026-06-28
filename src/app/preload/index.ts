@@ -65,6 +65,20 @@ const api: PumpDeckAPI = {
   disconnectCoinbase: () =>
     ipcRenderer.invoke(IPC.COINBASE_DISCONNECT) as ReturnType<PumpDeckAPI['disconnectCoinbase']>,
 
+  getAutoTrade: () =>
+    ipcRenderer.invoke(IPC.AUTOTRADE_GET) as ReturnType<PumpDeckAPI['getAutoTrade']>,
+
+  setAutoTradeMode: (mode) =>
+    ipcRenderer.invoke(IPC.AUTOTRADE_SET_MODE, mode) as ReturnType<
+      PumpDeckAPI['setAutoTradeMode']
+    >,
+
+  setKillSwitch: (on) =>
+    ipcRenderer.invoke(IPC.AUTOTRADE_KILL, on) as ReturnType<PumpDeckAPI['setKillSwitch']>,
+
+  runAutoTrade: () =>
+    ipcRenderer.invoke(IPC.AUTOTRADE_RUN) as ReturnType<PumpDeckAPI['runAutoTrade']>,
+
   getYields: () => ipcRenderer.invoke(IPC.YIELDS) as ReturnType<PumpDeckAPI['getYields']>,
 
   getDcaPlan: (coinId, contribUsd, everyNDays) =>

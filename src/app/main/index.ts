@@ -19,6 +19,12 @@ import {
 } from '../../core/storage';
 import { createKeytarStore, readSecret, type SecretStore } from '../../core/secrets';
 import {
+  canExecute,
+  planAutoRebalance,
+  simulateRebalance,
+  type AutoTradeMode,
+} from '../../core/execution';
+import {
   holdingsFromLots,
   computeAllocation,
   computeRebalancePlan,
@@ -97,6 +103,8 @@ import {
   type CoinbaseConnectInput,
   type CoinbaseSyncResult,
   type CoinbaseDisconnectResult,
+  type AutoTradeState,
+  type PaperResult,
   type UserSettings,
 } from '../ipc-types';
 import { createFullHttpClient, createRateLimiterRegistry } from '../../core/http';
@@ -695,6 +703,47 @@ async function recordSale(input: RecordSaleInput): Promise<RecordSaleResult> {
 }
 
 // ---------------------------------------------------------------------------
+// Auto-trade activation (paper-first; LIVE hard-disabled). Default OFF.
+// ---------------------------------------------------------------------------
+
+const AUTO_TRADE_MODE_KEY = 'auto_trade_mode';
+const KILL_SWITCH_KEY = 'kill_switch';
+
+/** Read the persisted mode; `live` is never restored (reserved/disabled). */
+function readAutoTradeMode(): AutoTradeMode {
+  if (!db) return 'off';
+  return getSetting(AUTO_TRADE_MODE_KEY, db) === 'paper' ? 'paper' : 'off';
+}
+function readKillSwitch(): boolean {
+  return db ? getSetting(KILL_SWITCH_KEY, db) === '1' : false;
+}
+function getAutoTrade(): AutoTradeState {
+  return { mode: readAutoTradeMode(), killed: readKillSwitch() };
+}
+
+/** Set mode; only `paper`/`off` are accepted — `live` is coerced to `off`. */
+function setAutoTradeMode(mode: AutoTradeMode): AutoTradeState {
+  const safe: AutoTradeMode = mode === 'paper' ? 'paper' : 'off';
+  if (db) setSetting(AUTO_TRADE_MODE_KEY, safe, db);
+  return getAutoTrade();
+}
+function setKillSwitch(on: boolean): AutoTradeState {
+  if (db) setSetting(KILL_SWITCH_KEY, on ? '1' : '0', db);
+  return getAutoTrade();
+}
+
+/** One paper auto-rebalance simulation against current holdings; null when inert. */
+async function runAutoTrade(): Promise<PaperResult | null> {
+  const { mode, killed } = getAutoTrade();
+  if (!canExecute(mode, killed)) return null;
+  const holdings = await pricedHoldings();
+  const band = currentSettings().rebalanceBandPct;
+  const stored = db ? getAllocationPolicy(db) : { targets: [], rebalanceBandPct: band };
+  const intents = planAutoRebalance(holdings, { targets: stored.targets, rebalanceBandPct: band }, Date.now());
+  return simulateRebalance(holdings, intents, Date.now(), () => randomUUID());
+}
+
+// ---------------------------------------------------------------------------
 // Coinbase import (read-only API key → holdings as lots). Optional, fail-safe.
 // ---------------------------------------------------------------------------
 
@@ -1016,6 +1065,10 @@ function registerIpc(): void {
   );
   ipcMain.handle(IPC.COINBASE_SYNC, () => syncCoinbase());
   ipcMain.handle(IPC.COINBASE_DISCONNECT, () => disconnectCoinbase());
+  ipcMain.handle(IPC.AUTOTRADE_GET, (): AutoTradeState => getAutoTrade());
+  ipcMain.handle(IPC.AUTOTRADE_SET_MODE, (_event, mode: AutoTradeMode) => setAutoTradeMode(mode));
+  ipcMain.handle(IPC.AUTOTRADE_KILL, (_event, on: boolean) => setKillSwitch(on));
+  ipcMain.handle(IPC.AUTOTRADE_RUN, () => runAutoTrade());
 
   ipcMain.handle(IPC.COINS_GET, async () => ({
     catalog: await getFullCatalog(),

@@ -1,0 +1,203 @@
+import { useState, useEffect, useRef, type CSSProperties } from 'react';
+import type { AutoTradeState } from '../../../ipc-types';
+import { InfoHint } from './InfoHint';
+
+/**
+ * Header control that makes the app's automation state unmistakable and lets the
+ * user arm/disarm it. Default is "Tracking only" — kokintrader never trades
+ * unless armed in Paper (a simulation). Live is shown but disabled (reserved).
+ */
+export function AutoTradeControl() {
+  const [state, setState] = useState<AutoTradeState | null>(null);
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let alive = true;
+    const load = () => {
+      void window.pumpdeck.getAutoTrade().then((s) => {
+        if (alive) setState(s);
+      });
+    };
+    load();
+    const t = setInterval(load, 4000);
+    return () => {
+      alive = false;
+      clearInterval(t);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    function onDown(e: MouseEvent) {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    }
+    function onKey(e: KeyboardEvent) {
+      if (e.key === 'Escape') setOpen(false);
+    }
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  const killed = state?.killed ?? false;
+  const mode = state?.mode ?? 'off';
+  const armed = mode === 'paper' && !killed;
+
+  // Pill appearance reflects the live state.
+  const dot = killed ? 'var(--tier-high)' : armed ? 'var(--tier-medium)' : 'var(--tier-low)';
+  const label = killed ? 'Halted' : armed ? 'Auto · Paper' : 'Tracking only';
+
+  function setMode(m: 'off' | 'paper') {
+    void window.pumpdeck.setAutoTradeMode(m).then(setState);
+  }
+  function toggleKill() {
+    void window.pumpdeck.setKillSwitch(!killed).then(setState);
+  }
+
+  const optionBtn: CSSProperties = {
+    textAlign: 'left',
+    padding: '0.5rem 0.6rem',
+    borderRadius: '0.5rem',
+    border: '1px solid var(--border)',
+    background: 'var(--surface-2)',
+    color: 'var(--text)',
+    cursor: 'pointer',
+    fontFamily: 'inherit',
+    fontSize: '0.78rem',
+  };
+
+  return (
+    <div ref={ref} style={{ position: 'relative' }}>
+      <button
+        onClick={() => {
+          setOpen((o) => !o);
+        }}
+        aria-label="Auto-trade status"
+        aria-expanded={open}
+        style={{
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: '0.4rem',
+          height: 32,
+          padding: '0 0.6rem',
+          borderRadius: '0.625rem',
+          background: 'var(--surface-2)',
+          border: `1px solid ${armed ? 'var(--tier-medium)' : 'var(--border)'}`,
+          color: 'var(--text-muted)',
+          cursor: 'pointer',
+          fontSize: '0.74rem',
+          fontWeight: 600,
+        }}
+      >
+        <span
+          style={{
+            width: 7,
+            height: 7,
+            borderRadius: '50%',
+            background: dot,
+            animation: armed ? 'pulse-soft 2s ease-in-out infinite' : 'none',
+          }}
+        />
+        {label}
+      </button>
+
+      {open && (
+        <div
+          role="dialog"
+          aria-label="Auto-trade controls"
+          style={{
+            position: 'absolute',
+            top: 'calc(100% + 8px)',
+            right: 0,
+            width: 280,
+            zIndex: 60,
+            background: 'var(--surface-2)',
+            border: '1px solid var(--border-bright)',
+            borderRadius: '0.7rem',
+            padding: '0.85rem',
+            boxShadow: '0 16px 40px -10px rgba(0,0,0,0.6)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '0.55rem',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
+            <span style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text)' }}>
+              Auto-trade
+            </span>
+            <InfoHint id="autoTrade" align="right" />
+          </div>
+
+          <button
+            style={{
+              ...optionBtn,
+              borderColor: mode === 'off' && !killed ? 'var(--border-bright)' : 'var(--border)',
+            }}
+            onClick={() => {
+              setMode('off');
+            }}
+          >
+            <strong>● Tracking only</strong>
+            <div style={{ color: 'var(--text-dim)', fontSize: '0.7rem', marginTop: '0.15rem' }}>
+              Default. Tracks + estimates. Never places trades.
+            </div>
+          </button>
+
+          <button
+            style={{
+              ...optionBtn,
+              borderColor: armed ? 'var(--tier-medium)' : 'var(--border)',
+            }}
+            onClick={() => {
+              setMode('paper');
+            }}
+          >
+            <strong style={{ color: 'var(--tier-medium)' }}>◆ Auto · Paper</strong>
+            <div style={{ color: 'var(--text-dim)', fontSize: '0.7rem', marginTop: '0.15rem' }}>
+              Simulates automated rebalancing. No real funds, no real orders.
+            </div>
+          </button>
+
+          <button
+            disabled
+            style={{
+              ...optionBtn,
+              opacity: 0.55,
+              cursor: 'not-allowed',
+            }}
+          >
+            <strong>Auto · Live</strong>
+            <div style={{ color: 'var(--text-dim)', fontSize: '0.7rem', marginTop: '0.15rem' }}>
+              Not available yet — reserved for a verified strategy.
+            </div>
+          </button>
+
+          <button
+            onClick={toggleKill}
+            style={{
+              ...optionBtn,
+              marginTop: '0.1rem',
+              borderColor: killed ? 'var(--tier-high)' : 'var(--border)',
+              color: killed ? 'var(--tier-high)' : 'var(--text)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+            }}
+          >
+            <span>
+              <strong>Kill switch</strong>
+              <span style={{ marginLeft: '0.35rem' }}>
+                <InfoHint id="killSwitch" align="right" />
+              </span>
+            </span>
+            <span style={{ fontWeight: 700 }}>{killed ? 'ON — halted' : 'off'}</span>
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
