@@ -2,6 +2,7 @@ import { useState, useEffect, type CSSProperties, type ReactNode } from 'react';
 import { motion } from 'framer-motion';
 import { COLORWAYS, applyTheme, saveTheme, loadTheme, swatchGradient } from '../theme';
 import type { UserSettings, CoinbaseStatus } from '../../../ipc-types';
+import { InfoHint } from './InfoHint';
 
 const COST_BASIS_LABELS: Record<UserSettings['costBasisMethod'], string> = {
   fifo: 'FIFO — first in, first out',
@@ -171,7 +172,10 @@ export function SettingsPanel() {
       </Row>
       <Row>
         <div>
-          <div style={labelStyle}>Cost-basis method</div>
+          <div style={labelStyle}>
+            Cost-basis method
+            <InfoHint id="costBasisMethod" />
+          </div>
           <div style={hintStyle}>How sales are matched against lots for realized P&amp;L and tax.</div>
         </div>
         <select
@@ -191,7 +195,10 @@ export function SettingsPanel() {
       </Row>
       <Row>
         <div>
-          <div style={labelStyle}>Rebalance band</div>
+          <div style={labelStyle}>
+            Rebalance band
+            <InfoHint id="rebalanceBand" />
+          </div>
           <div style={hintStyle}>Drift (in percentage points) that flags a holding to rebalance.</div>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
@@ -212,7 +219,10 @@ export function SettingsPanel() {
       </Row>
 
       {/* ── Connect Coinbase ── */}
-      <h2 style={sectionTitle}>Connect Coinbase</h2>
+      <h2 style={sectionTitle}>
+        Connect Coinbase
+        <InfoHint id="coinbaseKey" />
+      </h2>
       {cb?.connected ? (
         <Row>
           <div>
@@ -283,7 +293,10 @@ export function SettingsPanel() {
       )}
 
       {/* ── Data sources ── */}
-      <h2 style={sectionTitle}>Data sources</h2>
+      <h2 style={sectionTitle}>
+        Data sources
+        <InfoHint id="dataSources" />
+      </h2>
       <Row>
         <div>
           <div style={labelStyle}>Coinbase primary</div>

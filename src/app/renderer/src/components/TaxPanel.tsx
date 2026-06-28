@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import type { TaxView, Holding, UserSettings } from '../../../ipc-types';
+import { InfoHint } from './InfoHint';
 
 function fmtUsd(n: number | null, dp = 2): string {
   if (n === null) return '—';
@@ -82,9 +83,13 @@ function RecordSale({
       style={{ padding: '1rem 1.25rem', display: 'flex', flexDirection: 'column', gap: '0.6rem' }}
     >
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-        <span className="eyebrow">Record a sale</span>
+        <span className="eyebrow">
+          Record a sale
+          <InfoHint id="recordSale" />
+        </span>
         <span style={{ fontSize: '0.66rem', color: 'var(--text-dim)' }}>
           {method ? `Cost basis: ${COST_BASIS_LABEL[method]} (set in Settings)` : ''}
+          <InfoHint id="costBasisMethod" align="right" />
         </span>
       </div>
       {holdings.length === 0 ? (
@@ -157,7 +162,10 @@ function SummaryCards({ view }: { view: TaxView }) {
   const s = view.summary;
   const card = (label: string, value: number, sub?: string) => (
     <div className="glass-card" style={{ padding: '1rem 1.25rem', flex: '1 1 200px' }}>
-      <span className="eyebrow">{label}</span>
+      <span className="eyebrow">
+        {label}
+        <InfoHint id="realizedPnl" />
+      </span>
       <div style={{ fontSize: '1.4rem', fontWeight: 700, color: pnlColor(value) }}>
         {signed(value)}
       </div>
@@ -263,7 +271,10 @@ export function TaxPanel() {
             <span style={{ textAlign: 'right' }}>Proceeds</span>
             <span style={{ textAlign: 'right' }}>Cost</span>
             <span style={{ textAlign: 'right' }}>P&amp;L</span>
-            <span style={{ textAlign: 'right' }}>Term</span>
+            <span style={{ textAlign: 'right' }}>
+              Term
+              <InfoHint id="term" align="right" />
+            </span>
           </div>
           {disposals.map((d) => (
             <div

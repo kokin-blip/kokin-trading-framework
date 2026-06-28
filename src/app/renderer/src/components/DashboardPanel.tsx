@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
+import { InfoHint } from './InfoHint';
 import type {
   PortfolioView,
   DashboardMover,
@@ -88,7 +89,10 @@ function Hero({ p }: { p: PortfolioView }) {
         </div>
       </div>
       <div style={{ position: 'relative' }}>
-        <span className="eyebrow">Unrealized P&amp;L</span>
+        <span className="eyebrow">
+          Unrealized P&amp;L
+          <InfoHint id="unrealizedPnl" />
+        </span>
         <div style={{ fontSize: '1.5rem', fontWeight: 700, color: pnlColor(p.totalUnrealizedPnlUsd) }}>
           {signed(p.totalUnrealizedPnlUsd)}{' '}
           {p.totalUnrealizedPnlPct !== null && (
@@ -116,7 +120,10 @@ function Allocation({ p }: { p: PortfolioView }) {
 
   return (
     <div className="glass-card" style={{ padding: '1.1rem 1.25rem', flex: '1 1 320px' }}>
-      <span className="eyebrow">Allocation</span>
+      <span className="eyebrow">
+        Allocation
+        <InfoHint id="allocation" />
+      </span>
       {rows.length === 0 || total <= 0 ? (
         <p style={{ margin: '0.75rem 0 0', fontSize: '0.8rem', color: 'var(--text-dim)' }}>
           No priced holdings to weigh yet.
@@ -175,7 +182,10 @@ function Allocation({ p }: { p: PortfolioView }) {
 function Movers({ movers }: { movers: DashboardMover[] | null }) {
   return (
     <div className="glass-card" style={{ padding: '1.1rem 1.25rem', flex: '1 1 320px' }}>
-      <span className="eyebrow">Top movers · 24h</span>
+      <span className="eyebrow">
+        Top movers · 24h
+        <InfoHint id="topMovers" />
+      </span>
       {movers === null ? (
         <p style={{ margin: '0.75rem 0 0', fontSize: '0.8rem', color: 'var(--text-dim)' }}>Loading…</p>
       ) : movers.length === 0 ? (
@@ -220,7 +230,10 @@ function Movers({ movers }: { movers: DashboardMover[] | null }) {
 function Regime({ signals }: { signals: LongTermSignal[] | null }) {
   return (
     <div className="glass-card" style={{ padding: '1.1rem 1.25rem' }}>
-      <span className="eyebrow">Long-term regime · majors</span>
+      <span className="eyebrow">
+        Long-term regime · majors
+        <InfoHint id="regime" />
+      </span>
       {signals === null ? (
         <p style={{ margin: '0.75rem 0 0', fontSize: '0.8rem', color: 'var(--text-dim)' }}>
           Reading the tape…

@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import type { PortfolioView, AssetRef, TaxLot, Holding, CoinYield } from '../../../ipc-types';
+import { InfoHint } from './InfoHint';
 
 function fmtUsd(n: number | null, dp = 2): string {
   if (n === null) return '—';
@@ -71,7 +72,10 @@ function AddLot({ onAdded }: { onAdded: (v: PortfolioView) => void }) {
       className="glass-card"
       style={{ padding: '1rem 1.25rem', display: 'flex', flexDirection: 'column', gap: '0.6rem' }}
     >
-      <span className="eyebrow">Add a lot</span>
+      <span className="eyebrow">
+        Add a lot
+        <InfoHint id="lot" />
+      </span>
       {picked ? (
         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
           <span
@@ -88,6 +92,8 @@ function AddLot({ onAdded }: { onAdded: (v: PortfolioView) => void }) {
             <strong>{picked.symbol}</strong>
             <span style={{ color: 'var(--text-dim)', fontSize: '0.72rem' }}>{picked.name}</span>
             <button
+              aria-label="Clear selected coin"
+              title="Clear selection"
               onClick={() => {
                 setPicked(null);
               }}
@@ -450,7 +456,10 @@ export function PortfolioPanel() {
             </div>
           </div>
           <div>
-            <span className="eyebrow">Unrealized P&amp;L</span>
+            <span className="eyebrow">
+              Unrealized P&amp;L
+              <InfoHint id="unrealizedPnl" />
+            </span>
             <div
               style={{
                 fontSize: '1.4rem',
@@ -468,7 +477,10 @@ export function PortfolioPanel() {
             </div>
           </div>
           <div>
-            <span className="eyebrow">Cost basis</span>
+            <span className="eyebrow">
+              Cost basis
+              <InfoHint id="costBasis" />
+            </span>
             <div style={{ fontSize: '1.4rem', fontWeight: 600, color: 'var(--text-muted)' }}>
               {fmtUsd(p.totalCostUsd, 0)}
             </div>

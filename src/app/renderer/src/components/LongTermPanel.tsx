@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { LoadingState, SkeletonCard } from './Loading';
 import { CoinPicker } from './CoinPicker';
+import { InfoHint } from './InfoHint';
 import type { LongTermSignal, LongTermAction } from '../../../ipc-types';
 
 const ACTION_META: Record<
@@ -378,6 +379,32 @@ export function LongTermPanel() {
             when it&apos;s actually great. Only your <strong>established</strong> coins appear here
             — memecoins are left out (they don&apos;t survive a 200-day horizon).
           </p>
+          <div
+            style={{
+              display: 'flex',
+              gap: '0.9rem',
+              marginTop: '0.6rem',
+              fontSize: '0.72rem',
+              color: 'var(--text-dim)',
+            }}
+          >
+            <span>
+              Regime
+              <InfoHint id="regime" />
+            </span>
+            <span>
+              RSI
+              <InfoHint id="rsi" />
+            </span>
+            <span>
+              200-day
+              <InfoHint id="trend200" />
+            </span>
+            <span>
+              Backtest
+              <InfoHint id="backtest" />
+            </span>
+          </div>
         </div>
         <button
           className="btn-ghost"

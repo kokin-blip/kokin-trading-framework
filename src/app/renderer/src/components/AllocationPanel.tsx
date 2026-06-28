@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import type { AllocationView, AllocationSlice } from '../../../ipc-types';
+import { InfoHint } from './InfoHint';
 
 function fmtUsd(n: number | null, dp = 0): string {
   if (n === null) return '—';
@@ -95,8 +96,14 @@ function TargetsEditor({
         <span>Asset</span>
         <span style={{ textAlign: 'right' }}>Value</span>
         <span style={{ textAlign: 'right' }}>Actual</span>
-        <span style={{ textAlign: 'right' }}>Target</span>
-        <span style={{ textAlign: 'right' }}>Drift</span>
+        <span style={{ textAlign: 'right' }}>
+          Target
+          <InfoHint id="target" />
+        </span>
+        <span style={{ textAlign: 'right' }}>
+          Drift
+          <InfoHint id="drift" />
+        </span>
       </div>
       {slices.map((s) => {
         const flagged = s.driftPct !== null && Math.abs(s.driftPct) >= band;
@@ -168,7 +175,8 @@ function TargetsEditor({
             </span>
           )}
         </span>
-        <div style={{ display: 'flex', gap: '0.5rem' }}>
+        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+          <InfoHint id="suggestMix" align="right" />
           <button
             onClick={() => void suggest()}
             style={{
@@ -217,9 +225,13 @@ function RebalancePlanCard({ view }: { view: AllocationView }) {
   return (
     <div className="glass-card" style={{ padding: '1.1rem 1.25rem' }}>
       <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between' }}>
-        <span className="eyebrow">Rebalance plan</span>
+        <span className="eyebrow">
+          Rebalance plan
+          <InfoHint id="estimateOnly" align="right" />
+        </span>
         <span style={{ fontSize: '0.66rem', color: 'var(--text-dim)' }}>
           band ±{policy.rebalanceBandPct}pp · estimate only — nothing is executed
+          <InfoHint id="rebalanceBand" align="right" />
         </span>
       </div>
       {!hasTargets ? (
