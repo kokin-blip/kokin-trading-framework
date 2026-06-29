@@ -13,10 +13,15 @@ import {
   listVoices,
   getVoicePrefs,
   setVoicePrefs,
-  speakOnce,
   speechSupported,
   ensureDefaultVoice,
+  getEngine,
+  setEngine,
+  getAiVoice,
+  setAiVoice,
+  AI_VOICES,
   type VoicePrefs,
+  type VoiceEngine,
 } from '../voice';
 
 /** A small curated set (Daniel first); we show whichever exist on this Mac. */
@@ -148,6 +153,8 @@ export function SettingsPanel() {
   const [advMsg, setAdvMsg] = useState<string | null>(null);
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [vPrefs, setVPrefs] = useState<VoicePrefs>(() => getVoicePrefs());
+  const [engine, setEngineState] = useState<VoiceEngine>(() => getEngine());
+  const [aiVoice, setAiVoiceState] = useState(() => getAiVoice());
   const [iznobName, setIznobName] = useState(() => localStorage.getItem('iznob_user_name') ?? '');
   const [iznobMode, setIznobMode] = useState(() => (localStorage.getItem('iznob_mode') === 'chat' ? 'chat' : 'buddy'));
 
@@ -567,13 +574,50 @@ export function SettingsPanel() {
       )}
       {advMsg && <div style={{ ...hintStyle, color: 'var(--accent)' }}>{advMsg}</div>}
 
-      {speechSupported() && (
+      <Row>
+        <div>
+          <div style={labelStyle}>Voice engine</div>
+          <div style={hintStyle}>
+            AI = neural Gemini voice (needs the key above); System = your Mac&apos;s built-in voice
+            (instant, offline). AI falls back to System if unavailable.
+          </div>
+        </div>
+        <select
+          value={engine}
+          onChange={(e) => {
+            const v = e.target.value as VoiceEngine;
+            setEngineState(v);
+            setEngine(v);
+          }}
+          style={controlStyle}
+        >
+          <option value="ai">AI (Gemini)</option>
+          <option value="system">System</option>
+        </select>
+      </Row>
+      {engine === 'ai' && (
+        <Row>
+          <div style={labelStyle}>AI voice</div>
+          <select
+            value={aiVoice}
+            onChange={(e) => {
+              setAiVoiceState(e.target.value);
+              setAiVoice(e.target.value);
+            }}
+            style={controlStyle}
+          >
+            {AI_VOICES.map((v) => (
+              <option key={v} value={v}>
+                {v}
+              </option>
+            ))}
+          </select>
+        </Row>
+      )}
+      {engine === 'system' && speechSupported() && (
         <>
           <Row>
-            <div>
-              <div style={labelStyle}>Voice</div>
-              <div style={hintStyle}>Iznob&apos;s spoken voice (from the voices installed on your Mac).</div>
-            </div>
+            <div style={labelStyle}>Voice</div>
             <select
               value={vPrefs.name}
               onChange={(e) => {
@@ -591,43 +635,25 @@ export function SettingsPanel() {
           </Row>
           <Row>
             <div style={labelStyle}>Speed</div>
-            <input
-              type="range"
-              min={0.6}
-              max={1.5}
-              step={0.05}
-              value={vPrefs.rate}
-              onChange={(e) => {
-                updVoice({ rate: Number(e.target.value) });
-              }}
-            />
+            <input type="range" min={0.6} max={1.5} step={0.05} value={vPrefs.rate} onChange={(e) => updVoice({ rate: Number(e.target.value) })} />
           </Row>
           <Row>
             <div style={labelStyle}>Pitch</div>
-            <input
-              type="range"
-              min={0}
-              max={2}
-              step={0.1}
-              value={vPrefs.pitch}
-              onChange={(e) => {
-                updVoice({ pitch: Number(e.target.value) });
-              }}
-            />
-          </Row>
-          <Row>
-            <div style={labelStyle}>Test voice</div>
-            <button
-              onClick={() => {
-                speakOnce("Hi! I'm Iznob Buddy — here to help you get around.", true);
-              }}
-              style={{ ...controlStyle, cursor: 'pointer' }}
-            >
-              ▶ Test
-            </button>
+            <input type="range" min={0} max={2} step={0.1} value={vPrefs.pitch} onChange={(e) => updVoice({ pitch: Number(e.target.value) })} />
           </Row>
         </>
       )}
+      <Row>
+        <div style={labelStyle}>Test voice</div>
+        <button
+          onClick={() => {
+            window.dispatchEvent(new CustomEvent('iznob:say', { detail: "Hi! I'm Iznob Buddy — here to help you get around." }));
+          }}
+          style={{ ...controlStyle, cursor: 'pointer' }}
+        >
+          ▶ Test
+        </button>
+      </Row>
       <Row>
         <div>
           <div style={labelStyle}>Your name</div>

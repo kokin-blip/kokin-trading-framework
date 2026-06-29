@@ -28,7 +28,7 @@ import type {
 import type { TaxSummary } from '../core/portfolio';
 import type { AutoTradeMode, PaperResult, PaperTrade, PaperPosition } from '../core/execution';
 import type { WalletChain, TrackedWallet } from '../core/market';
-import type { AdvisorTurn } from '../core/advisor';
+import type { AdvisorTurn, TtsAudio } from '../core/advisor';
 
 export type {
   MajorCoin,
@@ -68,7 +68,13 @@ export interface AutoTradeState {
   killed: boolean;
 }
 
-export type { WalletChain, TrackedWallet, AdvisorTurn };
+export type { WalletChain, TrackedWallet, AdvisorTurn, TtsAudio };
+
+/** Input for AI text-to-speech: the text + an optional prebuilt voice name. */
+export interface SynthSpeechInput {
+  text: string;
+  voice?: string;
+}
 
 /** Advisor state: whether an AI key is connected, the model, and onboarding flag. */
 export interface AdvisorStatus {
@@ -321,6 +327,7 @@ export const IPC = {
   ADVISOR_SET_MODEL: 'kokintrader:advisor:set-model',
   ADVISOR_ASK: 'kokintrader:advisor:ask',
   ADVISOR_MARK_WELCOME: 'kokintrader:advisor:mark-welcome',
+  ADVISOR_TTS: 'kokintrader:advisor:tts',
   COINS_GET: 'kokintrader:coins:get',
   COINS_SET: 'kokintrader:coins:set',
   COINS_SEARCH: 'kokintrader:coins:search',
@@ -402,6 +409,8 @@ export interface PumpDeckAPI {
   askAdvisor(input: AdvisorAskInput): Promise<string | null>;
   /** Mark the onboarding welcome as seen. */
   markAdvisorWelcomeSeen(): Promise<void>;
+  /** Synthesize speech via Gemini TTS (AI voice); null → caller uses system voice. */
+  synthesizeSpeech(input: SynthSpeechInput): Promise<TtsAudio | null>;
   /** Best earn/staking APY per token symbol (DefiLlama). */
   getYields(): Promise<Record<string, CoinYield>>;
   /** DCA backtest for a coin: $`contribUsd` every `everyNDays` over its history. */

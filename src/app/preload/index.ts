@@ -109,6 +109,9 @@ const api: PumpDeckAPI = {
       PumpDeckAPI['markAdvisorWelcomeSeen']
     >,
 
+  synthesizeSpeech: (input) =>
+    ipcRenderer.invoke(IPC.ADVISOR_TTS, input) as ReturnType<PumpDeckAPI['synthesizeSpeech']>,
+
   getYields: () => ipcRenderer.invoke(IPC.YIELDS) as ReturnType<PumpDeckAPI['getYields']>,
 
   getDcaPlan: (coinId, contribUsd, everyNDays) =>

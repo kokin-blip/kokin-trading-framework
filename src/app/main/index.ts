@@ -20,7 +20,7 @@ import {
   type Db,
 } from '../../core/storage';
 import { createKeytarStore, readSecret, type SecretStore } from '../../core/secrets';
-import { askGemini, DEFAULT_GEMINI_MODEL, type AdvisorTurn } from '../../core/advisor';
+import { askGemini, synthesizeSpeech, DEFAULT_AI_VOICE, DEFAULT_GEMINI_MODEL, type AdvisorTurn } from '../../core/advisor';
 import {
   canExecute,
   planAutoRebalance,
@@ -116,6 +116,7 @@ import {
   type WalletSyncResult,
   type AdvisorStatus,
   type AdvisorAskInput,
+  type SynthSpeechInput,
   type UserSettings,
 } from '../ipc-types';
 import { createFullHttpClient, createRateLimiterRegistry } from '../../core/http';
@@ -967,6 +968,15 @@ function markAdvisorWelcomeSeen(): void {
   if (db) setSetting(ADVISOR_WELCOME_KEY, '1', db);
 }
 
+/** Synthesize Iznob's voice via Gemini TTS; null → renderer uses the system voice. */
+async function synthSpeech(input: SynthSpeechInput) {
+  const key = await advisorKey();
+  const text = typeof input?.text === 'string' ? input.text.slice(0, 1500) : '';
+  if (!key || !geminiHttp || !text.trim()) return null;
+  const voice = typeof input?.voice === 'string' && input.voice ? input.voice : DEFAULT_AI_VOICE;
+  return synthesizeSpeech(geminiHttp, { apiKey: key, voice, text });
+}
+
 /** Ask the AI advisor; null when no key/failure → the renderer uses scripted help. */
 async function askAdvisor(input: AdvisorAskInput): Promise<string | null> {
   const key = await advisorKey();
@@ -1247,6 +1257,7 @@ function registerIpc(): void {
   ipcMain.handle(IPC.ADVISOR_SET_MODEL, (_event, model: string) => setAdvisorModelSetting(model));
   ipcMain.handle(IPC.ADVISOR_ASK, (_event, input: AdvisorAskInput) => askAdvisor(input));
   ipcMain.handle(IPC.ADVISOR_MARK_WELCOME, () => markAdvisorWelcomeSeen());
+  ipcMain.handle(IPC.ADVISOR_TTS, (_event, input: SynthSpeechInput) => synthSpeech(input));
 
   ipcMain.handle(IPC.COINS_GET, async () => ({
     catalog: await getFullCatalog(),

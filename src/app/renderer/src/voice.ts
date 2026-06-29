@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+export { AI_VOICES } from '../../../core/advisor';
 
 /**
  * Iznob Buddy's voice — a thin layer over the Web Speech API (free, offline,
@@ -12,6 +13,22 @@ const K_NAME = 'iznob_voice_name';
 const K_RATE = 'iznob_voice_rate';
 const K_PITCH = 'iznob_voice_pitch';
 const K_MUTED = 'iznob_voice_muted';
+const K_ENGINE = 'iznob_voice_engine'; // 'ai' (Gemini) | 'system' (Web Speech)
+const K_AIVOICE = 'iznob_ai_voice';
+
+export type VoiceEngine = 'ai' | 'system';
+export function getEngine(): VoiceEngine {
+  return localStorage.getItem(K_ENGINE) === 'system' ? 'system' : 'ai';
+}
+export function setEngine(e: VoiceEngine): void {
+  localStorage.setItem(K_ENGINE, e);
+}
+export function getAiVoice(): string {
+  return localStorage.getItem(K_AIVOICE) || 'Puck';
+}
+export function setAiVoice(v: string): void {
+  localStorage.setItem(K_AIVOICE, v);
+}
 
 export const DEFAULT_RATE = 1.05;
 export const DEFAULT_PITCH = 1.4;
@@ -97,38 +114,140 @@ export function speakOnce(text: string, force = false): void {
   window.speechSynthesis.speak(buildUtterance(text));
 }
 
-/** React hook: speak/cancel + `speaking` state + `flap` (toggles per word). */
+// ── AI-voice playback (Gemini PCM via Web Audio) ─────────────────────────────
+
+let _ctx: AudioContext | null = null;
+function audioCtx(): AudioContext {
+  _ctx ??= new AudioContext();
+  return _ctx;
+}
+
+/**
+ * Play base64 little-endian 16-bit PCM. `onAmp` is called each frame with the
+ * RMS amplitude (0–1) for amplitude-driven lip-sync. Returns a stop() fn.
+ */
+function playPcmBase64(
+  b64: string,
+  sampleRate: number,
+  onAmp: (level: number) => void,
+  onEnd: () => void,
+): () => void {
+  const ctx = audioCtx();
+  const bin = atob(b64);
+  const n = Math.floor(bin.length / 2);
+  const buf = ctx.createBuffer(1, n, sampleRate);
+  const ch = buf.getChannelData(0);
+  for (let i = 0; i < n; i++) {
+    const lo = bin.charCodeAt(i * 2);
+    const hi = bin.charCodeAt(i * 2 + 1);
+    let val = (hi << 8) | lo;
+    if (val >= 0x8000) val -= 0x10000; // signed
+    ch[i] = val / 32768;
+  }
+  const src = ctx.createBufferSource();
+  src.buffer = buf;
+  const an = ctx.createAnalyser();
+  an.fftSize = 256;
+  src.connect(an);
+  an.connect(ctx.destination);
+  const data = new Uint8Array(an.fftSize);
+  let raf = 0;
+  let stopped = false;
+  const tick = () => {
+    an.getByteTimeDomainData(data);
+    let s = 0;
+    for (const v of data) {
+      const x = (v - 128) / 128;
+      s += x * x;
+    }
+    onAmp(Math.sqrt(s / data.length));
+    raf = requestAnimationFrame(tick);
+  };
+  src.onended = () => {
+    if (stopped) return;
+    cancelAnimationFrame(raf);
+    onEnd();
+  };
+  void ctx.resume();
+  src.start();
+  tick();
+  return () => {
+    stopped = true;
+    cancelAnimationFrame(raf);
+    try {
+      src.stop();
+    } catch {
+      /* already stopped */
+    }
+  };
+}
+
+/** React hook: speak/cancel + `speaking` + `flap` (mouth). Uses the AI voice
+ *  (Gemini, amplitude-synced) when the engine is 'ai' and it succeeds; otherwise
+ *  the system Web Speech voice (word-boundary flap). */
 export function useSpeech() {
   const [speaking, setSpeaking] = useState(false);
   const [flap, setFlap] = useState(0);
+  const stopRef = useRef<() => void>(() => {});
+  const genRef = useRef(0);
 
   function cancel() {
+    genRef.current += 1;
+    stopRef.current();
+    stopRef.current = () => {};
     if (speechSupported()) window.speechSynthesis.cancel();
     setSpeaking(false);
     setFlap(0);
   }
-  function speak(text: string) {
-    if (isMuted() || !speechSupported() || !text.trim()) return;
+
+  function speakSystem(text: string) {
+    if (!speechSupported()) return;
     window.speechSynthesis.cancel();
     const u = buildUtterance(text);
-    u.onstart = () => {
-      setSpeaking(true);
-    };
-    u.onboundary = () => {
-      setFlap((f) => (f === 0 ? 1 : 0));
-    };
+    u.onstart = () => setSpeaking(true);
+    u.onboundary = () => setFlap((f) => (f === 0 ? 1 : 0));
     const done = () => {
       setSpeaking(false);
       setFlap(0);
     };
     u.onend = done;
     u.onerror = done;
+    stopRef.current = () => window.speechSynthesis.cancel();
     window.speechSynthesis.speak(u);
+  }
+
+  function speak(text: string) {
+    if (isMuted() || !text.trim()) return;
+    cancel();
+    const gen = genRef.current;
+    if (getEngine() === 'ai') {
+      void window.pumpdeck
+        .synthesizeSpeech({ text, voice: getAiVoice() })
+        .then((audio) => {
+          if (gen !== genRef.current) return; // superseded/cancelled
+          if (!audio) return speakSystem(text); // fall back
+          setSpeaking(true);
+          stopRef.current = playPcmBase64(
+            audio.dataBase64,
+            audio.sampleRate,
+            (lvl) => setFlap(lvl > 0.06 ? 1 : 0),
+            () => {
+              setSpeaking(false);
+              setFlap(0);
+            },
+          );
+        })
+        .catch(() => {
+          if (gen === genRef.current) speakSystem(text);
+        });
+      return;
+    }
+    speakSystem(text);
   }
 
   useEffect(() => {
     return () => {
-      if (speechSupported()) window.speechSynthesis.cancel();
+      cancel();
     };
   }, []);
 

@@ -61,11 +61,17 @@ export function Advisor({ tab, onNavigate }: { tab: string; onNavigate: (tab: Ta
       setMode(localStorage.getItem(MODE_KEY) === 'chat' ? 'chat' : 'buddy');
       setUserName(localStorage.getItem(NAME_KEY) ?? '');
     };
+    const say = (e: Event) => {
+      const t = (e as CustomEvent).detail;
+      if (typeof t === 'string') speak(t);
+    };
     window.addEventListener('iznob:tour', replay);
     window.addEventListener('iznob:prefs', syncPrefs);
+    window.addEventListener('iznob:say', say);
     return () => {
       window.removeEventListener('iznob:tour', replay);
       window.removeEventListener('iznob:prefs', syncPrefs);
+      window.removeEventListener('iznob:say', say);
       cancel();
     };
   }, []);
