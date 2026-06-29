@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { InfoHint } from './InfoHint';
 import { PaperAutoCard } from './PaperAutoCard';
+import { FearGreedGauge } from './FearGreedGauge';
 import type {
   PortfolioView,
   DashboardMover,
@@ -347,6 +348,7 @@ export function DashboardPanel({ onGoToPortfolio }: { onGoToPortfolio: () => voi
       </div>
 
       {empty ? (
+        <>
         <div
           className="glass-card"
           style={{
@@ -365,12 +367,15 @@ export function DashboardPanel({ onGoToPortfolio }: { onGoToPortfolio: () => voi
             Add your first holding
           </button>
         </div>
+        <FearGreedGauge />
+        </>
       ) : (
         <>
           {p && <Hero p={p} />}
           <div style={{ display: 'flex', gap: '1.1rem', flexWrap: 'wrap' }}>
             {p && <Allocation p={p} />}
             <Movers movers={movers} />
+            <FearGreedGauge />
           </div>
           <PaperAutoCard />
           <Regime signals={regime} />

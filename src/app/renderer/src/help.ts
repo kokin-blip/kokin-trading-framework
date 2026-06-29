@@ -129,6 +129,11 @@ export const HELP: Record<string, HelpEntry> = {
     body: 'Paste a PUBLIC wallet address (no keys, nothing to sign) to import its native balance — BTC, ETH, or SOL — as a holding. Read-only and safe to share. There’s no cost basis on-chain, so imported lots start at $0 cost; set it manually if you want gain tracking. Tokens (ERC-20/SPL) aren’t imported yet.',
   },
 
+  fearGreed: {
+    title: 'Fear & Greed Index',
+    body: 'A 0–100 read on overall crypto-market sentiment (alternative.me): low = fear (prices often beaten down), high = greed (often frothy). Many treat it as a contrarian signal — fearful markets can be buying opportunities, greedy ones a time for caution. A mood gauge, not a trade signal.',
+  },
+
   // ── Auto-trade (Phase 2) ──
   autoTrade: {
     title: 'Auto-trade',
