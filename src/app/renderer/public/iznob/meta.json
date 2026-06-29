@@ -1,0 +1,21 @@
+{
+  "frameWidth": 81,
+  "frameHeight": 112,
+  "anims": {
+    "greet": {
+      "frames": 9,
+      "fps": 12,
+      "loop": false
+    },
+    "idle": {
+      "frames": 5,
+      "fps": 5,
+      "loop": true
+    },
+    "talk": {
+      "frames": 9,
+      "fps": 8,
+      "loop": true
+    }
+  }
+}

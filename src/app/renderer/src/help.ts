@@ -135,8 +135,8 @@ export const HELP: Record<string, HelpEntry> = {
   },
 
   advisor: {
-    title: 'Advisor',
-    body: 'A built-in helper that answers questions about using the app. It works offline with scripted help; connect a free Google Gemini key to get free-form AI answers. It explains the app — it never gives financial or tax advice, and your portfolio data is never sent to the AI.',
+    title: 'Iznob Buddy',
+    body: 'Your built-in guide (the green mascot, bottom-right) who answers questions about using the app and can read answers aloud. He works offline with scripted help; connect a free Google Gemini key for free-form AI answers. He explains the app — he never gives financial or tax advice, and your portfolio data is never sent to the AI.',
   },
 
   // ── Auto-trade (Phase 2) ──
