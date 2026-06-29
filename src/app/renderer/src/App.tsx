@@ -9,6 +9,7 @@ import { AllocationPanel } from './components/AllocationPanel';
 import { TaxPanel } from './components/TaxPanel';
 import { SettingsPanel } from './components/SettingsPanel';
 import { AutoTradeControl } from './components/AutoTradeControl';
+import { Advisor } from './components/Advisor';
 
 type Tab =
   | 'dashboard'
@@ -365,6 +366,7 @@ export function App() {
           </motion.div>
         </AnimatePresence>
       </main>
+      <Advisor tab={tab} />
     </div>
   );
 }

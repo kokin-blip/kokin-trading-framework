@@ -134,6 +134,11 @@ export const HELP: Record<string, HelpEntry> = {
     body: 'A 0–100 read on overall crypto-market sentiment (alternative.me): low = fear (prices often beaten down), high = greed (often frothy). Many treat it as a contrarian signal — fearful markets can be buying opportunities, greedy ones a time for caution. A mood gauge, not a trade signal.',
   },
 
+  advisor: {
+    title: 'Advisor',
+    body: 'A built-in helper that answers questions about using the app. It works offline with scripted help; connect a free Google Gemini key to get free-form AI answers. It explains the app — it never gives financial or tax advice, and your portfolio data is never sent to the AI.',
+  },
+
   // ── Auto-trade (Phase 2) ──
   autoTrade: {
     title: 'Auto-trade',

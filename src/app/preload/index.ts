@@ -89,6 +89,26 @@ const api: PumpDeckAPI = {
 
   syncWallets: () => ipcRenderer.invoke(IPC.WALLET_SYNC) as ReturnType<PumpDeckAPI['syncWallets']>,
 
+  getAdvisorStatus: () =>
+    ipcRenderer.invoke(IPC.ADVISOR_STATUS) as ReturnType<PumpDeckAPI['getAdvisorStatus']>,
+
+  connectAdvisor: (key) =>
+    ipcRenderer.invoke(IPC.ADVISOR_CONNECT, key) as ReturnType<PumpDeckAPI['connectAdvisor']>,
+
+  disconnectAdvisor: () =>
+    ipcRenderer.invoke(IPC.ADVISOR_DISCONNECT) as ReturnType<PumpDeckAPI['disconnectAdvisor']>,
+
+  setAdvisorModel: (model) =>
+    ipcRenderer.invoke(IPC.ADVISOR_SET_MODEL, model) as ReturnType<PumpDeckAPI['setAdvisorModel']>,
+
+  askAdvisor: (input) =>
+    ipcRenderer.invoke(IPC.ADVISOR_ASK, input) as ReturnType<PumpDeckAPI['askAdvisor']>,
+
+  markAdvisorWelcomeSeen: () =>
+    ipcRenderer.invoke(IPC.ADVISOR_MARK_WELCOME) as ReturnType<
+      PumpDeckAPI['markAdvisorWelcomeSeen']
+    >,
+
   getYields: () => ipcRenderer.invoke(IPC.YIELDS) as ReturnType<PumpDeckAPI['getYields']>,
 
   getDcaPlan: (coinId, contribUsd, everyNDays) =>

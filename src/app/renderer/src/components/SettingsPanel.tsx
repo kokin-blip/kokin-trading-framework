@@ -1,7 +1,13 @@
 import { useState, useEffect, type CSSProperties, type ReactNode } from 'react';
 import { motion } from 'framer-motion';
 import { COLORWAYS, applyTheme, saveTheme, loadTheme, swatchGradient } from '../theme';
-import type { UserSettings, CoinbaseStatus, TrackedWallet, WalletChain } from '../../../ipc-types';
+import type {
+  UserSettings,
+  CoinbaseStatus,
+  TrackedWallet,
+  WalletChain,
+  AdvisorStatus,
+} from '../../../ipc-types';
 import { InfoHint } from './InfoHint';
 
 const WALLET_CHAINS: { id: WalletChain; label: string }[] = [
@@ -123,11 +129,35 @@ export function SettingsPanel() {
   const [wMsg, setWMsg] = useState<string | null>(null);
   const [wBusy, setWBusy] = useState(false);
 
+  // Advisor
+  const [adv, setAdv] = useState<AdvisorStatus | null>(null);
+  const [advKey, setAdvKey] = useState('');
+  const [advBusy, setAdvBusy] = useState(false);
+  const [advMsg, setAdvMsg] = useState<string | null>(null);
+
   useEffect(() => {
     void window.pumpdeck.getSettings().then(setSettings);
     void window.pumpdeck.getCoinbaseStatus().then(setCb);
     void window.pumpdeck.listWallets().then(setWallets);
+    void window.pumpdeck.getAdvisorStatus().then(setAdv);
   }, []);
+
+  async function connectAdvisor() {
+    if (!advKey.trim()) return;
+    setAdvBusy(true);
+    setAdvMsg(null);
+    const s = await window.pumpdeck.connectAdvisor(advKey);
+    setAdv(s);
+    setAdvKey('');
+    setAdvMsg(s.aiConnected ? 'AI connected — ask the advisor anything.' : 'Could not save the key.');
+    setAdvBusy(false);
+  }
+  async function disconnectAdvisor() {
+    setAdvBusy(true);
+    setAdv(await window.pumpdeck.disconnectAdvisor());
+    setAdvMsg('Disconnected — the advisor still works with scripted help.');
+    setAdvBusy(false);
+  }
 
   function onWalletAddrChange(v: string) {
     setWAddr(v);
@@ -433,6 +463,69 @@ export function SettingsPanel() {
         )}
         {wMsg && <div style={{ ...hintStyle, color: 'var(--accent)' }}>{wMsg}</div>}
       </div>
+
+      {/* ── Advisor ── */}
+      <h2 style={sectionTitle}>
+        Advisor
+        <InfoHint id="advisor" />
+      </h2>
+      {adv?.aiConnected ? (
+        <Row>
+          <div>
+            <div style={labelStyle}>
+              AI <span style={{ color: 'var(--tier-low)' }}>● Connected (Gemini)</span>
+            </div>
+            <div style={{ ...hintStyle, display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+              Model:
+              <input
+                defaultValue={adv.model}
+                onBlur={(e) => {
+                  void window.pumpdeck.setAdvisorModel(e.target.value).then(setAdv);
+                }}
+                style={{ ...controlStyle, width: 170 }}
+              />
+            </div>
+          </div>
+          <button
+            disabled={advBusy}
+            onClick={() => void disconnectAdvisor()}
+            style={{ ...controlStyle, cursor: 'pointer', color: 'var(--tier-high)' }}
+          >
+            Disconnect
+          </button>
+        </Row>
+      ) : (
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '0.6rem',
+            padding: '0.75rem 0',
+            borderBottom: '1px solid var(--border)',
+          }}
+        >
+          <div style={hintStyle}>
+            The advisor works offline with scripted help. Paste a <strong>free</strong> Google Gemini
+            key for free-form AI answers (get one at aistudio.google.com/apikey). When AI is on your
+            questions go to Google; your portfolio data is never sent.
+          </div>
+          <div style={{ display: 'flex', gap: '0.5rem' }}>
+            <input
+              type="password"
+              placeholder="Gemini API key"
+              value={advKey}
+              onChange={(e) => {
+                setAdvKey(e.target.value);
+              }}
+              style={{ ...controlStyle, flex: 1 }}
+            />
+            <button className="btn-primary" disabled={advBusy || !advKey.trim()} onClick={() => void connectAdvisor()}>
+              Connect
+            </button>
+          </div>
+        </div>
+      )}
+      {advMsg && <div style={{ ...hintStyle, color: 'var(--accent)' }}>{advMsg}</div>}
 
       {/* ── Data sources ── */}
       <h2 style={sectionTitle}>

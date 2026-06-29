@@ -1,0 +1,72 @@
+import { describe, expect, it } from 'vitest';
+import { askGemini, ADVISOR_SYSTEM_PROMPT, matchHelp } from '../src/core/advisor';
+import type { HttpClient, HttpResult } from '../src/core/http';
+
+function http(result: HttpResult<unknown>, capture?: (url: string, body: unknown) => void): HttpClient {
+  return {
+    getJson<T>(): Promise<HttpResult<T>> {
+      return Promise.resolve({ ok: false, status: 0, reason: 'network', retried: 0 });
+    },
+    postJson<T>(url: string, body: unknown): Promise<HttpResult<T>> {
+      capture?.(url, body);
+      return Promise.resolve(result as HttpResult<T>);
+    },
+  };
+}
+
+describe('askGemini', () => {
+  it('sends the system prompt + history and returns the reply text', async () => {
+    let sentUrl = '';
+    let sentBody: unknown;
+    const client = http(
+      { ok: true, status: 200, data: { candidates: [{ content: { parts: [{ text: 'Hello!' }] } }] } },
+      (u, b) => {
+        sentUrl = u;
+        sentBody = b;
+      },
+    );
+    const out = await askGemini(client, {
+      apiKey: 'k',
+      model: 'gemini-3.5-flash',
+      history: [{ role: 'user', text: 'hi' }],
+    });
+    expect(out).toBe('Hello!');
+    expect(sentUrl).toContain('gemini-3.5-flash:generateContent');
+    expect(sentUrl).toContain('key=k');
+    const body = sentBody as { systemInstruction: { parts: { text: string }[] }; contents: unknown[] };
+    expect(body.systemInstruction.parts[0]!.text).toBe(ADVISOR_SYSTEM_PROMPT);
+    expect(body.contents).toHaveLength(1);
+  });
+
+  it('returns null with no key or on a failed request', async () => {
+    expect(await askGemini(http({ ok: true, status: 200, data: {} }), { apiKey: '', history: [{ role: 'user', text: 'hi' }] })).toBeNull();
+    expect(
+      await askGemini(http({ ok: false, status: 429, reason: 'http', retried: 0 }), {
+        apiKey: 'k',
+        history: [{ role: 'user', text: 'hi' }],
+      }),
+    ).toBeNull();
+  });
+});
+
+describe('matchHelp', () => {
+  const entries = [
+    { id: 'drift', title: 'Drift', body: 'How far a holding is from its target.' },
+    { id: 'costBasis', title: 'Cost basis', body: 'What you paid for what you hold.' },
+  ];
+  it('matches a term question to its help entry', () => {
+    expect(matchHelp('what is drift?', entries)).toContain('How far a holding');
+    expect(matchHelp('explain cost basis', entries)).toContain('What you paid');
+  });
+  it('returns null for an irrelevant question', () => {
+    expect(matchHelp('zzzz qqqq', entries)).toBeNull();
+    expect(matchHelp('', entries)).toBeNull();
+  });
+});
+
+describe('system prompt', () => {
+  it('grounds the advisor and forbids financial advice', () => {
+    expect(ADVISOR_SYSTEM_PROMPT.length).toBeGreaterThan(100);
+    expect(ADVISOR_SYSTEM_PROMPT.toLowerCase()).toContain('not a financial advisor');
+  });
+});

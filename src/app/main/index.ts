@@ -19,6 +19,7 @@ import {
   type Db,
 } from '../../core/storage';
 import { createKeytarStore, readSecret, type SecretStore } from '../../core/secrets';
+import { askGemini, DEFAULT_GEMINI_MODEL, type AdvisorTurn } from '../../core/advisor';
 import {
   canExecute,
   planAutoRebalance,
@@ -112,6 +113,8 @@ import {
   type PaperResult,
   type WalletAddInput,
   type WalletSyncResult,
+  type AdvisorStatus,
+  type AdvisorAskInput,
   type UserSettings,
 } from '../ipc-types';
 import { createFullHttpClient, createRateLimiterRegistry } from '../../core/http';
@@ -139,6 +142,8 @@ let unlockHttp: HttpClient | null = null;
 let yieldsHttp: HttpClient | null = null;
 /** Free, keyless client for on-chain wallet reads (blockstream + public JSON-RPC). */
 let walletHttp: HttpClient | null = null;
+/** Client for the advisor's Gemini calls (key supplied per-request). */
+let geminiHttp: HttpClient | null = null;
 
 /** Last good blue-chip prices + when fetched — served within the TTL. */
 let marketCache: { coins: MajorCoin[]; at: number } | null = null;
@@ -917,6 +922,65 @@ async function syncWallets(): Promise<WalletSyncResult> {
 }
 
 // ---------------------------------------------------------------------------
+// Advisor (onboarding + Q&A). AI via optional Gemini key; scripted fallback
+// lives in the renderer. Portfolio data is never sent to the AI.
+// ---------------------------------------------------------------------------
+
+const ADVISOR_MODEL_KEY = 'advisor_model';
+const ADVISOR_WELCOME_KEY = 'advisor_seen_welcome';
+
+function advisorModel(): string {
+  return (db ? getSetting(ADVISOR_MODEL_KEY, db) : null) || DEFAULT_GEMINI_MODEL;
+}
+async function advisorKey(): Promise<string | null> {
+  if (!secretStore) return null;
+  const r = await readSecret(secretStore, 'gemini-api-key');
+  return r.found ? r.value : null;
+}
+async function getAdvisorStatus(): Promise<AdvisorStatus> {
+  return {
+    aiConnected: (await advisorKey()) !== null,
+    model: advisorModel(),
+    seenWelcome: db ? getSetting(ADVISOR_WELCOME_KEY, db) === '1' : false,
+  };
+}
+async function connectAdvisor(key: string): Promise<AdvisorStatus> {
+  if (secretStore && typeof key === 'string' && key.trim()) {
+    await secretStore.set('gemini-api-key', key.trim());
+  }
+  return getAdvisorStatus();
+}
+async function disconnectAdvisor(): Promise<AdvisorStatus> {
+  if (secretStore) await secretStore.delete('gemini-api-key');
+  return getAdvisorStatus();
+}
+async function setAdvisorModelSetting(model: string): Promise<AdvisorStatus> {
+  if (db && typeof model === 'string' && model.trim()) setSetting(ADVISOR_MODEL_KEY, model.trim(), db);
+  return getAdvisorStatus();
+}
+function markAdvisorWelcomeSeen(): void {
+  if (db) setSetting(ADVISOR_WELCOME_KEY, '1', db);
+}
+
+/** Ask the AI advisor; null when no key/failure → the renderer uses scripted help. */
+async function askAdvisor(input: AdvisorAskInput): Promise<string | null> {
+  const key = await advisorKey();
+  const question = typeof input?.question === 'string' ? input.question.trim() : '';
+  if (!key || !geminiHttp || !question) return null;
+  const prior = (Array.isArray(input?.history) ? input.history : [])
+    .filter(
+      (t): t is AdvisorTurn =>
+        !!t && (t.role === 'user' || t.role === 'model') && typeof t.text === 'string',
+    )
+    .slice(-10);
+  return askGemini(geminiHttp, {
+    apiKey: key,
+    model: advisorModel(),
+    history: [...prior, { role: 'user', text: question }],
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Charts (Coinbase candles primary, CoinGecko OHLC fallback)
 // ---------------------------------------------------------------------------
 
@@ -1122,6 +1186,7 @@ async function initCore(): Promise<void> {
   unlockHttp = createFullHttpClient({ rateLimiter: rateRegistry.forDomain(UNLOCKS_HOST) });
   yieldsHttp = createFullHttpClient({ rateLimiter: rateRegistry.forDomain(YIELDS_HOST) });
   walletHttp = createFullHttpClient();
+  geminiHttp = createFullHttpClient();
 }
 
 // ---------------------------------------------------------------------------
@@ -1169,6 +1234,12 @@ function registerIpc(): void {
   ipcMain.handle(IPC.WALLET_ADD, (_event, input: WalletAddInput) => addWallet(input));
   ipcMain.handle(IPC.WALLET_REMOVE, (_event, id: string) => removeWallet(id));
   ipcMain.handle(IPC.WALLET_SYNC, () => syncWallets());
+  ipcMain.handle(IPC.ADVISOR_STATUS, () => getAdvisorStatus());
+  ipcMain.handle(IPC.ADVISOR_CONNECT, (_event, key: string) => connectAdvisor(key));
+  ipcMain.handle(IPC.ADVISOR_DISCONNECT, () => disconnectAdvisor());
+  ipcMain.handle(IPC.ADVISOR_SET_MODEL, (_event, model: string) => setAdvisorModelSetting(model));
+  ipcMain.handle(IPC.ADVISOR_ASK, (_event, input: AdvisorAskInput) => askAdvisor(input));
+  ipcMain.handle(IPC.ADVISOR_MARK_WELCOME, () => markAdvisorWelcomeSeen());
 
   ipcMain.handle(IPC.COINS_GET, async () => ({
     catalog: await getFullCatalog(),

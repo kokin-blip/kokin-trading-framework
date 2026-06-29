@@ -5,7 +5,8 @@ export type SecretKey =
   | 'birdeye-key'
   | 'wallet-private-key'
   | 'coinbase-api-key'
-  | 'coinbase-api-secret';
+  | 'coinbase-api-secret'
+  | 'gemini-api-key';
 
 /** Abstraction over keytar — injectable so tests use an in-memory fake. */
 export interface SecretStore {

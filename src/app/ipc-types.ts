@@ -28,6 +28,7 @@ import type {
 import type { TaxSummary } from '../core/portfolio';
 import type { AutoTradeMode, PaperResult, PaperTrade, PaperPosition } from '../core/execution';
 import type { WalletChain, TrackedWallet } from '../core/market';
+import type { AdvisorTurn } from '../core/advisor';
 
 export type {
   MajorCoin,
@@ -67,7 +68,20 @@ export interface AutoTradeState {
   killed: boolean;
 }
 
-export type { WalletChain, TrackedWallet };
+export type { WalletChain, TrackedWallet, AdvisorTurn };
+
+/** Advisor state: whether an AI key is connected, the model, and onboarding flag. */
+export interface AdvisorStatus {
+  aiConnected: boolean;
+  model: string;
+  seenWelcome: boolean;
+}
+
+/** A question for the advisor plus the prior chat turns (not incl. the question). */
+export interface AdvisorAskInput {
+  question: string;
+  history: AdvisorTurn[];
+}
 
 /** Fields to add a read-only on-chain wallet to track. */
 export interface WalletAddInput {
@@ -299,6 +313,12 @@ export const IPC = {
   WALLET_ADD: 'kokintrader:wallet:add',
   WALLET_REMOVE: 'kokintrader:wallet:remove',
   WALLET_SYNC: 'kokintrader:wallet:sync',
+  ADVISOR_STATUS: 'kokintrader:advisor:status',
+  ADVISOR_CONNECT: 'kokintrader:advisor:connect',
+  ADVISOR_DISCONNECT: 'kokintrader:advisor:disconnect',
+  ADVISOR_SET_MODEL: 'kokintrader:advisor:set-model',
+  ADVISOR_ASK: 'kokintrader:advisor:ask',
+  ADVISOR_MARK_WELCOME: 'kokintrader:advisor:mark-welcome',
   COINS_GET: 'kokintrader:coins:get',
   COINS_SET: 'kokintrader:coins:set',
   COINS_SEARCH: 'kokintrader:coins:search',
@@ -368,6 +388,18 @@ export interface PumpDeckAPI {
   removeWallet(id: string): Promise<TrackedWallet[]>;
   /** Import native balances from all tracked wallets as lots (replaces prior). */
   syncWallets(): Promise<WalletSyncResult>;
+  /** Advisor state (AI connected?, model, onboarding seen). */
+  getAdvisorStatus(): Promise<AdvisorStatus>;
+  /** Store a Gemini API key (enables AI answers); returns new status. */
+  connectAdvisor(key: string): Promise<AdvisorStatus>;
+  /** Remove the Gemini key (back to scripted help); returns new status. */
+  disconnectAdvisor(): Promise<AdvisorStatus>;
+  /** Set the advisor model; returns new status. */
+  setAdvisorModel(model: string): Promise<AdvisorStatus>;
+  /** Ask the advisor (AI when connected; null → caller falls back to scripted). */
+  askAdvisor(input: AdvisorAskInput): Promise<string | null>;
+  /** Mark the onboarding welcome as seen. */
+  markAdvisorWelcomeSeen(): Promise<void>;
   /** Best earn/staking APY per token symbol (DefiLlama). */
   getYields(): Promise<Record<string, CoinYield>>;
   /** DCA backtest for a coin: $`contribUsd` every `everyNDays` over its history. */
