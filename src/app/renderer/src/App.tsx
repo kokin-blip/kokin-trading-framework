@@ -11,7 +11,7 @@ import { SettingsPanel } from './components/SettingsPanel';
 import { AutoTradeControl } from './components/AutoTradeControl';
 import { Advisor } from './components/Advisor';
 
-type Tab =
+export type Tab =
   | 'dashboard'
   | 'portfolio'
   | 'allocation'
@@ -366,7 +366,7 @@ export function App() {
           </motion.div>
         </AnimatePresence>
       </main>
-      <Advisor tab={tab} />
+      <Advisor tab={tab} onNavigate={switchTab} />
     </div>
   );
 }

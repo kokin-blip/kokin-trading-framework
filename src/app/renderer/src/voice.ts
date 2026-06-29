@@ -68,15 +68,25 @@ export function listVoices(): Promise<SpeechSynthesisVoice[]> {
   });
 }
 
+/** Iznob's preferred default voice (Daniel — a warm en-GB macOS voice). */
+export const DEFAULT_VOICE_MATCH = /daniel/i;
+
+/** Store Daniel as the voice on first run when nothing is set yet. */
+export function ensureDefaultVoice(voices: SpeechSynthesisVoice[]): void {
+  if (localStorage.getItem(K_NAME)) return;
+  const d = voices.find((v) => DEFAULT_VOICE_MATCH.test(v.name));
+  if (d) localStorage.setItem(K_NAME, d.name);
+}
+
 function buildUtterance(text: string): SpeechSynthesisUtterance {
   const { name, rate, pitch } = getVoicePrefs();
   const u = new SpeechSynthesisUtterance(text);
   u.rate = rate;
   u.pitch = pitch;
-  if (name) {
-    const v = window.speechSynthesis.getVoices().find((x) => x.name === name);
-    if (v) u.voice = v;
-  }
+  const voices = window.speechSynthesis.getVoices();
+  // Chosen voice, else Daniel, else the browser default.
+  const v = (name && voices.find((x) => x.name === name)) || voices.find((x) => DEFAULT_VOICE_MATCH.test(x.name));
+  if (v) u.voice = v;
   return u;
 }
 

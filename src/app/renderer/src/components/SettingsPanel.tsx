@@ -15,8 +15,12 @@ import {
   setVoicePrefs,
   speakOnce,
   speechSupported,
+  ensureDefaultVoice,
   type VoicePrefs,
 } from '../voice';
+
+/** A small curated set (Daniel first); we show whichever exist on this Mac. */
+const PREFERRED_VOICES = ['Daniel', 'Samantha', 'Karen', 'Moira', 'Tessa', 'Arthur', 'Rishi'];
 
 const WALLET_CHAINS: { id: WalletChain; label: string }[] = [
   { id: 'bitcoin', label: 'Bitcoin' },
@@ -144,6 +148,19 @@ export function SettingsPanel() {
   const [advMsg, setAdvMsg] = useState<string | null>(null);
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [vPrefs, setVPrefs] = useState<VoicePrefs>(() => getVoicePrefs());
+  const [iznobName, setIznobName] = useState(() => localStorage.getItem('iznob_user_name') ?? '');
+  const [iznobMode, setIznobMode] = useState(() => (localStorage.getItem('iznob_mode') === 'chat' ? 'chat' : 'buddy'));
+
+  function saveIznobName(v: string) {
+    setIznobName(v);
+    localStorage.setItem('iznob_user_name', v);
+    window.dispatchEvent(new Event('iznob:prefs'));
+  }
+  function saveIznobMode(v: string) {
+    setIznobMode(v);
+    localStorage.setItem('iznob_mode', v);
+    window.dispatchEvent(new Event('iznob:prefs'));
+  }
 
   function updVoice(p: Partial<VoicePrefs>) {
     setVoicePrefs(p);
@@ -155,7 +172,14 @@ export function SettingsPanel() {
     void window.pumpdeck.getCoinbaseStatus().then(setCb);
     void window.pumpdeck.listWallets().then(setWallets);
     void window.pumpdeck.getAdvisorStatus().then(setAdv);
-    void listVoices().then(setVoices);
+    void listVoices().then((all) => {
+      ensureDefaultVoice(all);
+      setVPrefs(getVoicePrefs());
+      const picked = PREFERRED_VOICES.map((n) => all.find((v) => v.name === n)).filter(
+        (v): v is SpeechSynthesisVoice => !!v,
+      );
+      setVoices((picked.length ? picked : all).slice(0, 4));
+    });
   }, []);
 
   async function connectAdvisor() {
@@ -604,6 +628,50 @@ export function SettingsPanel() {
           </Row>
         </>
       )}
+      <Row>
+        <div>
+          <div style={labelStyle}>Your name</div>
+          <div style={hintStyle}>Iznob greets you by it and personalizes AI answers (optional).</div>
+        </div>
+        <input
+          value={iznobName}
+          placeholder="(optional)"
+          onChange={(e) => {
+            saveIznobName(e.target.value);
+          }}
+          style={{ ...controlStyle, maxWidth: 180 }}
+        />
+      </Row>
+      <Row>
+        <div>
+          <div style={labelStyle}>Iznob style</div>
+          <div style={hintStyle}>Buddy = pop-out character with voice; Chat = compact text bubble.</div>
+        </div>
+        <select
+          value={iznobMode}
+          onChange={(e) => {
+            saveIznobMode(e.target.value);
+          }}
+          style={controlStyle}
+        >
+          <option value="buddy">Buddy</option>
+          <option value="chat">Chat bubble</option>
+        </select>
+      </Row>
+      <Row>
+        <div>
+          <div style={labelStyle}>Tour</div>
+          <div style={hintStyle}>Replay Iznob&apos;s guided walkthrough of the app.</div>
+        </div>
+        <button
+          onClick={() => {
+            window.dispatchEvent(new Event('iznob:tour'));
+          }}
+          style={{ ...controlStyle, cursor: 'pointer' }}
+        >
+          Replay tour
+        </button>
+      </Row>
 
       {/* ── Data sources ── */}
       <h2 style={sectionTitle}>

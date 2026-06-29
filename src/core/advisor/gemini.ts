@@ -21,6 +21,8 @@ export interface GeminiOptions {
   model?: string;
   /** Prior turns + the new user message (last item should be the question). */
   history: AdvisorTurn[];
+  /** Optional extra system context (e.g. the user's name) appended to the prompt. */
+  extraSystem?: string;
 }
 
 interface GeminiResponse {
@@ -29,12 +31,13 @@ interface GeminiResponse {
 
 /** Ask Gemini; returns the reply text, or null on any failure (degrade-safe). */
 export async function askGemini(http: HttpClient, opts: GeminiOptions): Promise<string | null> {
-  const { apiKey, model = DEFAULT_GEMINI_MODEL, history } = opts;
+  const { apiKey, model = DEFAULT_GEMINI_MODEL, history, extraSystem } = opts;
   if (!apiKey || history.length === 0 || !http.postJson) return null;
 
+  const system = extraSystem ? `${ADVISOR_SYSTEM_PROMPT}\n\n${extraSystem}` : ADVISOR_SYSTEM_PROMPT;
   const url = `${HOST}/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
   const body = {
-    systemInstruction: { parts: [{ text: ADVISOR_SYSTEM_PROMPT }] },
+    systemInstruction: { parts: [{ text: system }] },
     contents: history.map((t) => ({ role: t.role, parts: [{ text: t.text }] })),
   };
 

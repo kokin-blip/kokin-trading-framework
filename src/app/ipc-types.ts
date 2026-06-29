@@ -81,6 +81,8 @@ export interface AdvisorStatus {
 export interface AdvisorAskInput {
   question: string;
   history: AdvisorTurn[];
+  /** Optional user name to personalize AI answers (never persisted server-side). */
+  userName?: string;
 }
 
 /** Fields to add a read-only on-chain wallet to track. */

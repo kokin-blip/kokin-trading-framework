@@ -978,10 +978,12 @@ async function askAdvisor(input: AdvisorAskInput): Promise<string | null> {
         !!t && (t.role === 'user' || t.role === 'model') && typeof t.text === 'string',
     )
     .slice(-10);
+  const name = typeof input.userName === 'string' ? input.userName.trim().slice(0, 40) : '';
   return askGemini(geminiHttp, {
     apiKey: key,
     model: advisorModel(),
     history: [...prior, { role: 'user', text: question }],
+    ...(name ? { extraSystem: `The user's name is ${name}; address them by it occasionally and warmly.` } : {}),
   });
 }
 
