@@ -9,6 +9,14 @@ import type {
   AdvisorStatus,
 } from '../../../ipc-types';
 import { InfoHint } from './InfoHint';
+import {
+  listVoices,
+  getVoicePrefs,
+  setVoicePrefs,
+  speakOnce,
+  speechSupported,
+  type VoicePrefs,
+} from '../voice';
 
 const WALLET_CHAINS: { id: WalletChain; label: string }[] = [
   { id: 'bitcoin', label: 'Bitcoin' },
@@ -134,12 +142,20 @@ export function SettingsPanel() {
   const [advKey, setAdvKey] = useState('');
   const [advBusy, setAdvBusy] = useState(false);
   const [advMsg, setAdvMsg] = useState<string | null>(null);
+  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [vPrefs, setVPrefs] = useState<VoicePrefs>(() => getVoicePrefs());
+
+  function updVoice(p: Partial<VoicePrefs>) {
+    setVoicePrefs(p);
+    setVPrefs(getVoicePrefs());
+  }
 
   useEffect(() => {
     void window.pumpdeck.getSettings().then(setSettings);
     void window.pumpdeck.getCoinbaseStatus().then(setCb);
     void window.pumpdeck.listWallets().then(setWallets);
     void window.pumpdeck.getAdvisorStatus().then(setAdv);
+    void listVoices().then(setVoices);
   }, []);
 
   async function connectAdvisor() {
@@ -526,6 +542,68 @@ export function SettingsPanel() {
         </div>
       )}
       {advMsg && <div style={{ ...hintStyle, color: 'var(--accent)' }}>{advMsg}</div>}
+
+      {speechSupported() && (
+        <>
+          <Row>
+            <div>
+              <div style={labelStyle}>Voice</div>
+              <div style={hintStyle}>Iznob&apos;s spoken voice (from the voices installed on your Mac).</div>
+            </div>
+            <select
+              value={vPrefs.name}
+              onChange={(e) => {
+                updVoice({ name: e.target.value });
+              }}
+              style={{ ...controlStyle, maxWidth: 210 }}
+            >
+              <option value="">Default</option>
+              {voices.map((v) => (
+                <option key={v.name} value={v.name}>
+                  {v.name}
+                </option>
+              ))}
+            </select>
+          </Row>
+          <Row>
+            <div style={labelStyle}>Speed</div>
+            <input
+              type="range"
+              min={0.6}
+              max={1.5}
+              step={0.05}
+              value={vPrefs.rate}
+              onChange={(e) => {
+                updVoice({ rate: Number(e.target.value) });
+              }}
+            />
+          </Row>
+          <Row>
+            <div style={labelStyle}>Pitch</div>
+            <input
+              type="range"
+              min={0}
+              max={2}
+              step={0.1}
+              value={vPrefs.pitch}
+              onChange={(e) => {
+                updVoice({ pitch: Number(e.target.value) });
+              }}
+            />
+          </Row>
+          <Row>
+            <div style={labelStyle}>Test voice</div>
+            <button
+              onClick={() => {
+                speakOnce("Hi! I'm Iznob Buddy — here to help you get around.", true);
+              }}
+              style={{ ...controlStyle, cursor: 'pointer' }}
+            >
+              ▶ Test
+            </button>
+          </Row>
+        </>
+      )}
 
       {/* ── Data sources ── */}
       <h2 style={sectionTitle}>

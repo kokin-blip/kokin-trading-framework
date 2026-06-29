@@ -1,21 +1,46 @@
 {
-  "frameWidth": 81,
-  "frameHeight": 112,
   "anims": {
     "greet": {
       "frames": 9,
       "fps": 12,
-      "loop": false
+      "loop": false,
+      "frameWidth": 80,
+      "frameHeight": 112
     },
     "idle": {
       "frames": 5,
       "fps": 5,
-      "loop": true
+      "loop": true,
+      "frameWidth": 81,
+      "frameHeight": 112
     },
     "talk": {
       "frames": 9,
       "fps": 8,
-      "loop": true
+      "loop": true,
+      "frameWidth": 78,
+      "frameHeight": 112
+    },
+    "point": {
+      "frames": 3,
+      "fps": 8,
+      "loop": false,
+      "frameWidth": 124,
+      "frameHeight": 111
+    },
+    "wave": {
+      "frames": 5,
+      "fps": 10,
+      "loop": false,
+      "frameWidth": 154,
+      "frameHeight": 112
+    },
+    "mouthflap": {
+      "frames": 2,
+      "fps": 6,
+      "loop": true,
+      "frameWidth": 78,
+      "frameHeight": 112
     }
   }
 }

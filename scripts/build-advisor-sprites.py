@@ -21,6 +21,9 @@ ANIMS = {
     'greet': {'frames': [2, 3, 4, 5, 6, 7, 8, 9, 10], 'fps': 12, 'loop': False},  # pop-out grow-in
     'idle':  {'frames': [8, 9, 10, 11, 12],            'fps': 5,  'loop': True},   # standing
     'talk':  {'frames': [14, 15, 16, 17, 18, 19, 20, 21, 22], 'fps': 8, 'loop': True},  # gesturing
+    'point': {'frames': [139, 140, 141],               'fps': 8,  'loop': False},  # raise + present (tour)
+    'wave':  {'frames': [29, 30, 31, 32, 33],          'fps': 10, 'loop': False},  # arms-spread celebrate
+    'mouthflap': {'frames': [19, 20],                  'fps': 6,  'loop': True},   # closed/open (lip-flap; externally driven)
 }
 GREEN_H = 95   # ~135 deg on PIL's 0-255 hue scale
 KEY_TOL = 70   # chroma-key tolerance (sum of abs channel diffs to corner)
@@ -54,25 +57,27 @@ for cfg in ANIMS.values():
         if n not in frames:
             frames[n] = recolor(load_keyed(f'{SRC}/{n:04d}.png'))
 
-# Shared bbox across all frames -> consistent size + alignment.
-boxes = [im.getbbox() for im in frames.values() if im.getbbox()]
-L = min(b[0] for b in boxes); T = min(b[1] for b in boxes)
-R = max(b[2] for b in boxes); B = max(b[3] for b in boxes)
-fw, fh = R - L, B - T
-cropped = {n: im.crop((L, T, R, B)) for n, im in frames.items()}
-
+# Per-animation bbox: each strip is tight to its own frames (so idle stays
+# compact while point/wave can extend an arm), bottom-aligned so feet match.
 os.makedirs(OUT, exist_ok=True)
-meta = {'frameWidth': fw, 'frameHeight': fh, 'anims': {}}
+meta = {'anims': {}}
 for name, cfg in ANIMS.items():
     seq = cfg['frames']
+    boxes = [frames[n].getbbox() for n in seq if frames[n].getbbox()]
+    L = min(b[0] for b in boxes); T = min(b[1] for b in boxes)
+    R = max(b[2] for b in boxes); B = max(b[3] for b in boxes)
+    fw, fh = R - L, B - T
     strip = Image.new('RGBA', (fw * len(seq), fh), (0, 0, 0, 0))
     for i, n in enumerate(seq):
-        strip.paste(cropped[n], (i * fw, 0))
+        strip.paste(frames[n].crop((L, T, R, B)), (i * fw, 0))
     strip.save(os.path.join(OUT, f'{name}.png'))
-    meta['anims'][name] = {'frames': len(seq), 'fps': cfg['fps'], 'loop': cfg['loop']}
+    meta['anims'][name] = {'frames': len(seq), 'fps': cfg['fps'], 'loop': cfg['loop'],
+                           'frameWidth': fw, 'frameHeight': fh}
 
-# Static fallback (green idle frame) kept at the existing path.
-cropped[ANIMS['idle']['frames'][0]].save(os.path.join(OUT, '..', 'advisor.png'))
+# Static fallback (green idle frame, own bbox) at the existing path.
+idle0 = frames[ANIMS['idle']['frames'][0]]
+frames_bb = idle0.getbbox()
+idle0.crop(frames_bb).save(os.path.join(OUT, '..', 'advisor.png'))
 with open(os.path.join(OUT, 'meta.json'), 'w') as f:
     json.dump(meta, f, indent=2)
 print('built', list(meta['anims']), 'frame', fw, 'x', fh)

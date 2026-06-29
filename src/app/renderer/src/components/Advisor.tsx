@@ -2,14 +2,13 @@ import { useState, useEffect, useRef, type CSSProperties } from 'react';
 import { matchHelp, type HelpEntryLite } from '../../../../core/advisor/scripted';
 import { HELP } from '../help';
 import { SpriteAnim, type IznobAnim } from './SpriteAnim';
+import { useSpeech, isMuted, setMuted as persistMuted, speechSupported } from '../voice';
 
 const HELP_ENTRIES: HelpEntryLite[] = Object.entries(HELP).map(([id, e]) => ({
   id,
   title: e.title,
   body: e.body,
 }));
-
-const MUTE_KEY = 'iznob_voice_muted';
 
 interface Msg {
   role: 'user' | 'advisor';
@@ -29,45 +28,19 @@ const DEFAULT_SUGGESTIONS = ['How do I get started?', 'What is drift?', 'Does ko
 const FALLBACK =
   "I can explain things like drift, cost basis, rebalancing, the tax ledger, imports, and more — try a suggested question. For free-form answers, connect a free Gemini key in Settings → Advisor.";
 
-function speechOn(): boolean {
-  return typeof window !== 'undefined' && 'speechSynthesis' in window;
-}
-
 export function Advisor({ tab }: { tab: string }) {
   const [open, setOpen] = useState(false);
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [greeting, setGreeting] = useState(false);
-  const [speaking, setSpeaking] = useState(false);
-  const [muted, setMuted] = useState(() => localStorage.getItem(MUTE_KEY) === '1');
+  const [muted, setMutedState] = useState(isMuted());
   const scrollRef = useRef<HTMLDivElement>(null);
+  const { speak, cancel, speaking, flap } = useSpeech();
 
-  const panelAnim: IznobAnim = greeting ? 'greet' : busy || speaking ? 'talk' : 'idle';
+  // Non-speaking base animation; while speaking we show the lip-flap instead.
+  const baseAnim: IznobAnim = greeting ? 'greet' : busy ? 'talk' : 'idle';
 
-  function stopSpeech() {
-    if (speechOn()) window.speechSynthesis.cancel();
-    setSpeaking(false);
-  }
-  function speak(text: string) {
-    if (muted || !speechOn()) return;
-    window.speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(text);
-    u.rate = 1.05;
-    u.pitch = 1.4;
-    u.onstart = () => {
-      setSpeaking(true);
-    };
-    u.onend = () => {
-      setSpeaking(false);
-    };
-    u.onerror = () => {
-      setSpeaking(false);
-    };
-    window.speechSynthesis.speak(u);
-  }
-
-  // Onboarding: auto-open with a welcome on first ever launch.
   useEffect(() => {
     void window.pumpdeck.getAdvisorStatus().then((s) => {
       if (!s.seenWelcome) {
@@ -82,7 +55,7 @@ export function Advisor({ tab }: { tab: string }) {
       }
     });
     return () => {
-      stopSpeech();
+      cancel();
     };
   }, []);
 
@@ -97,16 +70,16 @@ export function Advisor({ tab }: { tab: string }) {
   function toggle() {
     if (open) {
       setOpen(false);
-      stopSpeech();
+      cancel();
     } else {
       openChat();
     }
   }
   function toggleMute() {
-    setMuted((m) => {
+    setMutedState((m) => {
       const next = !m;
-      localStorage.setItem(MUTE_KEY, next ? '1' : '0');
-      if (next) stopSpeech();
+      persistMuted(next);
+      if (next) cancel();
       return next;
     });
   }
@@ -149,6 +122,24 @@ export function Advisor({ tab }: { tab: string }) {
     lineHeight: 1,
   };
 
+  const headerAvatar =
+    speaking && !greeting ? (
+      <SpriteAnim anim="mouthflap" frame={flap} height={40} />
+    ) : (
+      <SpriteAnim
+        key={baseAnim}
+        anim={baseAnim}
+        height={40}
+        onEnd={
+          baseAnim === 'greet'
+            ? () => {
+                setGreeting(false);
+              }
+            : undefined
+        }
+      />
+    );
+
   return (
     <div style={{ position: 'fixed', right: 20, bottom: 20, zIndex: 200 }}>
       {open && (
@@ -173,22 +164,12 @@ export function Advisor({ tab }: { tab: string }) {
               gap: '0.5rem',
               padding: '0.5rem 0.85rem',
               borderBottom: '1px solid var(--border)',
+              minHeight: 52,
             }}
           >
-            <SpriteAnim
-              key={panelAnim}
-              anim={panelAnim}
-              height={40}
-              onEnd={
-                panelAnim === 'greet'
-                  ? () => {
-                      setGreeting(false);
-                    }
-                  : undefined
-              }
-            />
+            {headerAvatar}
             <strong style={{ fontSize: '0.85rem', flex: 1 }}>Iznob Buddy</strong>
-            {speechOn() && (
+            {speechSupported() && (
               <button
                 aria-label={muted ? 'Unmute voice' : 'Mute voice'}
                 title={muted ? 'Voice off' : 'Voice on'}
