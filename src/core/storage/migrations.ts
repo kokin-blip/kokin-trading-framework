@@ -300,4 +300,14 @@ export const migrations: Migration[] = [
       `);
     },
   },
+  {
+    version: 10,
+    name: 'disposal_source',
+    // Tag each disposal with how it entered the ledger ('manual' vs a synced
+    // source like 'coinbase') so a re-sync can replace synced disposals without
+    // clobbering manually-recorded ones. Existing rows default to 'manual'.
+    up: (db) => {
+      db.exec(`ALTER TABLE disposals ADD COLUMN source TEXT NOT NULL DEFAULT 'manual';`);
+    },
+  },
 ];

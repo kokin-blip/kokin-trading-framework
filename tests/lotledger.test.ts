@@ -8,6 +8,7 @@ import {
   deleteTaxLot,
   insertDisposal,
   insertDisposals,
+  deleteDisposalsBySource,
   listDisposals,
   getAllocationPolicy,
   saveAllocationPolicy,
@@ -32,6 +33,7 @@ function disposal(id: string, assetId: string): Disposal {
     longTerm: true,
     disposedAt: 1_000,
     method: 'fifo',
+    source: 'manual',
   };
 }
 
@@ -72,6 +74,22 @@ describe('disposals', () => {
     const btc = listDisposals(db, 'BTC');
     expect(btc).toHaveLength(1);
     expect(btc[0]!).toMatchObject({ realizedPnlUsd: 40, longTerm: true, method: 'fifo' });
+  });
+
+  it('round-trips source and deletes only matching-source disposals', () => {
+    insertDisposals(
+      [
+        { ...disposal('m1', 'BTC'), source: 'manual' },
+        { ...disposal('c1', 'ETH'), source: 'coinbase' },
+        { ...disposal('c2', 'SOL'), source: 'coinbase' },
+      ],
+      db,
+    );
+    expect(listDisposals(db).map((d) => d.source).sort()).toEqual(['coinbase', 'coinbase', 'manual']);
+    deleteDisposalsBySource('coinbase', db);
+    const left = listDisposals(db);
+    expect(left).toHaveLength(1);
+    expect(left[0]!.source).toBe('manual');
   });
 });
 

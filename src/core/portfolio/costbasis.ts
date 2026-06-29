@@ -17,7 +17,7 @@
  *              drawn oldest-first for the holding-period split.
  */
 
-import type { AssetRef, CostBasisMethod, Disposal, TaxLot } from '../types';
+import type { AcquisitionSource, AssetRef, CostBasisMethod, Disposal, TaxLot } from '../types';
 
 const ONE_YEAR_MS = 365 * 24 * 60 * 60 * 1000;
 
@@ -64,6 +64,7 @@ export function disposeLots(
   proceedsUsd: number,
   method: CostBasisMethod,
   disposedAt: number,
+  source: AcquisitionSource = 'manual',
 ): DisposalResult {
   const others = openLots.filter((l) => l.asset.id !== assetId);
   const mine = openLots.filter((l) => l.asset.id === assetId && l.remaining > 0);
@@ -121,6 +122,7 @@ export function disposeLots(
       longTerm: term === 'long',
       disposedAt,
       method,
+      source,
     });
   }
 

@@ -27,6 +27,7 @@ function disposal(
     longTerm,
     disposedAt,
     method: 'fifo',
+    source: 'manual',
   };
 }
 

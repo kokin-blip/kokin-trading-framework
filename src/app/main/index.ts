@@ -13,6 +13,7 @@ import {
   deleteLotsBySource,
   listDisposals,
   insertDisposals,
+  deleteDisposalsBySource,
   getAllocationPolicy,
   saveAllocationPolicy,
   type Db,
@@ -57,7 +58,7 @@ import {
   createCoinbasePriceSource,
   createCoinGeckoPriceSource,
   createCoinbaseSignedFetch,
-  createCoinbaseAccountSource,
+  importCoinbaseLedger,
   COINBASE_API_HOST,
   fetchWalletBalance,
   walletLot,
@@ -788,7 +789,10 @@ async function disconnectCoinbase(): Promise<CoinbaseDisconnectResult> {
     await secretStore.delete('coinbase-api-key');
     await secretStore.delete('coinbase-api-secret');
   }
-  if (db) deleteLotsBySource('coinbase', db);
+  if (db) {
+    deleteLotsBySource('coinbase', db);
+    deleteDisposalsBySource('coinbase', db);
+  }
   return { status: await getCoinbaseStatus(), portfolio: await getPortfolioView() };
 }
 
@@ -813,13 +817,15 @@ async function syncCoinbase(): Promise<CoinbaseSyncResult> {
       const hint = probe.status === 401 ? 'invalid or non-read key?' : `HTTP ${probe.status}`;
       return { imported: 0, error: `Coinbase request failed (${hint})`, portfolio: await getPortfolioView() };
     }
-    const lots = await createCoinbaseAccountSource({
+    const { lots, disposals } = await importCoinbaseLedger({
       http,
       method: currentSettings().costBasisMethod,
-    }).syncLots();
+    });
     const persist = dbRef.transaction(() => {
       deleteLotsBySource('coinbase', dbRef);
+      deleteDisposalsBySource('coinbase', dbRef);
       saveTaxLots(lots, dbRef);
+      insertDisposals(disposals, dbRef);
     });
     persist();
     return { imported: lots.length, error: null, portfolio: await getPortfolioView() };

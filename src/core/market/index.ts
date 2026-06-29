@@ -57,7 +57,9 @@ export {
 export {
   createCoinbaseAccountSource,
   replayFills,
+  importCoinbaseLedger,
   type CoinbaseAccountOptions,
+  type CoinbaseLedger,
 } from './coinbase-account';
 export {
   detectChain,

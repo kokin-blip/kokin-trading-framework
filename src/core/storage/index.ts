@@ -259,6 +259,7 @@ interface DisposalRow extends AssetCols {
   long_term: number;
   disposed_at: number;
   method: string;
+  source: string;
 }
 
 const toDisposal = (r: DisposalRow): Disposal => ({
@@ -271,6 +272,7 @@ const toDisposal = (r: DisposalRow): Disposal => ({
   longTerm: r.long_term === 1,
   disposedAt: r.disposed_at,
   method: r.method as CostBasisMethod,
+  source: r.source as Disposal['source'],
 });
 
 /** Record a realized {@link Disposal}. Idempotent on its id (INSERT OR IGNORE). */
@@ -278,10 +280,10 @@ export function insertDisposal(d: Disposal, db: Db): void {
   db.prepare(
     `INSERT OR IGNORE INTO disposals
        (id, asset_id, asset_symbol, asset_name, coinbase_product_id, coingecko_id,
-        quantity, proceeds_usd, cost_basis_usd, realized_pnl_usd, long_term, disposed_at, method)
+        quantity, proceeds_usd, cost_basis_usd, realized_pnl_usd, long_term, disposed_at, method, source)
      VALUES
        (@id, @asset_id, @asset_symbol, @asset_name, @coinbase_product_id, @coingecko_id,
-        @quantity, @proceeds_usd, @cost_basis_usd, @realized_pnl_usd, @long_term, @disposed_at, @method)`,
+        @quantity, @proceeds_usd, @cost_basis_usd, @realized_pnl_usd, @long_term, @disposed_at, @method, @source)`,
   ).run({
     id: d.id,
     ...assetCols(d.asset),
@@ -292,7 +294,13 @@ export function insertDisposal(d: Disposal, db: Db): void {
     long_term: d.longTerm ? 1 : 0,
     disposed_at: d.disposedAt,
     method: d.method,
+    source: d.source,
   });
+}
+
+/** Delete all disposals from one source (e.g. replacing synced 'coinbase' disposals). */
+export function deleteDisposalsBySource(source: Disposal['source'], db: Db): void {
+  db.prepare('DELETE FROM disposals WHERE source = ?').run(source);
 }
 
 /** Insert many disposals in one transaction. */

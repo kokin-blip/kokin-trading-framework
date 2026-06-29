@@ -84,6 +84,8 @@ export interface Disposal {
   longTerm: boolean;
   disposedAt: number;
   method: CostBasisMethod;
+  /** Where the disposal came from — `manual` entry or a synced source (e.g. `coinbase`). */
+  source: AcquisitionSource;
 }
 
 // ─── Layer 2: derived views (computed from lots + prices) ─────────────────────

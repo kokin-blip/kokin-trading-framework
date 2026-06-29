@@ -290,7 +290,14 @@ export function TaxPanel() {
               }}
             >
               <span style={{ color: 'var(--text-dim)' }}>{fmtDate(d.disposedAt)}</span>
-              <strong>{d.asset.symbol}</strong>
+              <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+                <strong>{d.asset.symbol}</strong>
+                {d.source !== 'manual' && (
+                  <span style={{ fontSize: '0.58rem', color: 'var(--text-dim)', textTransform: 'capitalize' }}>
+                    via {d.source}
+                  </span>
+                )}
+              </span>
               <span style={{ textAlign: 'right', color: 'var(--text-muted)' }}>
                 {fmtQty(d.quantity)}
               </span>
@@ -318,7 +325,9 @@ export function TaxPanel() {
       )}
       <p style={{ margin: 0, fontSize: '0.66rem', color: 'var(--text-dim)' }}>
         Recording a sale consumes open lots by your cost-basis method and splits the gain into
-        short- vs long-term (the 1-year line). Decision support — not tax advice.
+        short- vs long-term (the 1-year line). Coinbase sells import automatically (tagged “via
+        coinbase”) — if you also record one by hand, both will show, so avoid double-entry. Decision
+        support — not tax advice.
       </p>
     </div>
   );

@@ -24,6 +24,15 @@ function lot(
 const lotA = () => lot('A', 'BTC', 1, 10_000, NOW - 2 * YEAR); // long, $10k/unit
 const lotB = () => lot('B', 'BTC', 1, 20_000, NOW - 30 * 24 * 60 * 60 * 1000); // short, $20k/unit
 
+describe('disposeLots — source', () => {
+  it('defaults disposals to manual and accepts an explicit source', () => {
+    expect(disposeLots([lotA()], 'BTC', 1, 30_000, 'fifo', NOW).disposals[0]!.source).toBe('manual');
+    expect(
+      disposeLots([lotA()], 'BTC', 1, 30_000, 'fifo', NOW, 'coinbase').disposals[0]!.source,
+    ).toBe('coinbase');
+  });
+});
+
 describe('disposeLots — method ordering', () => {
   it('FIFO consumes the oldest lot first', () => {
     const { disposals, updatedLots, shortfall } = disposeLots([lotA(), lotB()], 'BTC', 1, 30_000, 'fifo', NOW);

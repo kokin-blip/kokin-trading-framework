@@ -97,16 +97,20 @@ describe('replayFills', () => {
       fill('BUY', '1', '20000', 'b2', '2025-02-01T00:00:00Z'),
       fill('SELL', '1', '25000', 's1', '2025-03-01T00:00:00Z'), // FIFO drops b1
     ];
-    const lots = replayFills(fills, new Map([['BTC', 1]]), 'fifo', NOW);
+    const { lots, disposals } = replayFills(fills, new Map([['BTC', 1]]), 'fifo', NOW);
     expect(lots).toHaveLength(1);
     expect(lots[0]!.externalId).toBe('coinbase-fill:b2'); // b1 consumed
     expect(lots[0]!.remaining).toBe(1);
     expect(lots[0]!.costUsd).toBe(20000);
+    // the sell becomes a coinbase disposal: sold b1 (cost 10000) for 25000 → +15000
+    expect(disposals).toHaveLength(1);
+    expect(disposals[0]!.source).toBe('coinbase');
+    expect(disposals[0]!.realizedPnlUsd).toBeCloseTo(15000, 6);
   });
 
   it('adds a 0-cost lot for a balance no fill explains (deposit/reward)', () => {
     const fills = [fill('BUY', '1', '10000', 'b1', '2025-01-01T00:00:00Z')];
-    const lots = replayFills(fills, new Map([['BTC', 1.5]]), 'fifo', NOW);
+    const { lots } = replayFills(fills, new Map([['BTC', 1.5]]), 'fifo', NOW);
     expect(lots).toHaveLength(2);
     const extra = lots.find((l) => l.costUsd === 0)!;
     expect(extra.remaining).toBeCloseTo(0.5, 9);
@@ -115,13 +119,13 @@ describe('replayFills', () => {
 
   it('scales lots down when the live balance is below the replayed amount', () => {
     const fills = [fill('BUY', '2', '10000', 'b1', '2025-01-01T00:00:00Z')];
-    const lots = replayFills(fills, new Map([['BTC', 1]]), 'fifo', NOW); // half withdrawn
+    const { lots } = replayFills(fills, new Map([['BTC', 1]]), 'fifo', NOW); // half withdrawn
     expect(lots).toHaveLength(1);
     expect(lots[0]!.remaining).toBeCloseTo(1, 9);
   });
 
   it('returns a single 0-cost lot when there are no fills', () => {
-    const lots = replayFills([], new Map([['BTC', 0.3]]), 'fifo', NOW);
+    const { lots } = replayFills([], new Map([['BTC', 0.3]]), 'fifo', NOW);
     expect(lots).toHaveLength(1);
     expect(lots[0]!.costUsd).toBe(0);
     expect(lots[0]!.remaining).toBe(0.3);
