@@ -27,11 +27,11 @@ describe('askGemini', () => {
     );
     const out = await askGemini(client, {
       apiKey: 'k',
-      model: 'gemini-3.5-flash',
+      model: 'gemini-2.5-flash',
       history: [{ role: 'user', text: 'hi' }],
     });
     expect(out).toBe('Hello!');
-    expect(sentUrl).toContain('gemini-3.5-flash:generateContent');
+    expect(sentUrl).toContain('gemini-2.5-flash:generateContent');
     expect(sentUrl).toContain('key=k');
     const body = sentBody as { systemInstruction: { parts: { text: string }[] }; contents: unknown[] };
     expect(body.systemInstruction.parts[0]!.text).toBe(ADVISOR_SYSTEM_PROMPT);

@@ -8,7 +8,7 @@ import type { HttpClient } from '../http';
 import { ADVISOR_SYSTEM_PROMPT } from './system-prompt';
 
 const HOST = 'https://generativelanguage.googleapis.com/v1beta';
-export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash';
+export const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
 
 /** One chat turn. `model` = the assistant (Gemini's role name). */
 export interface AdvisorTurn {

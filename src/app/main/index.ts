@@ -1,3 +1,4 @@
+import 'dotenv/config'; // load .env (e.g. GEMINI_API_KEY) in dev; no-op when absent
 import { app, BrowserWindow, ipcMain, shell } from 'electron';
 import { join } from 'path';
 import { randomUUID } from 'node:crypto';
@@ -933,9 +934,13 @@ function advisorModel(): string {
   return (db ? getSetting(ADVISOR_MODEL_KEY, db) : null) || DEFAULT_GEMINI_MODEL;
 }
 async function advisorKey(): Promise<string | null> {
-  if (!secretStore) return null;
-  const r = await readSecret(secretStore, 'gemini-api-key');
-  return r.found ? r.value : null;
+  if (secretStore) {
+    const r = await readSecret(secretStore, 'gemini-api-key');
+    if (r.found) return r.value;
+  }
+  // Dev/personal fallback: a key in the environment (.env GEMINI_API_KEY).
+  const env = process.env['GEMINI_API_KEY'];
+  return env && env.trim() ? env.trim() : null;
 }
 async function getAdvisorStatus(): Promise<AdvisorStatus> {
   return {
