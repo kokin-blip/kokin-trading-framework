@@ -59,6 +59,8 @@ import {
   createCoinbaseSignedFetch,
   createCoinbaseAccountSource,
   COINBASE_API_HOST,
+  fetchWalletBalance,
+  walletLot,
   withFallback,
   fetchUnlock,
   evaluateLongTerm,
@@ -83,6 +85,8 @@ import {
   type CoinYield,
   type DcaResult,
   type AssetRegistry,
+  type WalletChain,
+  type TrackedWallet,
 } from '../../core/market';
 import {
   IPC,
@@ -105,6 +109,8 @@ import {
   type CoinbaseDisconnectResult,
   type AutoTradeState,
   type PaperResult,
+  type WalletAddInput,
+  type WalletSyncResult,
   type UserSettings,
 } from '../ipc-types';
 import { createFullHttpClient, createRateLimiterRegistry } from '../../core/http';
@@ -130,6 +136,8 @@ let fngHttp: HttpClient | null = null;
 let unlockHttp: HttpClient | null = null;
 /** Free, keyless DefiLlama yields client for earn/staking APYs. */
 let yieldsHttp: HttpClient | null = null;
+/** Free, keyless client for on-chain wallet reads (blockstream + public JSON-RPC). */
+let walletHttp: HttpClient | null = null;
 
 /** Last good blue-chip prices + when fetched — served within the TTL. */
 let marketCache: { coins: MajorCoin[]; at: number } | null = null;
@@ -822,6 +830,84 @@ async function syncCoinbase(): Promise<CoinbaseSyncResult> {
 }
 
 // ---------------------------------------------------------------------------
+// On-chain wallet import (read-only address → native balances as lots).
+// ---------------------------------------------------------------------------
+
+const WALLETS_KEY = 'wallets';
+const WALLET_CHAINS: WalletChain[] = ['bitcoin', 'ethereum', 'solana'];
+
+function listWallets(): TrackedWallet[] {
+  if (!db) return [];
+  const raw = getSetting(WALLETS_KEY, db);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (w): w is TrackedWallet =>
+        !!w &&
+        typeof w === 'object' &&
+        typeof (w as TrackedWallet).id === 'string' &&
+        WALLET_CHAINS.includes((w as TrackedWallet).chain) &&
+        typeof (w as TrackedWallet).address === 'string',
+    );
+  } catch {
+    return [];
+  }
+}
+
+function addWallet(input: WalletAddInput): TrackedWallet[] {
+  const chain = input?.chain;
+  const address = typeof input?.address === 'string' ? input.address.trim() : '';
+  if (db && WALLET_CHAINS.includes(chain) && address) {
+    const wallets = listWallets();
+    if (!wallets.some((w) => w.chain === chain && w.address === address)) {
+      const label = typeof input.label === 'string' ? input.label.trim() : '';
+      wallets.push({ id: randomUUID(), chain, address, ...(label ? { label } : {}) });
+      setSetting(WALLETS_KEY, JSON.stringify(wallets), db);
+    }
+  }
+  return listWallets();
+}
+
+function removeWallet(id: string): TrackedWallet[] {
+  if (db && typeof id === 'string') {
+    setSetting(WALLETS_KEY, JSON.stringify(listWallets().filter((w) => w.id !== id)), db);
+  }
+  return listWallets();
+}
+
+const shortAddr = (a: string): string => (a.length > 12 ? `${a.slice(0, 6)}…${a.slice(-4)}` : a);
+
+/**
+ * Read native balances for every tracked wallet and import them as `onchain`
+ * lots, replacing prior ones in a single transaction. Fail-safe per wallet.
+ */
+async function syncWallets(): Promise<WalletSyncResult> {
+  const dbRef = db;
+  if (!dbRef || !walletHttp) {
+    return { imported: 0, errors: ['Not ready'], portfolio: await getPortfolioView() };
+  }
+  const now = Date.now();
+  const lots: TaxLot[] = [];
+  const errors: string[] = [];
+  for (const w of listWallets()) {
+    const balance = await fetchWalletBalance(walletHttp, w.chain, w.address);
+    if (balance === null) {
+      errors.push(`${w.chain} ${shortAddr(w.address)}: couldn't fetch`);
+      continue;
+    }
+    if (balance > 0) lots.push(walletLot(w.chain, w.address, balance, now));
+  }
+  const persist = dbRef.transaction(() => {
+    deleteLotsBySource('onchain', dbRef);
+    saveTaxLots(lots, dbRef);
+  });
+  persist();
+  return { imported: lots.length, errors, portfolio: await getPortfolioView() };
+}
+
+// ---------------------------------------------------------------------------
 // Charts (Coinbase candles primary, CoinGecko OHLC fallback)
 // ---------------------------------------------------------------------------
 
@@ -1026,6 +1112,7 @@ async function initCore(): Promise<void> {
   fngHttp = createFullHttpClient({ rateLimiter: rateRegistry.forDomain(FNG_HOST) });
   unlockHttp = createFullHttpClient({ rateLimiter: rateRegistry.forDomain(UNLOCKS_HOST) });
   yieldsHttp = createFullHttpClient({ rateLimiter: rateRegistry.forDomain(YIELDS_HOST) });
+  walletHttp = createFullHttpClient();
 }
 
 // ---------------------------------------------------------------------------
@@ -1069,6 +1156,10 @@ function registerIpc(): void {
   ipcMain.handle(IPC.AUTOTRADE_SET_MODE, (_event, mode: AutoTradeMode) => setAutoTradeMode(mode));
   ipcMain.handle(IPC.AUTOTRADE_KILL, (_event, on: boolean) => setKillSwitch(on));
   ipcMain.handle(IPC.AUTOTRADE_RUN, () => runAutoTrade());
+  ipcMain.handle(IPC.WALLET_LIST, (): TrackedWallet[] => listWallets());
+  ipcMain.handle(IPC.WALLET_ADD, (_event, input: WalletAddInput) => addWallet(input));
+  ipcMain.handle(IPC.WALLET_REMOVE, (_event, id: string) => removeWallet(id));
+  ipcMain.handle(IPC.WALLET_SYNC, () => syncWallets());
 
   ipcMain.handle(IPC.COINS_GET, async () => ({
     catalog: await getFullCatalog(),

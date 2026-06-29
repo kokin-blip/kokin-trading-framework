@@ -1,8 +1,23 @@
 import { useState, useEffect, type CSSProperties, type ReactNode } from 'react';
 import { motion } from 'framer-motion';
 import { COLORWAYS, applyTheme, saveTheme, loadTheme, swatchGradient } from '../theme';
-import type { UserSettings, CoinbaseStatus } from '../../../ipc-types';
+import type { UserSettings, CoinbaseStatus, TrackedWallet, WalletChain } from '../../../ipc-types';
 import { InfoHint } from './InfoHint';
+
+const WALLET_CHAINS: { id: WalletChain; label: string }[] = [
+  { id: 'bitcoin', label: 'Bitcoin' },
+  { id: 'ethereum', label: 'Ethereum' },
+  { id: 'solana', label: 'Solana' },
+];
+
+/** Lightweight chain guess from an address shape (prefills the selector). */
+function guessChain(address: string): WalletChain | null {
+  const a = address.trim();
+  if (/^0x[0-9a-fA-F]{40}$/.test(a)) return 'ethereum';
+  if (/^bc1[a-z0-9]{20,}$/i.test(a) || /^[13][a-km-zA-HJ-NP-Z1-9]{24,34}$/.test(a)) return 'bitcoin';
+  if (/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(a)) return 'solana';
+  return null;
+}
 
 const COST_BASIS_LABELS: Record<UserSettings['costBasisMethod'], string> = {
   fifo: 'FIFO — first in, first out',
@@ -101,10 +116,46 @@ export function SettingsPanel() {
   const [cbMsg, setCbMsg] = useState<string | null>(null);
   const [cbBusy, setCbBusy] = useState(false);
 
+  // On-chain wallets
+  const [wallets, setWallets] = useState<TrackedWallet[]>([]);
+  const [wAddr, setWAddr] = useState('');
+  const [wChain, setWChain] = useState<WalletChain>('ethereum');
+  const [wMsg, setWMsg] = useState<string | null>(null);
+  const [wBusy, setWBusy] = useState(false);
+
   useEffect(() => {
     void window.pumpdeck.getSettings().then(setSettings);
     void window.pumpdeck.getCoinbaseStatus().then(setCb);
+    void window.pumpdeck.listWallets().then(setWallets);
   }, []);
+
+  function onWalletAddrChange(v: string) {
+    setWAddr(v);
+    const g = guessChain(v);
+    if (g) setWChain(g);
+  }
+  async function addWallet() {
+    if (!wAddr.trim()) return;
+    setWBusy(true);
+    setWMsg(null);
+    const list = await window.pumpdeck.addWallet({ chain: wChain, address: wAddr.trim() });
+    setWallets(list);
+    setWAddr('');
+    setWBusy(false);
+  }
+  async function removeWallet(id: string) {
+    setWallets(await window.pumpdeck.removeWallet(id));
+  }
+  async function syncWallets() {
+    setWBusy(true);
+    setWMsg('Syncing…');
+    const r = await window.pumpdeck.syncWallets();
+    setWMsg(
+      `Imported ${r.imported} holding${r.imported === 1 ? '' : 's'}` +
+        (r.errors.length ? ` · ${r.errors.length} error${r.errors.length === 1 ? '' : 's'}: ${r.errors.join('; ')}` : ' from your wallets.'),
+    );
+    setWBusy(false);
+  }
 
   function update(patch: Partial<UserSettings>) {
     void window.pumpdeck.setSettings(patch).then(setSettings);
@@ -291,6 +342,97 @@ export function SettingsPanel() {
       {cbMsg && (
         <div style={{ ...hintStyle, color: 'var(--accent)', marginTop: '0.5rem' }}>{cbMsg}</div>
       )}
+
+      {/* ── On-chain wallets ── */}
+      <h2 style={sectionTitle}>
+        On-chain wallets
+        <InfoHint id="wallet" />
+      </h2>
+      <div
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '0.6rem',
+          padding: '0.75rem 0',
+          borderBottom: '1px solid var(--border)',
+        }}
+      >
+        <div style={hintStyle}>
+          Paste a <strong>public</strong> address to import its native balance (BTC / ETH / SOL) as a
+          holding. Read-only — no keys, nothing to sign. No cost basis on-chain (imported at $0 cost).
+        </div>
+        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+          <select
+            value={wChain}
+            onChange={(e) => {
+              setWChain(e.target.value as WalletChain);
+            }}
+            style={{ ...controlStyle, width: 130 }}
+          >
+            {WALLET_CHAINS.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.label}
+              </option>
+            ))}
+          </select>
+          <input
+            type="text"
+            placeholder="Public wallet address"
+            value={wAddr}
+            onChange={(e) => {
+              onWalletAddrChange(e.target.value);
+            }}
+            style={{ ...controlStyle, flex: 1, minWidth: 220 }}
+          />
+          <button className="btn-primary" disabled={wBusy || !wAddr.trim()} onClick={() => void addWallet()}>
+            Add
+          </button>
+        </div>
+        {wallets.length > 0 && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
+            {wallets.map((w) => (
+              <div
+                key={w.id}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.5rem',
+                  fontSize: '0.76rem',
+                  color: 'var(--text-muted)',
+                }}
+              >
+                <span style={{ textTransform: 'capitalize', width: 64 }}>{w.chain}</span>
+                <span style={{ flex: 1, fontFamily: 'monospace', color: 'var(--text-dim)' }}>
+                  {w.address.length > 18 ? `${w.address.slice(0, 8)}…${w.address.slice(-6)}` : w.address}
+                </span>
+                <button
+                  aria-label="Remove wallet"
+                  title="Remove wallet"
+                  onClick={() => void removeWallet(w.id)}
+                  style={{
+                    background: 'transparent',
+                    border: 'none',
+                    color: 'var(--text-dim)',
+                    cursor: 'pointer',
+                    fontSize: '0.95rem',
+                  }}
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+            <button
+              className="btn-primary"
+              disabled={wBusy}
+              onClick={() => void syncWallets()}
+              style={{ alignSelf: 'flex-start', marginTop: '0.2rem' }}
+            >
+              {wBusy ? 'Working…' : 'Sync now'}
+            </button>
+          </div>
+        )}
+        {wMsg && <div style={{ ...hintStyle, color: 'var(--accent)' }}>{wMsg}</div>}
+      </div>
 
       {/* ── Data sources ── */}
       <h2 style={sectionTitle}>

@@ -27,6 +27,7 @@ import type {
 } from '../core/types';
 import type { TaxSummary } from '../core/portfolio';
 import type { AutoTradeMode, PaperResult, PaperTrade, PaperPosition } from '../core/execution';
+import type { WalletChain, TrackedWallet } from '../core/market';
 
 export type {
   MajorCoin,
@@ -64,6 +65,22 @@ export interface AutoTradeState {
   mode: AutoTradeMode;
   /** When true, all automation is halted (the kill switch). */
   killed: boolean;
+}
+
+export type { WalletChain, TrackedWallet };
+
+/** Fields to add a read-only on-chain wallet to track. */
+export interface WalletAddInput {
+  chain: WalletChain;
+  address: string;
+  label?: string;
+}
+
+/** Result of syncing tracked wallets: imported lot count + per-wallet errors. */
+export interface WalletSyncResult {
+  imported: number;
+  errors: string[];
+  portfolio: PortfolioView;
 }
 
 /** The tax view: the disposals ledger + realized-P&L summary. */
@@ -278,6 +295,10 @@ export const IPC = {
   AUTOTRADE_SET_MODE: 'kokintrader:autotrade:set-mode',
   AUTOTRADE_KILL: 'kokintrader:autotrade:kill',
   AUTOTRADE_RUN: 'kokintrader:autotrade:run',
+  WALLET_LIST: 'kokintrader:wallet:list',
+  WALLET_ADD: 'kokintrader:wallet:add',
+  WALLET_REMOVE: 'kokintrader:wallet:remove',
+  WALLET_SYNC: 'kokintrader:wallet:sync',
   COINS_GET: 'kokintrader:coins:get',
   COINS_SET: 'kokintrader:coins:set',
   COINS_SEARCH: 'kokintrader:coins:search',
@@ -339,6 +360,14 @@ export interface PumpDeckAPI {
   setKillSwitch(on: boolean): Promise<AutoTradeState>;
   /** Run one paper auto-rebalance simulation; null when not armed/executable. */
   runAutoTrade(): Promise<PaperResult | null>;
+  /** The tracked read-only on-chain wallets. */
+  listWallets(): Promise<TrackedWallet[]>;
+  /** Add a wallet to track; returns the updated list. */
+  addWallet(input: WalletAddInput): Promise<TrackedWallet[]>;
+  /** Remove a tracked wallet by id; returns the updated list. */
+  removeWallet(id: string): Promise<TrackedWallet[]>;
+  /** Import native balances from all tracked wallets as lots (replaces prior). */
+  syncWallets(): Promise<WalletSyncResult>;
   /** Best earn/staking APY per token symbol (DefiLlama). */
   getYields(): Promise<Record<string, CoinYield>>;
   /** DCA backtest for a coin: $`contribUsd` every `everyNDays` over its history. */

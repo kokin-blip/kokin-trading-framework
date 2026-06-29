@@ -55,3 +55,10 @@ export {
   type CoinbaseCreds,
 } from './coinbase-auth';
 export { createCoinbaseAccountSource, type CoinbaseAccountOptions } from './coinbase-account';
+export {
+  detectChain,
+  fetchWalletBalance,
+  walletLot,
+  type WalletChain,
+  type TrackedWallet,
+} from './wallet-account';

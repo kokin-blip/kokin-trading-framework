@@ -44,8 +44,8 @@ export interface AssetRef {
 /** Cost-basis accounting method used to match disposals against open lots. */
 export type CostBasisMethod = 'fifo' | 'lifo' | 'hifo' | 'average';
 
-/** How a lot entered the book — drives trust + auto-sync. Extensible to `'onchain'`. */
-export type AcquisitionSource = 'coinbase' | 'manual';
+/** How a lot entered the book — drives trust + auto-sync. */
+export type AcquisitionSource = 'coinbase' | 'manual' | 'onchain';
 
 /**
  * One acquisition of an asset — the atom of cost basis and tax.

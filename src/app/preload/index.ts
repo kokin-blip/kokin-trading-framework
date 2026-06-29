@@ -79,6 +79,16 @@ const api: PumpDeckAPI = {
   runAutoTrade: () =>
     ipcRenderer.invoke(IPC.AUTOTRADE_RUN) as ReturnType<PumpDeckAPI['runAutoTrade']>,
 
+  listWallets: () => ipcRenderer.invoke(IPC.WALLET_LIST) as ReturnType<PumpDeckAPI['listWallets']>,
+
+  addWallet: (input) =>
+    ipcRenderer.invoke(IPC.WALLET_ADD, input) as ReturnType<PumpDeckAPI['addWallet']>,
+
+  removeWallet: (id) =>
+    ipcRenderer.invoke(IPC.WALLET_REMOVE, id) as ReturnType<PumpDeckAPI['removeWallet']>,
+
+  syncWallets: () => ipcRenderer.invoke(IPC.WALLET_SYNC) as ReturnType<PumpDeckAPI['syncWallets']>,
+
   getYields: () => ipcRenderer.invoke(IPC.YIELDS) as ReturnType<PumpDeckAPI['getYields']>,
 
   getDcaPlan: (coinId, contribUsd, everyNDays) =>

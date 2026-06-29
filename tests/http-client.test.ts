@@ -30,6 +30,35 @@ describe('HttpClient', () => {
     if (result.ok) expect(result.data).toEqual({ value: 1 });
   });
 
+  it('postJson sends a POST with a JSON body and returns the parsed result', async () => {
+    let captured: RequestInit | undefined;
+    const client = createHttpClient({
+      fetch: async (_url, init) => {
+        captured = init;
+        return makeResponse(true, 200, { result: '0x10' });
+      },
+      maxRetries: 0,
+    });
+    const result = await client.postJson!<{ result: string }>('https://rpc.example', {
+      method: 'eth_getBalance',
+    });
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.data.result).toBe('0x10');
+    expect(captured?.method).toBe('POST');
+    expect(JSON.parse(captured?.body as string)).toEqual({ method: 'eth_getBalance' });
+  });
+
+  it('postJson degrades to ok:false on a network error', async () => {
+    const client = createHttpClient({
+      fetch: async () => {
+        throw new Error('boom');
+      },
+      maxRetries: 0,
+    });
+    const result = await client.postJson!('https://rpc.example', {});
+    expect(result.ok).toBe(false);
+  });
+
   it('retries on 500 up to maxRetries times then returns ok:false', async () => {
     const fetchFn = vi.fn(async () => makeResponse(false, 500));
     const client = createHttpClient({ fetch: fetchFn, maxRetries: 2, baseDelayMs: 1 });

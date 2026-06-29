@@ -124,6 +124,10 @@ export const HELP: Record<string, HelpEntry> = {
     title: 'Coinbase connection',
     body: 'A read-only API key lets kokintrader import your real balances as holdings. It’s stored encrypted in your macOS keychain and never leaves this machine. Read-only means it can never trade or move funds.',
   },
+  wallet: {
+    title: 'On-chain wallets',
+    body: 'Paste a PUBLIC wallet address (no keys, nothing to sign) to import its native balance — BTC, ETH, or SOL — as a holding. Read-only and safe to share. There’s no cost basis on-chain, so imported lots start at $0 cost; set it manually if you want gain tracking. Tokens (ERC-20/SPL) aren’t imported yet.',
+  },
 
   // ── Auto-trade (Phase 2) ──
   autoTrade: {

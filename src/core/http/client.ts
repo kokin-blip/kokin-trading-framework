@@ -36,6 +36,11 @@ export interface HttpClientOptions {
 
 export interface HttpClient {
   getJson<T>(url: string): Promise<HttpResult<T>>;
+  /**
+   * POST a JSON body (e.g. JSON-RPC); same retry/degrade-safe behavior as getJson.
+   * Optional — not every client needs it; the standard clients always provide it.
+   */
+  postJson?<T>(url: string, body: unknown): Promise<HttpResult<T>>;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -68,18 +73,17 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     fetch: fetchImpl = fetch,
   } = options;
 
-  return {
-    async getJson<T>(url: string): Promise<HttpResult<T>> {
-      let retried = 0;
+  async function request<T>(url: string, init?: RequestInit): Promise<HttpResult<T>> {
+    let retried = 0;
 
-      for (let attempt = 0; attempt <= maxRetries; attempt++) {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), timeoutMs);
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
 
-        let response: FetchLikeResponse;
-        try {
-          response = await fetchImpl(url, { signal: controller.signal as AbortSignal | null });
-        } catch (err) {
+      let response: FetchLikeResponse;
+      try {
+        response = await fetchImpl(url, { ...init, signal: controller.signal as AbortSignal | null });
+      } catch (err) {
           clearTimeout(timer);
           const isAbort =
             err instanceof Error &&
@@ -131,6 +135,15 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
 
       // Unreachable, but satisfies TypeScript.
       return { ok: false, status: 0, reason: 'network', retried };
-    },
+  }
+
+  return {
+    getJson: <T>(url: string) => request<T>(url),
+    postJson: <T>(url: string, body: unknown) =>
+      request<T>(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      }),
   };
 }
