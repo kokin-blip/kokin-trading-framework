@@ -4,14 +4,17 @@
  * into the lot ledger as {@link TaxLot}s. Same seam as {@link createManualAccountSource};
  * the shell injects an authed HttpClient (see {@link createCoinbaseSignedFetch}).
  *
- * v1 scope: ONE lot per held currency — quantity from the balance (source of
- * truth), cost basis estimated from average buy-fill price (best-effort, 0 when
- * no buy fills are visible). True per-lot replay + sells→disposals is a follow-up.
+ * Cost basis comes from a faithful REPLAY of the trade history: each buy fill
+ * becomes a lot (real price + commission + time); each sell consumes lots via
+ * the cost-basis engine ({@link disposeLots}), leaving the true remaining lots.
+ * The replayed holdings are then reconciled to the live balances (deposits/
+ * rewards with no fills → a 0-cost lot; unseen withdrawals → scaled down).
  * Degrade-safe: a failed balances call imports nothing (never wipes existing).
  */
 
 import type { HttpClient } from '../http';
-import type { AccountSource, AssetRef, TaxLot } from '../types';
+import type { AccountSource, AssetRef, CostBasisMethod, TaxLot } from '../types';
+import { disposeLots } from '../portfolio';
 import { COINBASE_API_HOST } from './coinbase-auth';
 
 interface CbBalance {
@@ -28,6 +31,7 @@ interface CbAccountsPage {
   cursor?: string;
 }
 interface CbFill {
+  trade_id?: string;
   product_id?: string;
   price?: string;
   size?: string;
@@ -45,13 +49,112 @@ const BASE = `https://${COINBASE_API_HOST}/api/v3/brokerage`;
 export interface CoinbaseAccountOptions {
   /** An authed Coinbase REST client (a signed-fetch HttpClient). */
   http: HttpClient;
+  /** Cost-basis method for replaying sells (defaults to fifo). */
+  method?: CostBasisMethod;
   now?: () => number;
   /** Safety cap on pagination loops. */
   maxPages?: number;
 }
 
+const EPS = 1e-9;
+
+function assetFor(currency: string): AssetRef {
+  return {
+    id: currency,
+    symbol: currency,
+    name: currency,
+    coinbaseProductId: `${currency}-USD`,
+    coingeckoId: null,
+  };
+}
+
+/** A 0-cost lot for held units no fill explains (deposits / staking rewards). */
+function zeroCostLot(currency: string, quantity: number, now: number): TaxLot {
+  return {
+    id: `coinbase-${currency}`,
+    asset: assetFor(currency),
+    quantity,
+    remaining: quantity,
+    costUsd: 0,
+    acquiredAt: now,
+    source: 'coinbase',
+    externalId: `coinbase:${currency}`,
+  };
+}
+
+/**
+ * Replay the trade history into the current open lots: each buy → a lot (real
+ * price + commission + time), each sell consumes lots via {@link disposeLots}.
+ * The result is reconciled to live `balances` (currency → quantity) so the
+ * imported quantity always matches the wallet, while cost basis stays accurate
+ * where fills exist. Pure + deterministic.
+ */
+export function replayFills(
+  fills: CbFill[],
+  balances: Map<string, number>,
+  method: CostBasisMethod,
+  now: number,
+): TaxLot[] {
+  const ordered = fills
+    .map((f) => ({ f, t: f.trade_time ? Date.parse(f.trade_time) : NaN }))
+    .filter((x) => Number.isFinite(x.t))
+    .sort((a, b) => a.t - b.t);
+
+  let lots: TaxLot[] = [];
+  for (const { f, t } of ordered) {
+    const base = (f.product_id ?? '').split('-')[0];
+    if (!base) continue;
+    const price = Number(f.price);
+    const size = Number(f.size);
+    const commission = Number(f.commission) || 0;
+    if (!Number.isFinite(price) || !Number.isFinite(size) || size <= 0) continue;
+    const side = (f.side ?? '').toUpperCase();
+    if (side === 'BUY') {
+      const key = f.trade_id ?? `${base}-${t}`;
+      lots.push({
+        id: `coinbase-fill-${key}`,
+        asset: assetFor(base),
+        quantity: size,
+        remaining: size,
+        costUsd: price * size + commission,
+        acquiredAt: t,
+        source: 'coinbase',
+        externalId: `coinbase-fill:${key}`,
+      });
+    } else if (side === 'SELL') {
+      lots = disposeLots(lots, base, size, price * size - commission, method, t).updatedLots;
+    }
+  }
+
+  // Reconcile the replayed remaining lots to the live balances.
+  const byCurrency = new Map<string, TaxLot[]>();
+  for (const lot of lots) {
+    const arr = byCurrency.get(lot.asset.id) ?? [];
+    arr.push(lot);
+    byCurrency.set(lot.asset.id, arr);
+  }
+
+  const out: TaxLot[] = [];
+  for (const [currency, balance] of balances) {
+    if (balance <= EPS) continue;
+    const owned = byCurrency.get(currency) ?? [];
+    const replayed = owned.reduce((s, l) => s + l.remaining, 0);
+    if (replayed <= EPS) {
+      out.push(zeroCostLot(currency, balance, now));
+    } else if (balance > replayed + EPS) {
+      out.push(...owned, zeroCostLot(currency, balance - replayed, now));
+    } else if (balance < replayed - EPS) {
+      const scale = balance / replayed;
+      for (const l of owned) out.push({ ...l, remaining: l.remaining * scale });
+    } else {
+      out.push(...owned);
+    }
+  }
+  return out;
+}
+
 export function createCoinbaseAccountSource(opts: CoinbaseAccountOptions): AccountSource {
-  const { http, now = () => Date.now(), maxPages = 20 } = opts;
+  const { http, method = 'fifo', now = () => Date.now(), maxPages = 20 } = opts;
 
   async function fetchAccounts(): Promise<CbAccount[]> {
     const out: CbAccount[] = [];
@@ -89,51 +192,14 @@ export function createCoinbaseAccountSource(opts: CoinbaseAccountOptions): Accou
       if (accounts.length === 0) return [];
       const fills = await fetchFills();
 
-      // Aggregate BUY fills per base currency → average cost + earliest acquisition.
-      const buys = new Map<string, { spent: number; qty: number; earliest: number }>();
-      for (const f of fills) {
-        if ((f.side ?? '').toUpperCase() !== 'BUY') continue;
-        const base = (f.product_id ?? '').split('-')[0];
-        if (!base) continue;
-        const price = Number(f.price);
-        const size = Number(f.size);
-        const commission = Number(f.commission) || 0;
-        if (!Number.isFinite(price) || !Number.isFinite(size) || size <= 0) continue;
-        const t = f.trade_time ? Date.parse(f.trade_time) : NaN;
-        const e = buys.get(base) ?? { spent: 0, qty: 0, earliest: Number.isFinite(t) ? t : now() };
-        e.spent += price * size + commission;
-        e.qty += size;
-        if (Number.isFinite(t) && t < e.earliest) e.earliest = t;
-        buys.set(base, e);
-      }
-
-      const lots: TaxLot[] = [];
+      const balances = new Map<string, number>();
       for (const a of accounts) {
         const currency = a.currency;
         if (!currency || currency === 'USD') continue; // skip fiat cash
         const balance = (Number(a.available_balance?.value) || 0) + (Number(a.hold?.value) || 0);
-        if (!(balance > 0)) continue;
-        const b = buys.get(currency);
-        const avgCost = b && b.qty > 0 ? b.spent / b.qty : 0;
-        const asset: AssetRef = {
-          id: currency,
-          symbol: currency,
-          name: currency,
-          coinbaseProductId: `${currency}-USD`,
-          coingeckoId: null,
-        };
-        lots.push({
-          id: `coinbase-${currency}`,
-          asset,
-          quantity: balance,
-          remaining: balance,
-          costUsd: avgCost * balance,
-          acquiredAt: b ? b.earliest : now(),
-          source: 'coinbase',
-          externalId: `coinbase:${currency}`,
-        });
+        if (balance > 0) balances.set(currency, balance);
       }
-      return lots;
+      return replayFills(fills, balances, method, now());
     },
   };
 }

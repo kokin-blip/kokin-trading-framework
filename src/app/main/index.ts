@@ -813,7 +813,10 @@ async function syncCoinbase(): Promise<CoinbaseSyncResult> {
       const hint = probe.status === 401 ? 'invalid or non-read key?' : `HTTP ${probe.status}`;
       return { imported: 0, error: `Coinbase request failed (${hint})`, portfolio: await getPortfolioView() };
     }
-    const lots = await createCoinbaseAccountSource({ http }).syncLots();
+    const lots = await createCoinbaseAccountSource({
+      http,
+      method: currentSettings().costBasisMethod,
+    }).syncLots();
     const persist = dbRef.transaction(() => {
       deleteLotsBySource('coinbase', dbRef);
       saveTaxLots(lots, dbRef);

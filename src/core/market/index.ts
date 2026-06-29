@@ -54,7 +54,11 @@ export {
   COINBASE_API_HOST,
   type CoinbaseCreds,
 } from './coinbase-auth';
-export { createCoinbaseAccountSource, type CoinbaseAccountOptions } from './coinbase-account';
+export {
+  createCoinbaseAccountSource,
+  replayFills,
+  type CoinbaseAccountOptions,
+} from './coinbase-account';
 export {
   detectChain,
   fetchWalletBalance,
