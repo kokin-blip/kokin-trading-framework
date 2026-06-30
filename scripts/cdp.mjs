@@ -4,11 +4,11 @@
 //   node scripts/cdp.mjs text                   — dump document.body.innerText
 //   node scripts/cdp.mjs eval "<js expression>" — evaluate JS in the renderer
 //   node scripts/cdp.mjs click "<css selector>" — click the first match
-// Requires the app launched with PUMPDECK_DEBUG_PORT=9222 (see main/index.ts).
+// Requires the app launched with KOKINTRADER_DEBUG_PORT=9222 (see main/index.ts).
 import WebSocket from 'ws';
 import { writeFileSync } from 'node:fs';
 
-const PORT = process.env.PUMPDECK_DEBUG_PORT || '9222';
+const PORT = process.env.KOKINTRADER_DEBUG_PORT || '9222';
 const [, , cmd, arg] = process.argv;
 
 async function pickRendererTarget() {
@@ -18,7 +18,7 @@ async function pickRendererTarget() {
   const page = targets.find(
     (t) => t.type === 'page' && !t.url.startsWith('devtools://'),
   );
-  if (!page) throw new Error('no renderer page target found; is the app running with PUMPDECK_DEBUG_PORT?');
+  if (!page) throw new Error('no renderer page target found; is the app running with KOKINTRADER_DEBUG_PORT?');
   return page.webSocketDebuggerUrl;
 }
 

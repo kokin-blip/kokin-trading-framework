@@ -60,7 +60,7 @@ function RecordSale({
   async function submit() {
     if (!assetId || !(Number(quantity) > 0)) return;
     const disposedAt = date ? new Date(date).getTime() : undefined;
-    const res = await window.pumpdeck.recordSale({
+    const res = await window.kokintrader.recordSale({
       assetId,
       quantity: Number(quantity),
       proceedsUsd: Number(proceeds) || 0,
@@ -195,13 +195,13 @@ export function TaxPanel() {
 
   useEffect(() => {
     let alive = true;
-    void window.pumpdeck.getTaxView().then((v) => {
+    void window.kokintrader.getTaxView().then((v) => {
       if (alive) setView(v);
     });
-    void window.pumpdeck.getPortfolioView().then((p) => {
+    void window.kokintrader.getPortfolioView().then((p) => {
       if (alive) setHoldings(p.holdings);
     });
-    void window.pumpdeck.getSettings().then((s) => {
+    void window.kokintrader.getSettings().then((s) => {
       if (alive) setMethod(s.costBasisMethod);
     });
     return () => {

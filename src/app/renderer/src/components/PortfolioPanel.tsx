@@ -40,7 +40,7 @@ function AddLot({ onAdded }: { onAdded: (v: PortfolioView) => void }) {
     }
     const id = ++seq.current;
     const t = setTimeout(() => {
-      void window.pumpdeck.searchCatalog(q).then((r) => {
+      void window.kokintrader.searchCatalog(q).then((r) => {
         if (id === seq.current) setResults(r);
       });
     }, 300);
@@ -52,7 +52,7 @@ function AddLot({ onAdded }: { onAdded: (v: PortfolioView) => void }) {
   async function submit() {
     if (!picked || !(Number(quantity) > 0)) return;
     const acquiredAt = date ? new Date(date).getTime() : undefined;
-    const v = await window.pumpdeck.addLot({
+    const v = await window.kokintrader.addLot({
       asset: picked,
       quantity: Number(quantity),
       costUsd: Number(cost) || 0,
@@ -223,7 +223,7 @@ function LotList({
 
   useEffect(() => {
     let alive = true;
-    void window.pumpdeck.listAssetLots(assetId).then((l) => {
+    void window.kokintrader.listAssetLots(assetId).then((l) => {
       if (alive) setLots(l);
     });
     return () => {
@@ -264,7 +264,7 @@ function LotList({
           <button
             aria-label="Remove lot"
             onClick={() => {
-              void window.pumpdeck.removeLot(lot.id).then(onChanged);
+              void window.kokintrader.removeLot(lot.id).then(onChanged);
             }}
             style={{
               background: 'transparent',
@@ -280,7 +280,7 @@ function LotList({
       ))}
       <button
         onClick={() => {
-          void window.pumpdeck.removeAsset(assetId).then(onChanged);
+          void window.kokintrader.removeAsset(assetId).then(onChanged);
         }}
         style={{
           alignSelf: 'flex-start',
@@ -393,12 +393,12 @@ export function PortfolioPanel() {
   useEffect(() => {
     let alive = true;
     const load = () => {
-      void window.pumpdeck.getPortfolioView().then((v) => {
+      void window.kokintrader.getPortfolioView().then((v) => {
         if (alive) setP(v);
       });
     };
     load();
-    void window.pumpdeck.getYields().then((y) => {
+    void window.kokintrader.getYields().then((y) => {
       if (alive) setYields(y);
     });
     const t = setInterval(load, 30_000);

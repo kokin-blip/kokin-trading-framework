@@ -28,7 +28,7 @@ export function AutoTradeControl() {
   useEffect(() => {
     let alive = true;
     const load = () => {
-      void window.pumpdeck.getAutoTrade().then((s) => {
+      void window.kokintrader.getAutoTrade().then((s) => {
         if (alive) setState(s);
       });
     };
@@ -76,10 +76,10 @@ export function AutoTradeControl() {
   const label = killed ? 'Halted' : armed ? 'Auto · Paper' : 'Tracking only';
 
   function setMode(m: 'off' | 'paper') {
-    void window.pumpdeck.setAutoTradeMode(m).then(setState);
+    void window.kokintrader.setAutoTradeMode(m).then(setState);
   }
   function toggleKill() {
-    void window.pumpdeck.setKillSwitch(!killed).then(setState);
+    void window.kokintrader.setKillSwitch(!killed).then(setState);
   }
 
   const optionBtn: CSSProperties = {

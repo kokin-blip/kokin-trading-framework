@@ -113,7 +113,7 @@ export function CoinPicker({ onChange }: { onChange?: (tracked: CoinMeta[]) => v
   const searchSeq = useRef(0);
 
   useEffect(() => {
-    void window.pumpdeck.getCoins().then(({ catalog: cat, tracked: tr }) => {
+    void window.kokintrader.getCoins().then(({ catalog: cat, tracked: tr }) => {
       setCatalog(cat);
       setTracked(tr);
       setLoaded(true);
@@ -127,7 +127,7 @@ export function CoinPicker({ onChange }: { onChange?: (tracked: CoinMeta[]) => v
   const commit = useCallback(
     (next: CoinMeta[]) => {
       setTracked(next);
-      void window.pumpdeck.setTrackedCoins(next).then((saved) => {
+      void window.kokintrader.setTrackedCoins(next).then((saved) => {
         setTracked(saved);
         onChange?.(saved);
       });
@@ -152,7 +152,7 @@ export function CoinPicker({ onChange }: { onChange?: (tracked: CoinMeta[]) => v
     setSearching(true);
     const seq = ++searchSeq.current;
     const t = setTimeout(() => {
-      void window.pumpdeck.searchCoins(q).then((r) => {
+      void window.kokintrader.searchCoins(q).then((r) => {
         if (seq !== searchSeq.current) return;
         setResults(r);
         setSearching(false);

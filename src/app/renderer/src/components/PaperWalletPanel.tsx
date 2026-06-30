@@ -31,7 +31,7 @@ function AddCoin({ onAdded }: { onAdded: (v: PaperWalletView) => void }) {
     }
     const id = ++seq.current;
     const t = setTimeout(() => {
-      void window.pumpdeck.searchCatalog(q).then((r) => {
+      void window.kokintrader.searchCatalog(q).then((r) => {
         if (id === seq.current) setResults(r);
       });
     }, 300);
@@ -42,7 +42,7 @@ function AddCoin({ onAdded }: { onAdded: (v: PaperWalletView) => void }) {
 
   async function submit() {
     if (!picked || !(Number(quantity) > 0)) return;
-    const v = await window.pumpdeck.setPaperPosition({ asset: picked, quantity: Number(quantity) });
+    const v = await window.kokintrader.setPaperPosition({ asset: picked, quantity: Number(quantity) });
     onAdded(v);
     setQuery('');
     setPicked(null);
@@ -129,7 +129,7 @@ export function PaperWalletPanel() {
   const [ranEmpty, setRanEmpty] = useState(false);
 
   const load = useCallback(() => {
-    void window.pumpdeck.getPaperWallet().then(setWallet);
+    void window.kokintrader.getPaperWallet().then(setWallet);
   }, []);
   useEffect(() => {
     load();
@@ -141,14 +141,14 @@ export function PaperWalletPanel() {
     // setPaperPosition with quantity 0 removes it; we need the AssetRef shape.
     const pos = wallet?.positions.find((p) => p.asset.id === assetId);
     if (!pos) return;
-    const v = await window.pumpdeck.setPaperPosition({ asset: pos.asset, quantity: 0 });
+    const v = await window.kokintrader.setPaperPosition({ asset: pos.asset, quantity: 0 });
     setWallet(v);
     setBt(null);
     void symbol;
   }
 
   async function clearAll() {
-    setWallet(await window.pumpdeck.clearPaperWallet());
+    setWallet(await window.kokintrader.clearPaperWallet());
     setBt(null);
   }
 
@@ -157,7 +157,7 @@ export function PaperWalletPanel() {
     setRanEmpty(false);
     setBt(null);
     try {
-      const r = await window.pumpdeck.runPaperBacktest({ days, rebalanceEveryDays: cadence, useAllocationTargets: useTargets });
+      const r = await window.kokintrader.runPaperBacktest({ days, rebalanceEveryDays: cadence, useAllocationTargets: useTargets });
       setBt(r);
       setRanEmpty(r === null);
     } finally {

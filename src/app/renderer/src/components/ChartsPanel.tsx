@@ -79,7 +79,7 @@ export function ChartsPanel({ initialCoinId }: { initialCoinId?: string }) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    void window.pumpdeck.getCoins().then(({ catalog: cat, tracked }) => {
+    void window.kokintrader.getCoins().then(({ catalog: cat, tracked }) => {
       // Prefer the tracked set up front, then the rest of the catalog.
       const ids = new Set(tracked.map((c) => c.id));
       setCatalog([...tracked, ...cat.filter((c) => !ids.has(c.id))]);
@@ -90,7 +90,7 @@ export function ChartsPanel({ initialCoinId }: { initialCoinId?: string }) {
     let alive = true;
     setLoading(true);
     const load = () => {
-      void window.pumpdeck.getCoinCandles(coinId, timeframe).then((s) => {
+      void window.kokintrader.getCoinCandles(coinId, timeframe).then((s) => {
         if (!alive) return;
         setSeries(s);
         setLoading(false);
@@ -465,7 +465,7 @@ function DcaCard({ coinId, symbol }: { coinId: string; symbol: string }) {
     const amt = Number(contrib);
     if (!(amt > 0)) return;
     const t = setTimeout(() => {
-      void window.pumpdeck.getDcaPlan(coinId, amt, days).then((p) => {
+      void window.kokintrader.getDcaPlan(coinId, amt, days).then((p) => {
         if (!alive) return;
         setPlan(p);
         setRan(true);

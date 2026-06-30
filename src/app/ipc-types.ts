@@ -402,7 +402,7 @@ export const IPC = {
   SETTINGS_SET: 'kokintrader:settings:set',
 } as const;
 
-/** Typed API exposed on `window.pumpdeck` via the preload contextBridge. */
+/** Typed API exposed on `window.kokintrader` via the preload contextBridge. */
 export interface PumpDeckAPI {
   /** Blue-chip market ticker (BTC/ETH/SOL/…). Empty when the source is unreachable. */
   getMarketPrices(): Promise<MajorCoin[]>;
@@ -513,6 +513,6 @@ export interface PumpDeckAPI {
 // Augment the global Window type so the renderer gets full type safety.
 declare global {
   interface Window {
-    pumpdeck: PumpDeckAPI;
+    kokintrader: PumpDeckAPI;
   }
 }

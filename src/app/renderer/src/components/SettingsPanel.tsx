@@ -184,10 +184,10 @@ export function SettingsPanel() {
   }
 
   useEffect(() => {
-    void window.pumpdeck.getSettings().then(setSettings);
-    void window.pumpdeck.getCoinbaseStatus().then(setCb);
-    void window.pumpdeck.listWallets().then(setWallets);
-    void window.pumpdeck.getAdvisorStatus().then(setAdv);
+    void window.kokintrader.getSettings().then(setSettings);
+    void window.kokintrader.getCoinbaseStatus().then(setCb);
+    void window.kokintrader.listWallets().then(setWallets);
+    void window.kokintrader.getAdvisorStatus().then(setAdv);
     void listVoices().then((all) => {
       ensureDefaultVoice(all);
       setVPrefs(getVoicePrefs());
@@ -202,7 +202,7 @@ export function SettingsPanel() {
     if (!advKey.trim()) return;
     setAdvBusy(true);
     setAdvMsg(null);
-    const s = await window.pumpdeck.connectAdvisor(advKey);
+    const s = await window.kokintrader.connectAdvisor(advKey);
     setAdv(s);
     setAdvKey('');
     setAdvMsg(s.aiConnected ? 'AI connected — ask the advisor anything.' : 'Could not save the key.');
@@ -210,7 +210,7 @@ export function SettingsPanel() {
   }
   async function disconnectAdvisor() {
     setAdvBusy(true);
-    setAdv(await window.pumpdeck.disconnectAdvisor());
+    setAdv(await window.kokintrader.disconnectAdvisor());
     setAdvMsg('Disconnected — the advisor still works with scripted help.');
     setAdvBusy(false);
   }
@@ -224,18 +224,18 @@ export function SettingsPanel() {
     if (!wAddr.trim()) return;
     setWBusy(true);
     setWMsg(null);
-    const list = await window.pumpdeck.addWallet({ chain: wChain, address: wAddr.trim() });
+    const list = await window.kokintrader.addWallet({ chain: wChain, address: wAddr.trim() });
     setWallets(list);
     setWAddr('');
     setWBusy(false);
   }
   async function removeWallet(id: string) {
-    setWallets(await window.pumpdeck.removeWallet(id));
+    setWallets(await window.kokintrader.removeWallet(id));
   }
   async function syncWallets() {
     setWBusy(true);
     setWMsg('Syncing…');
-    const r = await window.pumpdeck.syncWallets();
+    const r = await window.kokintrader.syncWallets();
     setWMsg(
       `Imported ${r.imported} holding${r.imported === 1 ? '' : 's'}` +
         (r.errors.length ? ` · ${r.errors.length} error${r.errors.length === 1 ? '' : 's'}: ${r.errors.join('; ')}` : ' from your wallets.'),
@@ -244,14 +244,14 @@ export function SettingsPanel() {
   }
 
   function update(patch: Partial<UserSettings>) {
-    void window.pumpdeck.setSettings(patch).then(setSettings);
+    void window.kokintrader.setSettings(patch).then(setSettings);
   }
 
   async function connectCb() {
     if (!cbKey.trim() || !cbSecret.trim()) return;
     setCbBusy(true);
     setCbMsg(null);
-    const s = await window.pumpdeck.connectCoinbase({ key: cbKey, secret: cbSecret });
+    const s = await window.kokintrader.connectCoinbase({ key: cbKey, secret: cbSecret });
     setCb(s);
     setCbKey('');
     setCbSecret('');
@@ -262,7 +262,7 @@ export function SettingsPanel() {
   async function syncCb() {
     setCbBusy(true);
     setCbMsg('Syncing…');
-    const r = await window.pumpdeck.syncCoinbase();
+    const r = await window.kokintrader.syncCoinbase();
     setCbMsg(
       r.error
         ? `Sync failed: ${r.error}`
@@ -273,7 +273,7 @@ export function SettingsPanel() {
 
   async function disconnectCb() {
     setCbBusy(true);
-    const r = await window.pumpdeck.disconnectCoinbase();
+    const r = await window.kokintrader.disconnectCoinbase();
     setCb(r.status);
     setCbMsg('Disconnected — Coinbase-synced holdings removed (manual lots kept).');
     setCbBusy(false);
@@ -536,7 +536,7 @@ export function SettingsPanel() {
               <input
                 defaultValue={adv.model}
                 onBlur={(e) => {
-                  void window.pumpdeck.setAdvisorModel(e.target.value).then(setAdv);
+                  void window.kokintrader.setAdvisorModel(e.target.value).then(setAdv);
                 }}
                 style={{ ...controlStyle, width: 170 }}
               />

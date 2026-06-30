@@ -17,11 +17,11 @@ export function PaperAutoCard() {
   useEffect(() => {
     let alive = true;
     const tick = () => {
-      void window.pumpdeck.getAutoTrade().then((s) => {
+      void window.kokintrader.getAutoTrade().then((s) => {
         if (!alive) return;
         setState(s);
         if (s.mode === 'paper' && !s.killed) {
-          void window.pumpdeck.runAutoTrade().then((r) => {
+          void window.kokintrader.runAutoTrade().then((r) => {
             if (alive) setResult(r);
           });
         } else {

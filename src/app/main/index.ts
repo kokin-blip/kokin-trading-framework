@@ -1560,9 +1560,9 @@ function registerIpc(): void {
 // ---------------------------------------------------------------------------
 
 // Opt-in remote debugging for the CDP verify loop (scripts/cdp.mjs). Inert
-// unless PUMPDECK_DEBUG_PORT is set; lets us screenshot the renderer without
+// unless KOKINTRADER_DEBUG_PORT is set; lets us screenshot the renderer without
 // macOS Screen Recording permission. Must be set before the app is ready.
-const debugPort = process.env['PUMPDECK_DEBUG_PORT'];
+const debugPort = process.env['KOKINTRADER_DEBUG_PORT'];
 if (debugPort) app.commandLine.appendSwitch('remote-debugging-port', debugPort);
 
 void app.whenReady().then(async () => {

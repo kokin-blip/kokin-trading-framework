@@ -77,7 +77,7 @@ export function Advisor({ tab, onNavigate }: { tab: string; onNavigate: (tab: Ta
     // Warm the TTS cache for the tour lines so Iznob narrates without the
     // first-call network delay.
     void prefetchSpeech(TOUR_STEPS.map((s) => s.text));
-    void window.pumpdeck.getAdvisorStatus().then((s) => {
+    void window.kokintrader.getAdvisorStatus().then((s) => {
       if (!s.seenWelcome) {
         setAskingName(true);
         setOpen(true);
@@ -128,7 +128,7 @@ export function Advisor({ tab, onNavigate }: { tab: string; onNavigate: (tab: Ta
   }, [msgs, busy]);
 
   function finishOnboarding() {
-    void window.pumpdeck.markAdvisorWelcomeSeen();
+    void window.kokintrader.markAdvisorWelcomeSeen();
   }
   function endTour() {
     cancel();
@@ -183,7 +183,7 @@ export function Advisor({ tab, onNavigate }: { tab: string; onNavigate: (tab: Ta
     setBusy(true);
     let answer: string | null;
     try {
-      answer = await window.pumpdeck.askAdvisor({ question: q, history, userName: localStorage.getItem(NAME_KEY) ?? '' });
+      answer = await window.kokintrader.askAdvisor({ question: q, history, userName: localStorage.getItem(NAME_KEY) ?? '' });
     } catch {
       answer = null;
     }

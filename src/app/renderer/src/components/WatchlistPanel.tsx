@@ -33,7 +33,7 @@ export function WatchlistPanel() {
   const [adding, setAdding] = useState(false);
 
   const load = useCallback(() => {
-    void window.pumpdeck.getWatchlist().then(setView);
+    void window.kokintrader.getWatchlist().then(setView);
   }, []);
   useEffect(() => {
     load();
@@ -45,7 +45,7 @@ export function WatchlistPanel() {
     if (!address.trim()) return;
     setAdding(true);
     try {
-      const v = await window.pumpdeck.addWatchEntry({
+      const v = await window.kokintrader.addWatchEntry({
         label: label.trim(),
         address: address.trim(),
         category,
@@ -61,7 +61,7 @@ export function WatchlistPanel() {
   }
 
   async function remove(id: string) {
-    setView(await window.pumpdeck.removeWatchEntry(id));
+    setView(await window.kokintrader.removeWatchEntry(id));
   }
 
   const entries = view?.entries ?? [];

@@ -36,7 +36,7 @@ export function MarketsPanel({ onOpenChart }: { onOpenChart: (coinId: string) =>
   const [tracked, setTracked] = useState<Set<string>>(new Set());
 
   const refreshTracked = useCallback(() => {
-    void window.pumpdeck
+    void window.kokintrader
       .getCoins()
       .then(({ tracked: t }) => setTracked(new Set(t.map((c) => c.id))));
   }, []);
@@ -44,14 +44,14 @@ export function MarketsPanel({ onOpenChart }: { onOpenChart: (coinId: string) =>
   useEffect(() => {
     let alive = true;
     const load = () => {
-      void window.pumpdeck.getMarkets().then((r) => {
+      void window.kokintrader.getMarkets().then((r) => {
         if (!alive) return;
         setRows(r);
         setLoaded(true);
       });
     };
     load();
-    void window.pumpdeck.getTrending().then((t) => {
+    void window.kokintrader.getTrending().then((t) => {
       if (alive) setTrending(t);
     });
     refreshTracked();
@@ -76,10 +76,10 @@ export function MarketsPanel({ onOpenChart }: { onOpenChart: (coinId: string) =>
   }, [rows, lens]);
 
   async function track(coin: MarketCoin) {
-    const { tracked: cur } = await window.pumpdeck.getCoins();
+    const { tracked: cur } = await window.kokintrader.getCoins();
     if (cur.some((c) => c.id === coin.id)) return;
     const meta: CoinMeta = { id: coin.id, symbol: coin.symbol, name: coin.name, kind: 'custom' };
-    await window.pumpdeck.setTrackedCoins([...cur, meta]);
+    await window.kokintrader.setTrackedCoins([...cur, meta]);
     refreshTracked();
   }
 

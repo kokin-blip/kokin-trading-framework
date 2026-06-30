@@ -55,7 +55,7 @@ function TargetsEditor({
   }
 
   async function suggest() {
-    const s = await window.pumpdeck.getSuggestedTargets();
+    const s = await window.kokintrader.getSuggestedTargets();
     const byId = new Map(s.targets.map((t) => [t.assetId, t.weight]));
     setDraft(
       Object.fromEntries(
@@ -74,7 +74,7 @@ function TargetsEditor({
     const targets = Object.entries(draft)
       .map(([assetId, v]) => ({ assetId, weight: (Number(v) || 0) / 100 }))
       .filter((t) => t.weight > 0);
-    const v = await window.pumpdeck.saveAllocationTargets(targets);
+    const v = await window.kokintrader.saveAllocationTargets(targets);
     setSaving(false);
     onSaved(v);
   }
@@ -314,7 +314,7 @@ export function AllocationPanel({ onGoToPortfolio }: { onGoToPortfolio: () => vo
   useEffect(() => {
     let alive = true;
     const load = () => {
-      void window.pumpdeck.getAllocationView().then((v) => {
+      void window.kokintrader.getAllocationView().then((v) => {
         if (alive) setView(v);
       });
     };

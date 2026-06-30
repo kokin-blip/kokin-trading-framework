@@ -165,4 +165,4 @@ const api: PumpDeckAPI = {
     ipcRenderer.invoke(IPC.SETTINGS_SET, patch) as ReturnType<PumpDeckAPI['setSettings']>,
 };
 
-contextBridge.exposeInMainWorld('pumpdeck', api);
+contextBridge.exposeInMainWorld('kokintrader', api);
