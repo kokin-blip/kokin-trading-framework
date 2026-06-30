@@ -925,7 +925,10 @@ async function syncWallets(): Promise<WalletSyncResult> {
 
 // ---------------------------------------------------------------------------
 // Advisor (onboarding + Q&A). AI via optional Gemini key; scripted fallback
-// lives in the renderer. Portfolio data is never sent to the AI.
+// lives in the renderer. The user's PORTFOLIO is never sent to the AI — only a
+// public LIVE MARKET DATA snapshot (Fear & Greed, the app's long-term action
+// signals, top 24h movers) so Iznob's directional guidance is grounded in the
+// same feeds the app shows, not the model's stale memory.
 // ---------------------------------------------------------------------------
 
 const ADVISOR_MODEL_KEY = 'advisor_model';
@@ -977,6 +980,53 @@ async function synthSpeech(input: SynthSpeechInput) {
   return synthesizeSpeech(geminiHttp, { apiKey: key, voice, text });
 }
 
+/**
+ * A compact, live market snapshot fed to the advisor so its directional guidance
+ * is grounded in the app's own feeds, not the model's training memory. Pulls only
+ * cheap/cached sources — Fear & Greed, the markets board, and the long-term cache
+ * if already warm — so a question never blocks on a cold long-term fetch. Returns
+ * '' when nothing is available (Iznob then says he has no live read).
+ */
+async function buildMarketContext(): Promise<string> {
+  const lines: string[] = [];
+
+  const fg = await getFearGreed();
+  if (fg) lines.push(`Fear & Greed: ${fg.value}/100 (${fg.classification}).`);
+
+  // The app's own long-term read on majors — action + rationale + RSI/trend.
+  // Use the existing cache only; never force a slow cold computation here.
+  const signals = longTermCache?.signals ?? [];
+  if (signals.length > 0) {
+    lines.push("Long-term signals (the app's own read on majors):");
+    for (const s of signals.slice(0, 12)) {
+      const bits = [
+        s.priceUsd != null ? `$${s.priceUsd.toLocaleString('en-US', { maximumFractionDigits: 2 })}` : null,
+        s.change24hPct != null ? `${s.change24hPct >= 0 ? '+' : ''}${s.change24hPct.toFixed(1)}% 24h` : null,
+        s.rsi != null ? `RSI ${Math.round(s.rsi)}` : null,
+        s.pctFromTrend != null ? `${s.pctFromTrend >= 0 ? '+' : ''}${s.pctFromTrend.toFixed(0)}% vs 200d` : null,
+      ].filter(Boolean);
+      lines.push(`- ${s.symbol}: ${s.action.toUpperCase()} — ${s.rationale}${bits.length ? ` (${bits.join(', ')})` : ''}`);
+    }
+  }
+
+  // Biggest 24h movers from the markets board (single cached fetch).
+  const markets = await getMarkets();
+  const movers = markets
+    .filter((m) => m.change24hPct != null)
+    .sort((a, b) => Math.abs(b.change24hPct!) - Math.abs(a.change24hPct!))
+    .slice(0, 6);
+  if (movers.length > 0) {
+    lines.push(
+      'Biggest 24h movers: ' +
+        movers.map((m) => `${m.symbol} ${m.change24hPct! >= 0 ? '+' : ''}${m.change24hPct!.toFixed(1)}%`).join(', ') +
+        '.',
+    );
+  }
+
+  if (lines.length === 0) return '';
+  return `LIVE MARKET DATA (as of now, from the app's feeds — base any market guidance on THIS, not memory):\n${lines.join('\n')}`;
+}
+
 /** Ask the AI advisor; null when no key/failure → the renderer uses scripted help. */
 async function askAdvisor(input: AdvisorAskInput): Promise<string | null> {
   const key = await advisorKey();
@@ -989,11 +1039,18 @@ async function askAdvisor(input: AdvisorAskInput): Promise<string | null> {
     )
     .slice(-10);
   const name = typeof input.userName === 'string' ? input.userName.trim().slice(0, 40) : '';
+  const market = await buildMarketContext().catch(() => '');
+  const extra = [
+    name ? `The user's name is ${name}; address them by it occasionally and warmly.` : '',
+    market,
+  ]
+    .filter(Boolean)
+    .join('\n\n');
   return askGemini(geminiHttp, {
     apiKey: key,
     model: advisorModel(),
     history: [...prior, { role: 'user', text: question }],
-    ...(name ? { extraSystem: `The user's name is ${name}; address them by it occasionally and warmly.` } : {}),
+    ...(extra ? { extraSystem: extra } : {}),
   });
 }
 
