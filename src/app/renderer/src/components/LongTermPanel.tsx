@@ -109,9 +109,17 @@ function SignalCard({ s }: { s: LongTermSignal }) {
             {s.name}
           </span>
         </div>
+        {/* A read-only signal chip, not a control. The leading dot + "signal"
+            caption + default cursor make clear it's the model's recommendation,
+            not a button you press to act. */}
         <span
+          title="The model's read on this coin — decision support, not a button. Acting is up to you."
           style={{
             flexShrink: 0,
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '0.35rem',
+            cursor: 'default',
             fontSize: '0.66rem',
             fontWeight: 700,
             letterSpacing: '0.05em',
@@ -123,6 +131,10 @@ function SignalCard({ s }: { s: LongTermSignal }) {
             padding: '0.2rem 0.5rem',
           }}
         >
+          <span
+            style={{ width: 6, height: 6, borderRadius: '50%', background: meta.color, flexShrink: 0 }}
+          />
+          <span style={{ opacity: 0.65, fontWeight: 600 }}>signal</span>
           {meta.label}
         </span>
       </div>
