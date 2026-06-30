@@ -9,6 +9,8 @@ export const IZNOB_ANIMS = {
   point: { frames: 3, fps: 8, loop: false, fw: 124, fh: 111 },
   wave: { frames: 5, fps: 10, loop: false, fw: 154, fh: 112 },
   mouthflap: { frames: 2, fps: 6, loop: true, fw: 78, fh: 112 },
+  flourish: { frames: 6, fps: 10, loop: false, fw: 123, fh: 125 },
+  ponder: { frames: 6, fps: 6, loop: true, fw: 77, fh: 111 },
 } as const;
 
 export type IznobAnim = keyof typeof IZNOB_ANIMS;

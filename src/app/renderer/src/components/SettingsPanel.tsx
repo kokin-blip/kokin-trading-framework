@@ -19,9 +19,12 @@ import {
   setEngine,
   getAiVoice,
   setAiVoice,
+  getGuideStyle,
+  setGuideStyle,
   AI_VOICES,
   type VoicePrefs,
   type VoiceEngine,
+  type GuideStyle,
 } from '../voice';
 
 /** A small curated set (Daniel first); we show whichever exist on this Mac. */
@@ -157,6 +160,7 @@ export function SettingsPanel() {
   const [aiVoice, setAiVoiceState] = useState(() => getAiVoice());
   const [iznobName, setIznobName] = useState(() => localStorage.getItem('iznob_user_name') ?? '');
   const [iznobMode, setIznobMode] = useState(() => (localStorage.getItem('iznob_mode') === 'chat' ? 'chat' : 'buddy'));
+  const [guideStyle, setGuideStyleState] = useState<GuideStyle>(() => getGuideStyle());
 
   function saveIznobName(v: string) {
     setIznobName(v);
@@ -166,6 +170,11 @@ export function SettingsPanel() {
   function saveIznobMode(v: string) {
     setIznobMode(v);
     localStorage.setItem('iznob_mode', v);
+    window.dispatchEvent(new Event('iznob:prefs'));
+  }
+  function saveGuideStyle(v: GuideStyle) {
+    setGuideStyleState(v);
+    setGuideStyle(v);
     window.dispatchEvent(new Event('iznob:prefs'));
   }
 
@@ -682,6 +691,22 @@ export function SettingsPanel() {
         >
           <option value="buddy">Buddy</option>
           <option value="chat">Chat bubble</option>
+        </select>
+      </Row>
+      <Row>
+        <div>
+          <div style={labelStyle}>How Iznob guides</div>
+          <div style={hintStyle}>Walk = he roams the app and points things out; Bubble = a tidy pop-out card.</div>
+        </div>
+        <select
+          value={guideStyle}
+          onChange={(e) => {
+            saveGuideStyle(e.target.value as GuideStyle);
+          }}
+          style={controlStyle}
+        >
+          <option value="walk">Walk around</option>
+          <option value="bubble">Stay in a bubble</option>
         </select>
       </Row>
       <Row>

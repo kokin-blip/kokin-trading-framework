@@ -30,6 +30,16 @@ export function setAiVoice(v: string): void {
   localStorage.setItem(K_AIVOICE, v);
 }
 
+/** How Iznob presents himself: roaming the window, or a tidy chat bubble/modal. */
+export type GuideStyle = 'walk' | 'bubble';
+const K_GUIDE = 'iznob_guide_style';
+export function getGuideStyle(): GuideStyle {
+  return localStorage.getItem(K_GUIDE) === 'bubble' ? 'bubble' : 'walk';
+}
+export function setGuideStyle(s: GuideStyle): void {
+  localStorage.setItem(K_GUIDE, s);
+}
+
 export const DEFAULT_RATE = 1.05;
 export const DEFAULT_PITCH = 1.4;
 
@@ -115,6 +125,63 @@ export function speakOnce(text: string, force = false): void {
 }
 
 // ── AI-voice playback (Gemini PCM via Web Audio) ─────────────────────────────
+
+interface TtsAudio {
+  dataBase64: string;
+  sampleRate: number;
+}
+
+/**
+ * Synthesized-audio cache, keyed by `voice::text`. Gemini TTS is a network
+ * round-trip (the perceptible delay before Iznob talks); caching makes repeated
+ * lines instant and lets us pre-warm the scripted ones. Module-level so it
+ * survives component remounts; small + bounded (a handful of short phrases).
+ */
+const ttsCache = new Map<string, TtsAudio>();
+/** In-flight synths, so a prewarm and an on-demand speak of the same line share
+ *  one request instead of double-hitting (and rate-limiting) the API. */
+const ttsInflight = new Map<string, Promise<TtsAudio | null>>();
+const ttsKey = (voice: string, text: string): string => `${voice}::${text}`;
+
+/** Fetch (or reuse cached / in-flight) Gemini audio for a line. null → fall back. */
+async function fetchTts(text: string, voice: string): Promise<TtsAudio | null> {
+  const key = ttsKey(voice, text);
+  const hit = ttsCache.get(key);
+  if (hit) return hit;
+  const pending = ttsInflight.get(key);
+  if (pending) return pending;
+  const p = window.pumpdeck
+    .synthesizeSpeech({ text, voice })
+    .then((audio) => {
+      if (audio) ttsCache.set(key, audio);
+      return audio;
+    })
+    .finally(() => ttsInflight.delete(key));
+  ttsInflight.set(key, p);
+  return p;
+}
+
+/**
+ * Warm the cache for the tour lines so they play with no delay. Starts a beat
+ * late (so an immediately-started tour grabs the voice first) and stays gentle
+ * on the free TTS quota; errors are swallowed (the line just stays uncached).
+ * No-op unless the AI engine is on and the user isn't muted.
+ */
+export async function prefetchSpeech(texts: string[]): Promise<void> {
+  if (getEngine() !== 'ai' || isMuted()) return;
+  await new Promise((r) => setTimeout(r, 2500));
+  const voice = getAiVoice();
+  for (const t of texts) {
+    if (getEngine() !== 'ai' || isMuted()) return; // bail if prefs changed mid-warm
+    if (!t.trim() || ttsCache.has(ttsKey(voice, t))) continue;
+    try {
+      await fetchTts(t, voice);
+    } catch {
+      /* leave uncached; live synth will retry on demand */
+    }
+    await new Promise((r) => setTimeout(r, 1200));
+  }
+}
 
 let _ctx: AudioContext | null = null;
 function audioCtx(): AudioContext {
@@ -221,8 +288,7 @@ export function useSpeech() {
     cancel();
     const gen = genRef.current;
     if (getEngine() === 'ai') {
-      void window.pumpdeck
-        .synthesizeSpeech({ text, voice: getAiVoice() })
+      void fetchTts(text, getAiVoice())
         .then((audio) => {
           if (gen !== genRef.current) return; // superseded/cancelled
           if (!audio) return speakSystem(text); // fall back

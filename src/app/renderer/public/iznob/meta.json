@@ -41,6 +41,20 @@
       "loop": true,
       "frameWidth": 78,
       "frameHeight": 112
+    },
+    "flourish": {
+      "frames": 6,
+      "fps": 10,
+      "loop": false,
+      "frameWidth": 123,
+      "frameHeight": 125
+    },
+    "ponder": {
+      "frames": 6,
+      "fps": 6,
+      "loop": true,
+      "frameWidth": 77,
+      "frameHeight": 111
     }
   }
 }

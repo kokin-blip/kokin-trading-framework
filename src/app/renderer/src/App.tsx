@@ -235,6 +235,7 @@ export function App() {
             return (
               <button
                 key={t.id}
+                data-tour-tab={t.id}
                 onClick={() => {
                   switchTab(t.id);
                 }}
@@ -291,6 +292,7 @@ export function App() {
         >
           <AutoTradeControl />
           <button
+            data-tour-tab="settings"
             onClick={() => {
               switchTab('settings');
             }}

@@ -24,6 +24,8 @@ ANIMS = {
     'point': {'frames': [139, 140, 141],               'fps': 8,  'loop': False},  # raise + present (tour)
     'wave':  {'frames': [29, 30, 31, 32, 33],          'fps': 10, 'loop': False},  # arms-spread celebrate
     'mouthflap': {'frames': [19, 20],                  'fps': 6,  'loop': True},   # closed/open (lip-flap; externally driven)
+    'flourish': {'frames': [621, 622, 623, 624, 625, 626], 'fps': 10, 'loop': False},  # smoke-puff "ta-da" -> thumbs-up -> idle
+    'ponder':   {'frames': [74, 75, 76, 77, 78, 79],        'fps': 6,  'loop': True},   # hands clasped at chest, attentive
 }
 GREEN_H = 95   # ~135 deg on PIL's 0-255 hue scale
 KEY_TOL = 70   # chroma-key tolerance (sum of abs channel diffs to corner)
