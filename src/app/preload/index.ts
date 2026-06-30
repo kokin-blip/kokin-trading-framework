@@ -79,6 +79,22 @@ const api: PumpDeckAPI = {
   runAutoTrade: () =>
     ipcRenderer.invoke(IPC.AUTOTRADE_RUN) as ReturnType<PumpDeckAPI['runAutoTrade']>,
 
+  getPaperWallet: () =>
+    ipcRenderer.invoke(IPC.PAPER_WALLET_GET) as ReturnType<PumpDeckAPI['getPaperWallet']>,
+
+  setPaperPosition: (input) =>
+    ipcRenderer.invoke(IPC.PAPER_WALLET_SET, input) as ReturnType<
+      PumpDeckAPI['setPaperPosition']
+    >,
+
+  clearPaperWallet: () =>
+    ipcRenderer.invoke(IPC.PAPER_WALLET_CLEAR) as ReturnType<PumpDeckAPI['clearPaperWallet']>,
+
+  runPaperBacktest: (input) =>
+    ipcRenderer.invoke(IPC.PAPER_WALLET_BACKTEST, input) as ReturnType<
+      PumpDeckAPI['runPaperBacktest']
+    >,
+
   listWallets: () => ipcRenderer.invoke(IPC.WALLET_LIST) as ReturnType<PumpDeckAPI['listWallets']>,
 
   addWallet: (input) =>

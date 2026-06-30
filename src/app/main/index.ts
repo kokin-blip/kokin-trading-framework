@@ -25,7 +25,10 @@ import {
   canExecute,
   planAutoRebalance,
   simulateRebalance,
+  valuePositions,
+  backtestPaperWallet,
   type AutoTradeMode,
+  type PaperWalletPosition,
 } from '../../core/execution';
 import {
   holdingsFromLots,
@@ -114,6 +117,10 @@ import {
   type CoinbaseDisconnectResult,
   type AutoTradeState,
   type PaperResult,
+  type PaperWalletView,
+  type PaperPositionInput,
+  type PaperBacktestInput,
+  type PaperBacktest,
   type WalletAddInput,
   type WalletSyncResult,
   type AdvisorStatus,
@@ -769,6 +776,118 @@ async function runAutoTrade(): Promise<PaperResult | null> {
 }
 
 // ---------------------------------------------------------------------------
+// Paper wallet — a persistent pretend bag of coins, valued live, that the user
+// can backtest against real history (rebalanced vs buy-and-hold). Fully a sim;
+// stored in app_settings, never touches the real lot ledger.
+// ---------------------------------------------------------------------------
+
+const PAPER_WALLET_KEY = 'paper_wallet';
+
+interface StoredPaperPosition {
+  asset: AssetRef;
+  quantity: number;
+}
+
+function listPaperPositions(): StoredPaperPosition[] {
+  if (!db) return [];
+  const raw = getSetting(PAPER_WALLET_KEY, db);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.flatMap((p) => {
+      const asset = sanitizeAssetRef((p as { asset?: unknown })?.asset);
+      const quantity = Number((p as { quantity?: unknown })?.quantity);
+      return asset && Number.isFinite(quantity) && quantity > 0 ? [{ asset, quantity }] : [];
+    });
+  } catch {
+    return [];
+  }
+}
+
+function savePaperPositions(positions: StoredPaperPosition[]): void {
+  if (db) setSetting(PAPER_WALLET_KEY, JSON.stringify(positions), db);
+}
+
+/** A CoinMeta for price/closes lookups, derived from a stored AssetRef. */
+function paperCoinMeta(asset: AssetRef): CoinMeta {
+  return asset.coingeckoId
+    ? { id: asset.coingeckoId, symbol: asset.symbol, name: asset.name, kind: 'major' }
+    : { id: asset.id, symbol: asset.symbol, name: asset.name, kind: 'custom' };
+}
+
+async function getPaperWallet(): Promise<PaperWalletView> {
+  const stored = listPaperPositions();
+  const assets = stored.map((p) => p.asset);
+  const prices = await priceAssets(assets);
+  const valued = valuePositions(
+    stored.map((p) => ({ assetId: p.asset.id, symbol: p.asset.symbol, quantity: p.quantity })),
+    prices,
+  );
+  const byId = new Map(stored.map((p) => [p.asset.id, p.asset]));
+  return {
+    positions: valued.positions.map((v) => ({
+      asset: byId.get(v.assetId) ?? { id: v.assetId, symbol: v.symbol, name: v.symbol, coinbaseProductId: null, coingeckoId: null },
+      quantity: v.quantity,
+      priceUsd: v.priceUsd,
+      valueUsd: v.valueUsd,
+    })),
+    totalUsd: valued.totalUsd,
+    unpriced: valued.unpriced,
+    asOf: Date.now(),
+  };
+}
+
+/** Add/update a pretend position; quantity ≤ 0 removes it. Returns the view. */
+async function setPaperPosition(input: PaperPositionInput): Promise<PaperWalletView> {
+  const asset = input ? sanitizeAssetRef(input.asset) : null;
+  const quantity = Number(input?.quantity);
+  if (asset && Number.isFinite(quantity)) {
+    const rest = listPaperPositions().filter((p) => p.asset.id !== asset.id);
+    if (quantity > 0) rest.push({ asset, quantity });
+    savePaperPositions(rest);
+  }
+  return getPaperWallet();
+}
+
+async function clearPaperWallet(): Promise<PaperWalletView> {
+  savePaperPositions([]);
+  return getPaperWallet();
+}
+
+/** Backtest the pretend wallet against real daily closes; null when too little history. */
+async function runPaperBacktest(input: PaperBacktestInput): Promise<PaperBacktest | null> {
+  const stored = listPaperPositions();
+  if (stored.length === 0) return null;
+  const days = Math.max(2, Math.min(365, Math.floor(Number(input?.days) || 90)));
+  const cadence = Math.max(1, Math.min(days, Math.floor(Number(input?.rebalanceEveryDays) || 7)));
+
+  // Fetch each asset's daily closes (cached; cold fetches spaced to dodge 429s),
+  // trimmed to the requested window.
+  const closesById: Record<string, number[]> = {};
+  for (let i = 0; i < stored.length; i++) {
+    const coin = paperCoinMeta(stored[i]!.asset);
+    if (i > 0) await sleep(LONG_TERM_FETCH_GAP_MS);
+    const closes = await getClosesCached(coin);
+    if (closes.length > 0) closesById[stored[i]!.asset.id] = closes.slice(-days);
+  }
+
+  const positions: PaperWalletPosition[] = stored.map((p) => ({
+    assetId: p.asset.id,
+    symbol: p.asset.symbol,
+    quantity: p.quantity,
+  }));
+  const band = currentSettings().rebalanceBandPct;
+  const stored2 = db ? getAllocationPolicy(db) : { targets: [], rebalanceBandPct: band };
+  const targets = input?.useAllocationTargets ? stored2.targets : undefined;
+  return backtestPaperWallet(positions, closesById, {
+    rebalanceEveryDays: cadence,
+    now: Date.now(),
+    ...(targets && targets.length > 0 ? { targets } : {}),
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Coinbase import (read-only API key → holdings as lots). Optional, fail-safe.
 // ---------------------------------------------------------------------------
 
@@ -1313,6 +1432,10 @@ function registerIpc(): void {
   ipcMain.handle(IPC.AUTOTRADE_SET_MODE, (_event, mode: AutoTradeMode) => setAutoTradeMode(mode));
   ipcMain.handle(IPC.AUTOTRADE_KILL, (_event, on: boolean) => setKillSwitch(on));
   ipcMain.handle(IPC.AUTOTRADE_RUN, () => runAutoTrade());
+  ipcMain.handle(IPC.PAPER_WALLET_GET, () => getPaperWallet());
+  ipcMain.handle(IPC.PAPER_WALLET_SET, (_event, input: PaperPositionInput) => setPaperPosition(input));
+  ipcMain.handle(IPC.PAPER_WALLET_CLEAR, () => clearPaperWallet());
+  ipcMain.handle(IPC.PAPER_WALLET_BACKTEST, (_event, input: PaperBacktestInput) => runPaperBacktest(input));
   ipcMain.handle(IPC.WALLET_LIST, (): TrackedWallet[] => listWallets());
   ipcMain.handle(IPC.WALLET_ADD, (_event, input: WalletAddInput) => addWallet(input));
   ipcMain.handle(IPC.WALLET_REMOVE, (_event, id: string) => removeWallet(id));

@@ -26,7 +26,14 @@ import type {
   RebalanceTrade,
 } from '../core/types';
 import type { TaxSummary } from '../core/portfolio';
-import type { AutoTradeMode, PaperResult, PaperTrade, PaperPosition } from '../core/execution';
+import type {
+  AutoTradeMode,
+  PaperResult,
+  PaperTrade,
+  PaperPosition,
+  PaperBacktest,
+  PaperBacktestPoint,
+} from '../core/execution';
 import type { WalletChain, TrackedWallet } from '../core/market';
 import type { AdvisorTurn, TtsAudio } from '../core/advisor';
 
@@ -59,6 +66,8 @@ export type {
   PaperResult,
   PaperTrade,
   PaperPosition,
+  PaperBacktest,
+  PaperBacktestPoint,
 };
 
 /** The auto-trade activation state. `off` = tracking only (default). */
@@ -66,6 +75,39 @@ export interface AutoTradeState {
   mode: AutoTradeMode;
   /** When true, all automation is halted (the kill switch). */
   killed: boolean;
+}
+
+/** One pretend-wallet holding, valued live. */
+export interface PaperWalletPositionView {
+  asset: AssetRef;
+  quantity: number;
+  priceUsd: number | null;
+  valueUsd: number | null;
+}
+
+/** The pretend wallet, valued at live prices. */
+export interface PaperWalletView {
+  positions: PaperWalletPositionView[];
+  totalUsd: number;
+  /** Positions we couldn't price. */
+  unpriced: number;
+  asOf: number;
+}
+
+/** Add/update a pretend-wallet position; `quantity <= 0` removes it. */
+export interface PaperPositionInput {
+  asset: AssetRef;
+  quantity: number;
+}
+
+/** Parameters for a pretend-wallet backtest run. */
+export interface PaperBacktestInput {
+  /** Lookback window in days (the run uses the overlapping history available). */
+  days: number;
+  /** Rebalance cadence in days (e.g. 7 = weekly). */
+  rebalanceEveryDays: number;
+  /** Use the saved Allocation targets as the algo's mix; otherwise constant-mix. */
+  useAllocationTargets?: boolean;
 }
 
 export type { WalletChain, TrackedWallet, AdvisorTurn, TtsAudio };
@@ -317,6 +359,10 @@ export const IPC = {
   AUTOTRADE_SET_MODE: 'kokintrader:autotrade:set-mode',
   AUTOTRADE_KILL: 'kokintrader:autotrade:kill',
   AUTOTRADE_RUN: 'kokintrader:autotrade:run',
+  PAPER_WALLET_GET: 'kokintrader:paper:get',
+  PAPER_WALLET_SET: 'kokintrader:paper:set',
+  PAPER_WALLET_CLEAR: 'kokintrader:paper:clear',
+  PAPER_WALLET_BACKTEST: 'kokintrader:paper:backtest',
   WALLET_LIST: 'kokintrader:wallet:list',
   WALLET_ADD: 'kokintrader:wallet:add',
   WALLET_REMOVE: 'kokintrader:wallet:remove',
@@ -389,6 +435,14 @@ export interface PumpDeckAPI {
   setKillSwitch(on: boolean): Promise<AutoTradeState>;
   /** Run one paper auto-rebalance simulation; null when not armed/executable. */
   runAutoTrade(): Promise<PaperResult | null>;
+  /** The pretend wallet, valued at live prices. */
+  getPaperWallet(): Promise<PaperWalletView>;
+  /** Add/update a pretend-wallet position (quantity ≤ 0 removes); returns the view. */
+  setPaperPosition(input: PaperPositionInput): Promise<PaperWalletView>;
+  /** Empty the pretend wallet; returns the (empty) view. */
+  clearPaperWallet(): Promise<PaperWalletView>;
+  /** Backtest the pretend wallet (rebalanced vs hold) over real history; null if too little. */
+  runPaperBacktest(input: PaperBacktestInput): Promise<PaperBacktest | null>;
   /** The tracked read-only on-chain wallets. */
   listWallets(): Promise<TrackedWallet[]>;
   /** Add a wallet to track; returns the updated list. */
