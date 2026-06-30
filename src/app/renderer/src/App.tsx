@@ -230,6 +230,7 @@ export function App() {
         >
           <Logo />
           <span
+            className="app-wordmark"
             style={{
               fontWeight: 700,
               fontSize: '0.9375rem',
@@ -243,6 +244,7 @@ export function App() {
 
         {/* Segmented tab control with a shared sliding indicator */}
         <nav
+          className="nav-bar"
           style={{
             display: 'flex',
             gap: '0.125rem',
@@ -259,6 +261,7 @@ export function App() {
               <button
                 key={t.id}
                 data-tour-tab={t.id}
+                title={t.label}
                 onClick={() => {
                   switchTab(t.id);
                 }}
@@ -297,7 +300,7 @@ export function App() {
                 <span style={{ position: 'relative', zIndex: 1, display: 'inline-flex' }}>
                   <Icon id={t.id} />
                 </span>
-                <span style={{ position: 'relative', zIndex: 1 }}>{t.label}</span>
+                <span className="nav-tab-label" style={{ position: 'relative', zIndex: 1 }}>{t.label}</span>
               </button>
             );
           })}

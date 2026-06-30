@@ -279,3 +279,16 @@ input[type="text"]:focus {
 /* ─── Entrance ─── */
 @keyframes fade-up { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
 .fade-up { animation: fade-up 420ms var(--ease-spring) both; }
+
+/* ─── Responsive top nav ───
+   9 tabs + labels need ~1080px just for the bar; below that, drop the labels to
+   icon-only (title attr gives a hover tooltip) and tighten padding so the nav
+   never overflows the 56px header. The wordmark hides on the narrowest windows. */
+@media (max-width: 1180px) {
+  .nav-bar .nav-tab-label { display: none; }
+  .nav-bar button { padding: 0.4rem 0.55rem; }
+}
+@media (max-width: 1000px) {
+  .app-wordmark { display: none; }
+  .nav-bar button { padding: 0.4rem 0.45rem; }
+}
