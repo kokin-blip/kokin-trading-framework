@@ -10,7 +10,7 @@ import type { HttpClient } from '../http';
 
 const HOST = 'https://generativelanguage.googleapis.com/v1beta';
 export const DEFAULT_TTS_MODEL = 'gemini-2.5-flash-preview-tts';
-export const DEFAULT_AI_VOICE = 'Puck';
+export const DEFAULT_AI_VOICE = 'Enceladus';
 /** A handful of distinct prebuilt Gemini voices to offer. */
 export const AI_VOICES = ['Puck', 'Kore', 'Zephyr', 'Enceladus'] as const;
 

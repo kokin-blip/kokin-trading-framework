@@ -24,7 +24,7 @@ export function setEngine(e: VoiceEngine): void {
   localStorage.setItem(K_ENGINE, e);
 }
 export function getAiVoice(): string {
-  return localStorage.getItem(K_AIVOICE) || 'Puck';
+  return localStorage.getItem(K_AIVOICE) || 'Enceladus';
 }
 export function setAiVoice(v: string): void {
   localStorage.setItem(K_AIVOICE, v);
@@ -169,7 +169,7 @@ async function fetchTts(text: string, voice: string): Promise<TtsAudio | null> {
  */
 export async function prefetchSpeech(texts: string[]): Promise<void> {
   if (getEngine() !== 'ai' || isMuted()) return;
-  await new Promise((r) => setTimeout(r, 2500));
+  await new Promise((r) => setTimeout(r, 300)); // start warming the intro line right away
   const voice = getAiVoice();
   for (const t of texts) {
     if (getEngine() !== 'ai' || isMuted()) return; // bail if prefs changed mid-warm
@@ -179,7 +179,7 @@ export async function prefetchSpeech(texts: string[]): Promise<void> {
     } catch {
       /* leave uncached; live synth will retry on demand */
     }
-    await new Promise((r) => setTimeout(r, 1200));
+    await new Promise((r) => setTimeout(r, 700));
   }
 }
 
