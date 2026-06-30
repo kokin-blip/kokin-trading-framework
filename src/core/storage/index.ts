@@ -83,67 +83,11 @@ export function setSetting(key: string, value: string, db: Db): void {
 }
 
 // ---------------------------------------------------------------------------
-// Holdings — the manual portfolio book (migration 8)
-// ---------------------------------------------------------------------------
-
-/** One hand-entered holding: a quantity of a coin at an average USD cost. */
-export interface Holding {
-  /** Coin id (stable identity). */
-  coinId: string;
-  symbol: string;
-  name: string;
-  /** Quantity held (whole coins). */
-  amount: number;
-  /** Average cost basis, USD per coin. */
-  avgCostUsd: number;
-  /** Unix ms the holding was first added. */
-  addedAt: number;
-}
-
-interface HoldingRow {
-  coin_id: string;
-  symbol: string;
-  name: string;
-  amount: number;
-  avg_cost_usd: number;
-  added_at: number;
-}
-
-const toHolding = (r: HoldingRow): Holding => ({
-  coinId: r.coin_id,
-  symbol: r.symbol,
-  name: r.name,
-  amount: r.amount,
-  avgCostUsd: r.avg_cost_usd,
-  addedAt: r.added_at,
-});
-
-/** All holdings, newest first. */
-export function listHoldings(db: Db): Holding[] {
-  const rows = db.prepare('SELECT * FROM holdings ORDER BY added_at DESC').all() as HoldingRow[];
-  return rows.map(toHolding);
-}
-
-/** Add or update a holding (keyed by coin id); preserves the original `addedAt`. */
-export function upsertHolding(h: Holding, db: Db): void {
-  db.prepare(
-    `INSERT INTO holdings (coin_id, symbol, name, amount, avg_cost_usd, added_at)
-     VALUES (@coinId, @symbol, @name, @amount, @avgCostUsd, @addedAt)
-     ON CONFLICT(coin_id) DO UPDATE SET
-       symbol = excluded.symbol,
-       name = excluded.name,
-       amount = excluded.amount,
-       avg_cost_usd = excluded.avg_cost_usd`,
-  ).run(h);
-}
-
-/** Remove a holding by coin id. */
-export function removeHolding(coinId: string, db: Db): void {
-  db.prepare('DELETE FROM holdings WHERE coin_id = ?').run(coinId);
-}
-
-// ---------------------------------------------------------------------------
 // kokintrader lot ledger — tax_lots / disposals / allocation_targets (migration 9)
+//
+// (The old aggregate "holdings" book — migration 8's table + its CRUD — was
+// retired when the app moved to the lot-accurate ledger below. Migration 8 stays
+// as append-only history; the table is simply no longer read or written.)
 // ---------------------------------------------------------------------------
 
 /** The denormalized AssetRef columns shared by the lot + disposal tables. */
