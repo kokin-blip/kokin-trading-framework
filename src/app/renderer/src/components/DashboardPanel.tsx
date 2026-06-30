@@ -8,6 +8,7 @@ import type {
   DashboardMover,
   LongTermSignal,
   LongTermAction,
+  Allocation,
 } from '../../../ipc-types';
 
 function fmtUsd(n: number | null, dp = 2): string {
@@ -114,17 +115,25 @@ function Hero({ p }: { p: PortfolioView }) {
 
 // ── Allocation ────────────────────────────────────────────────────────────────
 
-function Allocation({ p }: { p: PortfolioView }) {
+function Allocation({ p, allocation }: { p: PortfolioView; allocation: Allocation | null }) {
   const total = p.totalValueUsd;
-  const rows = p.holdings
-    .filter((h) => h.valueUsd !== null && h.valueUsd > 0)
-    .map((h) => ({ symbol: h.asset.symbol, value: h.valueUsd as number }));
+  // Prefer the allocation view's slices (they carry target + drift); fall back to
+  // raw holdings when targets haven't loaded yet.
+  const rows =
+    allocation && allocation.slices.length > 0
+      ? allocation.slices
+          .filter((s) => s.valueUsd > 0)
+          .map((s) => ({ symbol: s.asset.symbol, value: s.valueUsd, target: s.targetWeight, drift: s.driftPct }))
+      : p.holdings
+          .filter((h) => h.valueUsd !== null && h.valueUsd > 0)
+          .map((h) => ({ symbol: h.asset.symbol, value: h.valueUsd as number, target: null as number | null, drift: null as number | null }));
+  const hasTargets = rows.some((r) => r.target !== null);
 
   return (
     <div className="glass-card" style={{ padding: '1.1rem 1.25rem', flex: '1 1 320px' }}>
       <span className="eyebrow">
-        Allocation
-        <InfoHint id="allocation" />
+        Allocation{hasTargets ? ' · actual vs target' : ''}
+        <InfoHint id={hasTargets ? 'drift' : 'allocation'} />
       </span>
       {rows.length === 0 || total <= 0 ? (
         <p style={{ margin: '0.75rem 0 0', fontSize: '0.8rem', color: 'var(--text-dim)' }}>
@@ -132,13 +141,14 @@ function Allocation({ p }: { p: PortfolioView }) {
         </p>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.7rem', marginTop: '0.9rem' }}>
-          {/* Stacked weight bar */}
+          {/* Stacked weight bar; a notch marks each holding's target share. */}
           <div style={{ display: 'flex', height: 10, borderRadius: 6, overflow: 'hidden', gap: 2 }}>
             {rows.map((r, i) => (
               <div
                 key={r.symbol}
-                title={`${r.symbol} ${((r.value / total) * 100).toFixed(1)}%`}
+                title={`${r.symbol} ${((r.value / total) * 100).toFixed(1)}%${r.target !== null ? ` · target ${(r.target * 100).toFixed(0)}%` : ''}`}
                 style={{
+                  position: 'relative',
                   width: `${(r.value / total) * 100}%`,
                   background: ALLOC_COLORS[i % ALLOC_COLORS.length],
                 }}
@@ -146,33 +156,35 @@ function Allocation({ p }: { p: PortfolioView }) {
             ))}
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
-            {rows.map((r, i) => (
-              <div
-                key={r.symbol}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.5rem',
-                  fontSize: '0.78rem',
-                }}
-              >
-                <span
-                  style={{
-                    width: 9,
-                    height: 9,
-                    borderRadius: 3,
-                    background: ALLOC_COLORS[i % ALLOC_COLORS.length],
-                    flexShrink: 0,
-                  }}
-                />
-                <strong style={{ minWidth: 48 }}>{r.symbol}</strong>
-                <span style={{ flex: 1, color: 'var(--text-dim)' }}>{fmtUsd(r.value, 0)}</span>
-                <span style={{ fontWeight: 600, color: 'var(--text-muted)' }}>
-                  {((r.value / total) * 100).toFixed(1)}%
-                </span>
-              </div>
-            ))}
+            {rows.map((r, i) => {
+              const actualPct = (r.value / total) * 100;
+              return (
+                <div key={r.symbol} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.78rem' }}>
+                  <span style={{ width: 9, height: 9, borderRadius: 3, background: ALLOC_COLORS[i % ALLOC_COLORS.length], flexShrink: 0 }} />
+                  <strong style={{ minWidth: 44 }}>{r.symbol}</strong>
+                  <span style={{ flex: 1, color: 'var(--text-dim)' }}>{fmtUsd(r.value, 0)}</span>
+                  {r.target !== null && (
+                    <span style={{ fontSize: '0.68rem', color: 'var(--text-dim)' }}>
+                      {actualPct.toFixed(0)}→{(r.target * 100).toFixed(0)}%
+                    </span>
+                  )}
+                  {r.drift !== null ? (
+                    <span style={{ fontWeight: 700, minWidth: 52, textAlign: 'right', color: Math.abs(r.drift) < 0.5 ? 'var(--text-dim)' : r.drift > 0 ? '#fbbf24' : '#60a5fa' }}>
+                      {r.drift >= 0 ? '+' : '−'}{Math.abs(r.drift).toFixed(1)}pp
+                    </span>
+                  ) : (
+                    <span style={{ fontWeight: 600, color: 'var(--text-muted)' }}>{actualPct.toFixed(1)}%</span>
+                  )}
+                </div>
+              );
+            })}
           </div>
+          {hasTargets && (
+            <p style={{ margin: 0, fontSize: '0.64rem', color: 'var(--text-dim)' }}>
+              Drift = actual − target (pp). <span style={{ color: '#fbbf24' }}>Amber</span> overweight,{' '}
+              <span style={{ color: '#60a5fa' }}>blue</span> underweight.
+            </p>
+          )}
         </div>
       )}
     </div>
@@ -300,6 +312,7 @@ export function DashboardPanel({ onGoToPortfolio }: { onGoToPortfolio: () => voi
   const [p, setP] = useState<PortfolioView | null>(null);
   const [movers, setMovers] = useState<DashboardMover[] | null>(null);
   const [regime, setRegime] = useState<LongTermSignal[] | null>(null);
+  const [alloc, setAlloc] = useState<Allocation | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -309,6 +322,9 @@ export function DashboardPanel({ onGoToPortfolio }: { onGoToPortfolio: () => voi
       });
       void window.pumpdeck.getDashboardMovers().then((m) => {
         if (alive) setMovers(m);
+      });
+      void window.pumpdeck.getAllocationView().then((a) => {
+        if (alive) setAlloc(a.allocation);
       });
     };
     load();
@@ -373,14 +389,14 @@ export function DashboardPanel({ onGoToPortfolio }: { onGoToPortfolio: () => voi
         <>
           {p && <Hero p={p} />}
           <div style={{ display: 'flex', gap: '1.1rem', flexWrap: 'wrap' }}>
-            {p && <Allocation p={p} />}
+            {p && <Allocation p={p} allocation={alloc} />}
             <Movers movers={movers} />
             <FearGreedGauge />
           </div>
           <PaperAutoCard />
           <Regime signals={regime} />
           <p style={{ margin: 0, fontSize: '0.66rem', color: 'var(--text-dim)' }}>
-            Live off free market data. Allocation upgrades to actual-vs-target once you set targets.
+            Live off free market data. Allocation shows actual-vs-target drift once you set targets in the Allocation tab.
           </p>
         </>
       )}
