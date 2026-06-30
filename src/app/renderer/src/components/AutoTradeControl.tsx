@@ -1,6 +1,9 @@
 import { useState, useEffect, useRef, type CSSProperties } from 'react';
+import { createPortal } from 'react-dom';
 import type { AutoTradeState } from '../../../ipc-types';
 import { InfoHint } from './InfoHint';
+
+const PANEL_WIDTH = 280;
 
 /**
  * Header control that makes the app's automation state unmistakable and lets the
@@ -10,7 +13,17 @@ import { InfoHint } from './InfoHint';
 export function AutoTradeControl() {
   const [state, setState] = useState<AutoTradeState | null>(null);
   const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
   const ref = useRef<HTMLDivElement>(null);
+  const popRef = useRef<HTMLDivElement>(null);
+
+  // Anchor the panel to the button's right edge, measured in viewport coords so
+  // the portaled (position:fixed) panel lines up under the pill.
+  function place() {
+    const r = ref.current?.getBoundingClientRect();
+    if (!r) return;
+    setPos({ top: r.bottom + 8, left: Math.max(8, r.right - PANEL_WIDTH) });
+  }
 
   useEffect(() => {
     let alive = true;
@@ -30,16 +43,27 @@ export function AutoTradeControl() {
   useEffect(() => {
     if (!open) return;
     function onDown(e: MouseEvent) {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+      const t = e.target as Node;
+      // The panel is portaled to <body>, so it's not inside `ref` — check both.
+      if (ref.current?.contains(t) || popRef.current?.contains(t)) return;
+      setOpen(false);
     }
     function onKey(e: KeyboardEvent) {
       if (e.key === 'Escape') setOpen(false);
     }
+    const close = () => {
+      setOpen(false);
+    };
     document.addEventListener('mousedown', onDown);
     document.addEventListener('keydown', onKey);
+    // Position is fixed; close rather than chase the anchor on scroll/resize.
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('resize', close);
     return () => {
       document.removeEventListener('mousedown', onDown);
       document.removeEventListener('keydown', onKey);
+      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('resize', close);
     };
   }, [open]);
 
@@ -74,6 +98,7 @@ export function AutoTradeControl() {
     <div ref={ref} style={{ position: 'relative' }}>
       <button
         onClick={() => {
+          if (!open) place();
           setOpen((o) => !o);
         }}
         aria-label="Auto-trade status"
@@ -105,16 +130,18 @@ export function AutoTradeControl() {
         {label}
       </button>
 
-      {open && (
+      {open &&
+        createPortal(
         <div
+          ref={popRef}
           role="dialog"
           aria-label="Auto-trade controls"
           style={{
-            position: 'absolute',
-            top: 'calc(100% + 8px)',
-            right: 0,
-            width: 280,
-            zIndex: 60,
+            position: 'fixed',
+            top: pos.top,
+            left: pos.left,
+            width: PANEL_WIDTH,
+            zIndex: 1000,
             background: 'var(--surface-2)',
             border: '1px solid var(--border-bright)',
             borderRadius: '0.7rem',
@@ -196,7 +223,8 @@ export function AutoTradeControl() {
             </span>
             <span style={{ fontWeight: 700 }}>{killed ? 'ON — halted' : 'off'}</span>
           </button>
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );
