@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, type CSSProperties } from 'react';
 import type { CoinMeta, CandleTimeframe, CandleSeries, Ohlc, DcaResult } from '../../../ipc-types';
 
 const TIMEFRAMES: CandleTimeframe[] = ['1H', '1D', '1W', '1M', '1Y'];
@@ -281,7 +281,168 @@ export function ChartsPanel({ initialCoinId }: { initialCoinId?: string }) {
         )}
       </div>
 
+      <PlaybackCard candles={candles} symbol={coin?.symbol ?? ''} />
+
       <DcaCard coinId={coinId} symbol={coin?.symbol ?? ''} />
+    </div>
+  );
+}
+
+const DAY_MS = 86_400_000;
+const SPEEDS = [1, 2, 4, 8];
+
+/**
+ * Playback simulator: "invest $X at this point, then watch it ride the market."
+ * Walks a cursor along the loaded closes, valuing a fixed-quantity position at
+ * each step and reporting P&L + the per-day / per-week rate so far. Pure replay
+ * of already-loaded candles — no extra fetches.
+ */
+function PlaybackCard({ candles, symbol }: { candles: Ohlc[]; symbol: string }) {
+  const [investStr, setInvestStr] = useState('1000');
+  const [startIdx, setStartIdx] = useState(0);
+  const [cursor, setCursor] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [speed, setSpeed] = useState(2);
+
+  const n = candles.length;
+  const last = n - 1;
+
+  // New coin/timeframe → reset to the start of the fresh series.
+  useEffect(() => {
+    setStartIdx(0);
+    setCursor(0);
+    setPlaying(false);
+  }, [candles]);
+
+  // Advance the cursor while playing; stop at the end.
+  useEffect(() => {
+    if (!playing || n < 2) return;
+    const id = setInterval(() => {
+      setCursor((c) => {
+        if (c >= last) {
+          setPlaying(false);
+          return c;
+        }
+        return c + 1;
+      });
+    }, 600 / speed);
+    return () => clearInterval(id);
+  }, [playing, speed, n, last]);
+
+  if (n < 2) return null;
+
+  const sIdx = Math.min(startIdx, last - 1);
+  const cIdx = Math.max(sIdx, Math.min(cursor, last));
+  const invest = Math.max(0, Number(investStr) || 0);
+  const startClose = candles[sIdx]!.c;
+  const curClose = candles[cIdx]!.c;
+  const qty = startClose > 0 ? invest / startClose : 0;
+  const value = qty * curClose;
+  const pnl = value - invest;
+  const pnlPct = invest > 0 ? (pnl / invest) * 100 : 0;
+  const elapsedDays = Math.max(0, (candles[cIdx]!.t - candles[sIdx]!.t) / DAY_MS);
+  const perDay = elapsedDays > 0 ? pnl / elapsedDays : 0;
+  const perWeek = perDay * 7;
+  const pos = pnl >= 0;
+  const fmtDate = (t: number) => new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: '2-digit' });
+  const signed = (x: number) => `${x >= 0 ? '+' : '−'}${fmtUsd(Math.abs(x))}`;
+
+  // Line chart of closes; the traveled segment (start→cursor) drawn in accent.
+  const W = 1000;
+  const H = 220;
+  const pad = 10;
+  const lo = Math.min(...candles.map((k) => k.c));
+  const hi = Math.max(...candles.map((k) => k.c));
+  const span = hi - lo || 1;
+  const x = (i: number) => (i / (n - 1)) * W;
+  const y = (v: number) => pad + (1 - (v - lo) / span) * (H - 2 * pad);
+  const line = (a: number, b: number) =>
+    candles.slice(a, b + 1).map((k, j) => `${x(a + j).toFixed(1)},${y(k.c).toFixed(1)}`).join(' ');
+
+  const ctrlBtn = (active: boolean): CSSProperties => ({
+    padding: '0.3rem 0.6rem',
+    borderRadius: '0.5rem',
+    border: `1px solid ${active ? 'var(--accent)' : 'var(--border)'}`,
+    background: active ? 'var(--accent-soft)' : 'var(--surface-2)',
+    color: active ? 'var(--accent)' : 'var(--text-muted)',
+    cursor: 'pointer',
+    fontSize: '0.72rem',
+    fontWeight: 700,
+    fontFamily: 'inherit',
+  });
+
+  return (
+    <div className="glass-card" style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '1rem', flexWrap: 'wrap' }}>
+        <h3 className="section-title" style={{ margin: 0 }}>Playback · {symbol}</h3>
+        <span style={{ fontSize: '0.7rem', color: 'var(--text-dim)' }}>
+          {fmtDate(candles[sIdx]!.t)} → {fmtDate(candles[cIdx]!.t)} · {Math.round(elapsedDays)}d
+        </span>
+      </div>
+
+      {/* the market line with the traveled segment + cursor */}
+      <svg viewBox={`0 0 ${W} ${H}`} width="100%" height={H} preserveAspectRatio="none" style={{ display: 'block' }}>
+        <polyline points={line(0, last)} fill="none" stroke="var(--border-bright)" strokeWidth={1.5} strokeLinejoin="round" />
+        <polyline points={line(sIdx, cIdx)} fill="none" stroke={pos ? 'var(--tier-low)' : 'var(--tier-high)'} strokeWidth={2.5} strokeLinejoin="round" />
+        <line x1={x(sIdx)} x2={x(sIdx)} y1={pad} y2={H - pad} stroke="var(--text-dim)" strokeWidth={1} strokeDasharray="4 3" />
+        <line x1={x(cIdx)} x2={x(cIdx)} y1={pad} y2={H - pad} stroke="var(--accent)" strokeWidth={1.5} />
+      </svg>
+
+      {/* invested amount + the wallet value as it rides the line */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: '0.85rem' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.15rem' }}>
+          <span className="eyebrow">Invested</span>
+          <input type="number" value={investStr} onChange={(e) => setInvestStr(e.target.value)} style={{ width: 110, fontSize: '0.95rem', fontWeight: 700 }} />
+        </div>
+        <Metric label="Wallet value" value={fmtUsd(value)} note={`${qty.toLocaleString('en-US', { maximumFractionDigits: 6 })} ${symbol}`} />
+        <Metric label="P&L" value={signed(pnl)} note={`${pos ? '+' : '−'}${Math.abs(pnlPct).toFixed(1)}%`} color={pos ? 'var(--tier-low)' : 'var(--tier-high)'} />
+        <Metric label="Per day" value={signed(perDay)} color={perDay >= 0 ? 'var(--tier-low)' : 'var(--tier-high)'} />
+        <Metric label="Per week" value={signed(perWeek)} color={perWeek >= 0 ? 'var(--tier-low)' : 'var(--tier-high)'} />
+      </div>
+
+      {/* start point + scrubber */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+        <label style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', fontSize: '0.7rem', color: 'var(--text-dim)' }}>
+          <span style={{ width: 64 }}>Start</span>
+          <input
+            type="range" min={0} max={last - 1} value={sIdx}
+            onChange={(e) => { const v = Number(e.target.value); setStartIdx(v); setCursor(v); setPlaying(false); }}
+            style={{ flex: 1 }}
+          />
+          <span style={{ width: 84, textAlign: 'right', color: 'var(--text-muted)' }}>{fmtDate(candles[sIdx]!.t)}</span>
+        </label>
+        <label style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', fontSize: '0.7rem', color: 'var(--text-dim)' }}>
+          <span style={{ width: 64 }}>Now</span>
+          <input
+            type="range" min={sIdx} max={last} value={cIdx}
+            onChange={(e) => { setCursor(Number(e.target.value)); setPlaying(false); }}
+            style={{ flex: 1 }}
+          />
+          <span style={{ width: 84, textAlign: 'right', color: 'var(--text-muted)' }}>{fmtDate(candles[cIdx]!.t)}</span>
+        </label>
+      </div>
+
+      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+        <button
+          style={ctrlBtn(playing)}
+          onClick={() => {
+            if (cIdx >= last) setCursor(sIdx); // restart if parked at the end
+            setPlaying((p) => !p);
+          }}
+        >
+          {playing ? '❚❚ Pause' : '▶ Play'}
+        </button>
+        <button style={ctrlBtn(false)} onClick={() => { setCursor(sIdx); setPlaying(false); }}>↺ Reset</button>
+        <span style={{ fontSize: '0.7rem', color: 'var(--text-dim)', marginLeft: '0.25rem' }}>Speed</span>
+        {SPEEDS.map((s) => (
+          <button key={s} style={ctrlBtn(s === speed)} onClick={() => setSpeed(s)}>{s}×</button>
+        ))}
+      </div>
+
+      <p style={{ margin: 0, fontSize: '0.64rem', color: 'var(--text-dim)' }}>
+        A single-coin replay over the loaded candles — pick a start, press play, and watch the position
+        ride the price. For day/week figures use a daily timeframe (1M/1Y). Ignores fees &amp; taxes.
+      </p>
     </div>
   );
 }
