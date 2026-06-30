@@ -105,6 +105,14 @@ const api: PumpDeckAPI = {
 
   syncWallets: () => ipcRenderer.invoke(IPC.WALLET_SYNC) as ReturnType<PumpDeckAPI['syncWallets']>,
 
+  getWatchlist: () => ipcRenderer.invoke(IPC.WATCHLIST_GET) as ReturnType<PumpDeckAPI['getWatchlist']>,
+
+  addWatchEntry: (input) =>
+    ipcRenderer.invoke(IPC.WATCHLIST_ADD, input) as ReturnType<PumpDeckAPI['addWatchEntry']>,
+
+  removeWatchEntry: (id) =>
+    ipcRenderer.invoke(IPC.WATCHLIST_REMOVE, id) as ReturnType<PumpDeckAPI['removeWatchEntry']>,
+
   getAdvisorStatus: () =>
     ipcRenderer.invoke(IPC.ADVISOR_STATUS) as ReturnType<PumpDeckAPI['getAdvisorStatus']>,
 

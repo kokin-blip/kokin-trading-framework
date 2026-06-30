@@ -69,6 +69,9 @@ import {
   COINBASE_API_HOST,
   fetchWalletBalance,
   walletLot,
+  SEED_WATCHLIST,
+  sanitizeWatchEntry,
+  type WatchEntry,
   withFallback,
   fetchUnlock,
   evaluateLongTerm,
@@ -123,6 +126,9 @@ import {
   type PaperBacktest,
   type WalletAddInput,
   type WalletSyncResult,
+  type WatchlistView,
+  type WatchEntryInput,
+  type WatchEntryView,
   type AdvisorStatus,
   type AdvisorAskInput,
   type SynthSpeechInput,
@@ -1052,6 +1058,80 @@ async function syncWallets(): Promise<WalletSyncResult> {
 }
 
 // ---------------------------------------------------------------------------
+// Watchlist — read-only tracking of OTHER people's public wallets (politicians /
+// government / etc.). Separate from the user's holdings: never imported into the
+// lot ledger. Seed entries ship with the app; users add their own. Balances are
+// fetched live (best-effort) and never persisted.
+// ---------------------------------------------------------------------------
+
+const WATCHLIST_KEY = 'watchlist';
+
+/** Native asset per chain, for pricing a watched wallet's balance. */
+const CHAIN_ASSET: Record<WalletChain, AssetRef> = {
+  bitcoin: { id: 'BTC', symbol: 'BTC', name: 'Bitcoin', coinbaseProductId: 'BTC-USD', coingeckoId: 'bitcoin' },
+  ethereum: { id: 'ETH', symbol: 'ETH', name: 'Ethereum', coinbaseProductId: 'ETH-USD', coingeckoId: 'ethereum' },
+  solana: { id: 'SOL', symbol: 'SOL', name: 'Solana', coinbaseProductId: 'SOL-USD', coingeckoId: 'solana' },
+};
+
+function listUserWatchEntries(): WatchEntry[] {
+  if (!db) return [];
+  const raw = getSetting(WATCHLIST_KEY, db);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.flatMap((e) => {
+      const id = typeof (e as WatchEntry)?.id === 'string' ? (e as WatchEntry).id : randomUUID();
+      const entry = sanitizeWatchEntry(e as WatchEntryInput, id);
+      return entry ? [entry] : [];
+    });
+  } catch {
+    return [];
+  }
+}
+
+/** Seed entries first, then the user's own. Seeds aren't removable or duplicated. */
+function listWatchEntries(): WatchEntry[] {
+  const seedAddrs = new Set(SEED_WATCHLIST.map((e) => `${e.chain}:${e.address.toLowerCase()}`));
+  const user = listUserWatchEntries().filter((e) => !seedAddrs.has(`${e.chain}:${e.address.toLowerCase()}`));
+  return [...SEED_WATCHLIST, ...user];
+}
+
+async function getWatchlist(): Promise<WatchlistView> {
+  const entries = listWatchEntries();
+  // Price the native assets in play once.
+  const chains = [...new Set(entries.map((e) => e.chain))];
+  const prices = await priceAssets(chains.map((c) => CHAIN_ASSET[c]));
+  const valued = await Promise.all(
+    entries.map(async (e): Promise<WatchEntryView> => {
+      const balance = walletHttp ? await fetchWalletBalance(walletHttp, e.chain, e.address) : null;
+      const priceUsd = prices[CHAIN_ASSET[e.chain].id] ?? null;
+      const valueUsd = balance !== null && priceUsd !== null ? balance * priceUsd : null;
+      return { ...e, balance, priceUsd, valueUsd };
+    }),
+  );
+  return { entries: valued, asOf: Date.now() };
+}
+
+async function addWatchEntry(input: WatchEntryInput): Promise<WatchlistView> {
+  const entry = sanitizeWatchEntry(input, randomUUID());
+  if (db && entry) {
+    const dup = listWatchEntries().some(
+      (e) => e.chain === entry.chain && e.address.toLowerCase() === entry.address.toLowerCase(),
+    );
+    if (!dup) setSetting(WATCHLIST_KEY, JSON.stringify([...listUserWatchEntries(), entry]), db);
+  }
+  return getWatchlist();
+}
+
+async function removeWatchEntry(id: string): Promise<WatchlistView> {
+  if (db && typeof id === 'string') {
+    setSetting(WATCHLIST_KEY, JSON.stringify(listUserWatchEntries().filter((e) => e.id !== id)), db);
+  }
+  return getWatchlist();
+}
+
+// ---------------------------------------------------------------------------
 // Advisor (onboarding + Q&A). AI via optional Gemini key; scripted fallback
 // lives in the renderer. The user's PORTFOLIO is never sent to the AI — only a
 // public LIVE MARKET DATA snapshot (Fear & Greed, the app's long-term action
@@ -1440,6 +1520,9 @@ function registerIpc(): void {
   ipcMain.handle(IPC.WALLET_ADD, (_event, input: WalletAddInput) => addWallet(input));
   ipcMain.handle(IPC.WALLET_REMOVE, (_event, id: string) => removeWallet(id));
   ipcMain.handle(IPC.WALLET_SYNC, () => syncWallets());
+  ipcMain.handle(IPC.WATCHLIST_GET, () => getWatchlist());
+  ipcMain.handle(IPC.WATCHLIST_ADD, (_event, input: WatchEntryInput) => addWatchEntry(input));
+  ipcMain.handle(IPC.WATCHLIST_REMOVE, (_event, id: string) => removeWatchEntry(id));
   ipcMain.handle(IPC.ADVISOR_STATUS, () => getAdvisorStatus());
   ipcMain.handle(IPC.ADVISOR_CONNECT, (_event, key: string) => connectAdvisor(key));
   ipcMain.handle(IPC.ADVISOR_DISCONNECT, () => disconnectAdvisor());

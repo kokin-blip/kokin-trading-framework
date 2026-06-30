@@ -34,7 +34,7 @@ import type {
   PaperBacktest,
   PaperBacktestPoint,
 } from '../core/execution';
-import type { WalletChain, TrackedWallet } from '../core/market';
+import type { WalletChain, TrackedWallet, WatchEntry, WatchEntryInput, WatchCategory } from '../core/market';
 import type { AdvisorTurn, TtsAudio } from '../core/advisor';
 
 export type {
@@ -110,7 +110,23 @@ export interface PaperBacktestInput {
   useAllocationTargets?: boolean;
 }
 
-export type { WalletChain, TrackedWallet, AdvisorTurn, TtsAudio };
+export type { WalletChain, TrackedWallet, WatchEntry, WatchEntryInput, WatchCategory, AdvisorTurn, TtsAudio };
+
+/** A watched public wallet, valued at live prices. */
+export interface WatchEntryView extends WatchEntry {
+  /** Native-asset balance (BTC/ETH/SOL), or null when unreadable. */
+  balance: number | null;
+  /** Native-asset spot, or null. */
+  priceUsd: number | null;
+  /** balance × priceUsd, or null. */
+  valueUsd: number | null;
+}
+
+/** The watchlist, valued live. */
+export interface WatchlistView {
+  entries: WatchEntryView[];
+  asOf: number;
+}
 
 /** Input for AI text-to-speech: the text + an optional prebuilt voice name. */
 export interface SynthSpeechInput {
@@ -367,6 +383,9 @@ export const IPC = {
   WALLET_ADD: 'kokintrader:wallet:add',
   WALLET_REMOVE: 'kokintrader:wallet:remove',
   WALLET_SYNC: 'kokintrader:wallet:sync',
+  WATCHLIST_GET: 'kokintrader:watch:get',
+  WATCHLIST_ADD: 'kokintrader:watch:add',
+  WATCHLIST_REMOVE: 'kokintrader:watch:remove',
   ADVISOR_STATUS: 'kokintrader:advisor:status',
   ADVISOR_CONNECT: 'kokintrader:advisor:connect',
   ADVISOR_DISCONNECT: 'kokintrader:advisor:disconnect',
@@ -451,6 +470,12 @@ export interface PumpDeckAPI {
   removeWallet(id: string): Promise<TrackedWallet[]>;
   /** Import native balances from all tracked wallets as lots (replaces prior). */
   syncWallets(): Promise<WalletSyncResult>;
+  /** Watched public wallets (politicians/gov/etc.), valued live. Read-only; never imported. */
+  getWatchlist(): Promise<WatchlistView>;
+  /** Add a watched address (chain auto-detected); returns the updated list. */
+  addWatchEntry(input: WatchEntryInput): Promise<WatchlistView>;
+  /** Remove a user-added watch entry by id (seed entries can't be removed). */
+  removeWatchEntry(id: string): Promise<WatchlistView>;
   /** Advisor state (AI connected?, model, onboarding seen). */
   getAdvisorStatus(): Promise<AdvisorStatus>;
   /** Store a Gemini API key (enables AI answers); returns new status. */

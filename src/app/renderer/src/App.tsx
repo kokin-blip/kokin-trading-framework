@@ -8,6 +8,7 @@ import { PortfolioPanel } from './components/PortfolioPanel';
 import { AllocationPanel } from './components/AllocationPanel';
 import { TaxPanel } from './components/TaxPanel';
 import { PaperWalletPanel } from './components/PaperWalletPanel';
+import { WatchlistPanel } from './components/WatchlistPanel';
 import { SettingsPanel } from './components/SettingsPanel';
 import { AutoTradeControl } from './components/AutoTradeControl';
 import { Advisor } from './components/Advisor';
@@ -21,6 +22,7 @@ export type Tab =
   | 'charts'
   | 'longterm'
   | 'paper'
+  | 'watch'
   | 'settings';
 
 const ORDER: Tab[] = [
@@ -32,6 +34,7 @@ const ORDER: Tab[] = [
   'charts',
   'longterm',
   'paper',
+  'watch',
   'settings',
 ];
 
@@ -103,6 +106,13 @@ function Icon({ id }: { id: Tab }) {
         <path d="M7 15h4" />
       </svg>
     );
+  if (id === 'watch')
+    return (
+      <svg {...common}>
+        <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" />
+        <circle cx="12" cy="12" r="3" />
+      </svg>
+    );
   // charts (and fallback)
   return (
     <svg {...common}>
@@ -121,6 +131,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'charts', label: 'Charts' },
   { id: 'longterm', label: 'Long-term' },
   { id: 'paper', label: 'Paper' },
+  { id: 'watch', label: 'Watch' },
 ];
 
 const SPRING = [0.32, 0.72, 0, 1] as const;
@@ -377,6 +388,7 @@ export function App() {
             {tab === 'charts' && <ChartsPanel initialCoinId={chartCoin} />}
             {tab === 'longterm' && <LongTermPanel />}
             {tab === 'paper' && <PaperWalletPanel />}
+            {tab === 'watch' && <WatchlistPanel />}
             {tab === 'settings' && <SettingsPanel />}
           </motion.div>
         </AnimatePresence>

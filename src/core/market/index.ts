@@ -76,3 +76,10 @@ export {
   type WalletChain,
   type TrackedWallet,
 } from './wallet-account';
+export {
+  SEED_WATCHLIST,
+  sanitizeWatchEntry,
+  type WatchEntry,
+  type WatchEntryInput,
+  type WatchCategory,
+} from './watchlist';
