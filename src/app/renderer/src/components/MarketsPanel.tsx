@@ -362,7 +362,7 @@ export function MarketsPanel({ onOpenChart }: { onOpenChart: (coinId: string) =>
         )}
       </div>
       <p style={{ margin: 0, fontSize: '0.66rem', color: 'var(--text-dim)' }}>
-        Free market data (CoinGecko) · gainers/losers computed from the top 100 by market cap.
+        Coinbase-tradeable coins at live Coinbase prices · market cap, 7d &amp; icons from CoinGecko · gainers/losers from the top 100 by market cap.
       </p>
     </div>
   );

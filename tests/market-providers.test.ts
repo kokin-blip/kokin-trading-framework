@@ -238,4 +238,40 @@ describe('market discovery providers', () => {
     expect(await fetchMarkets(httpReturning(null, false))).toEqual([]);
     expect(await fetchTrending(httpReturning(null, false))).toEqual([]);
   });
+
+  it('fetchCoinbaseMarkets keeps online -USD spot pairs, drops USDC dupes/disabled, dedupes', async () => {
+    const { fetchCoinbaseMarkets } = await import('../src/core/market');
+    const rows = await fetchCoinbaseMarkets(
+      httpReturning({
+        products: [
+          { product_id: 'BTC-USDC', base_display_symbol: 'BTC', base_name: 'Bitcoin', price: '60000', status: 'online', price_percentage_change_24h: '-0.7', approximate_quote_24h_volume: '6e8' }, // dropped: not -USD
+          { product_id: 'BTC-USD', base_display_symbol: 'BTC', base_name: 'Bitcoin', price: '59999', status: 'online', price_percentage_change_24h: '-0.72', approximate_quote_24h_volume: '6.1e8' },
+          { product_id: 'BTC-USD', base_display_symbol: 'BTC', base_name: 'Bitcoin', price: '59000', status: 'online' }, // dropped: dup symbol
+          { product_id: 'SOL-USD', base_display_symbol: 'SOL', base_name: 'Solana', price: '150', status: 'online', approximate_quote_24h_volume: '2e8' },
+          { product_id: 'FOO-USD', base_display_symbol: 'FOO', base_name: 'Foo', price: '1', status: 'online', is_disabled: true }, // dropped: disabled
+          { product_id: 'BAR-USD', base_display_symbol: 'BAR', base_name: 'Bar', price: '0', status: 'online' }, // dropped: no price
+        ],
+      }),
+    );
+    expect(rows.map((r) => r.symbol)).toEqual(['BTC', 'SOL']);
+    expect(rows[0]).toMatchObject({ id: 'BTC', symbol: 'BTC', name: 'Bitcoin', priceUsd: 59999, change24hPct: -0.72, marketCap: null });
+    expect(await fetchCoinbaseMarkets(httpReturning(null, false))).toEqual([]);
+  });
+
+  it('mergeMarkets uses Coinbase price + CoinGecko metadata/id, ranks by mcap', async () => {
+    const { mergeMarkets } = await import('../src/core/market');
+    const cb = [
+      { id: 'SOL', symbol: 'SOL', name: 'Solana', image: null, priceUsd: 150, marketCap: null, rank: null, volume24h: 2e8, change24hPct: 1.2, change7dPct: null, circulatingSupply: null, athUsd: null, athChangePct: null },
+      { id: 'BTC', symbol: 'BTC', name: 'Bitcoin', image: null, priceUsd: 59999, marketCap: null, rank: null, volume24h: 6e8, change24hPct: -0.7, change7dPct: null, circulatingSupply: null, athUsd: null, athChangePct: null },
+      { id: 'ZZZ', symbol: 'ZZZ', name: 'Zed', image: null, priceUsd: 3, marketCap: null, rank: null, volume24h: 5e5, change24hPct: 9, change7dPct: null, circulatingSupply: null, athUsd: null, athChangePct: null },
+    ];
+    const cg = [
+      { id: 'bitcoin', symbol: 'BTC', name: 'Bitcoin', image: 'btc.png', priceUsd: 60100, marketCap: 1.3e12, rank: 1, volume24h: 9e9, change24hPct: -0.6, change7dPct: -3, circulatingSupply: 19e6, athUsd: 99000, athChangePct: -39 },
+      { id: 'solana', symbol: 'SOL', name: 'Solana', image: 'sol.png', priceUsd: 151, marketCap: 7e10, rank: 5, volume24h: 3e9, change24hPct: 1.1, change7dPct: 4, circulatingSupply: 4e8, athUsd: 260, athChangePct: -42 },
+    ];
+    const out = mergeMarkets(cb, cg);
+    expect(out.map((r) => r.id)).toEqual(['bitcoin', 'solana', 'ZZZ']); // mcap desc, cap-less ZZZ last
+    expect(out[0]).toMatchObject({ id: 'bitcoin', priceUsd: 59999, marketCap: 1.3e12, image: 'btc.png', change7dPct: -3 });
+    expect(out[2]).toMatchObject({ id: 'ZZZ', symbol: 'ZZZ', marketCap: null, image: null }); // Coinbase-only coin survives
+  });
 });

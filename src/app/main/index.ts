@@ -52,6 +52,8 @@ import {
   fetchCoinbaseCandles,
   fetchCoinGeckoOhlc,
   fetchMarkets,
+  fetchCoinbaseMarkets,
+  mergeMarkets,
   fetchTrending,
   fetchYields,
   dcaBacktest,
@@ -345,8 +347,15 @@ let marketsCache: { rows: MarketCoinRow[]; at: number } | null = null;
 const MARKETS_TTL_MS = 2 * 60_000;
 async function getMarkets(): Promise<MarketCoinRow[]> {
   if (marketsCache && Date.now() - marketsCache.at < MARKETS_TTL_MS) return marketsCache.rows;
-  if (!marketHttp) return marketsCache?.rows ?? [];
-  const rows = await fetchMarkets(marketHttp);
+  if (!marketHttp && !coinbaseHttp) return marketsCache?.rows ?? [];
+  // Coinbase = the spine (Coinbase-tradeable universe + live price + 24h change);
+  // CoinGecko overlays mcap/7d/ATH/icons and is the full fallback if Coinbase is
+  // down. Fetched in parallel; both degrade to [].
+  const [cb, cg] = await Promise.all([
+    coinbaseHttp ? fetchCoinbaseMarkets(coinbaseHttp) : Promise.resolve([]),
+    marketHttp ? fetchMarkets(marketHttp, 250) : Promise.resolve([]),
+  ]);
+  const rows = cb.length > 0 ? mergeMarkets(cb, cg) : cg;
   if (rows.length > 0) marketsCache = { rows, at: Date.now() };
   return marketsCache?.rows ?? [];
 }

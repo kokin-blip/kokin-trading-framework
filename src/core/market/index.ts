@@ -14,7 +14,15 @@ export {
   type Ohlc,
 } from './prices';
 export { fetchFearGreed, classify, FNG_HOST, type FearGreed } from './feargreed';
-export { fetchMarkets, fetchTrending, type MarketCoin, type TrendingCoin } from './markets';
+export {
+  fetchMarkets,
+  fetchCoinbaseMarkets,
+  mergeMarkets,
+  fetchTrending,
+  COINBASE_BROKERAGE_HOST,
+  type MarketCoin,
+  type TrendingCoin,
+} from './markets';
 export { fetchYields, YIELDS_HOST, type CoinYield } from './yields';
 export { dcaBacktest, type DcaResult } from './dca';
 export { fetchUnlock, unlockSlug, UNLOCKS_HOST, type TokenUnlock } from './unlocks';
