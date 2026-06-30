@@ -172,7 +172,7 @@ export function PaperWalletPanel() {
   return (
     <div style={{ maxWidth: 1100, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
       <div className="fade-up">
-        <p className="eyebrow" style={{ marginBottom: '0.4rem' }}>Paper · Simulation</p>
+        <p className="eyebrow" style={{ marginBottom: '0.4rem' }}>Paper · Simulation<InfoHint id="paperWallet" /></p>
         <h1 className="display" style={{ margin: 0, fontSize: '1.75rem', lineHeight: 1.05 }}>
           A pretend wallet, run against the real market.
         </h1>
@@ -230,7 +230,7 @@ export function PaperWalletPanel() {
         <div className="glass-card" style={{ padding: '1rem 1.25rem', display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
             <span className="eyebrow">Backtest</span>
-            <InfoHint title="Rebalanced vs hold" body="Replays your pretend wallet against real daily closes. The algo track rebalances back to its mix on the chosen cadence; the hold track never trades. Rebalancing conserves value at the moment it happens, so both start equal." />
+            <InfoHint id="paperBacktest" />
           </div>
 
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1.25rem', alignItems: 'center' }}>
@@ -241,7 +241,7 @@ export function PaperWalletPanel() {
               ))}
             </div>
             <div style={{ display: 'flex', gap: '0.35rem', alignItems: 'center' }}>
-              <span style={{ fontSize: '0.7rem', color: 'var(--text-dim)' }}>Rebalance</span>
+              <span style={{ fontSize: '0.7rem', color: 'var(--text-dim)' }}>Rebalance<InfoHint id="paperRebalanceCadence" /></span>
               {CADENCE_OPTS.map((c) => (
                 <button key={c.days} style={c.days === cadence ? chipOn : chip} onClick={() => setCadence(c.days)}>{c.label}</button>
               ))}

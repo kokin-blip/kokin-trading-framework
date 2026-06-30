@@ -22,6 +22,8 @@ const SUGGESTIONS: Record<string, string[]> = {
   allocation: ['What is drift?', 'What is the rebalance band?', 'Does it actually trade?'],
   tax: ['What is realized P&L?', 'What do FIFO and HIFO mean?', 'What is short vs long term?'],
   longterm: ['What does the regime mean?', 'What is RSI?', 'What is the 200-day trend?'],
+  paper: ['What is the paper wallet?', 'How does the backtest work?', 'Does this affect my real holdings?'],
+  watch: ['Whose wallets can I track?', 'Why are attributions unverified?', 'Does this count in my portfolio?'],
   settings: ['Is my data private?', 'How do I connect a wallet?', 'What is the cost-basis method?'],
 };
 const DEFAULT_SUGGESTIONS = ['How do I get started?', 'What is drift?', 'Does kokintrader trade for me?'];
@@ -34,6 +36,9 @@ const FALLBACK =
 const TAB_KEYWORDS: [Tab, string[]][] = [
   ['allocation', ['drift', 'rebalance', 'allocation', 'target', 'weight', 'band']],
   ['tax', ['tax', 'realized', 'disposal', 'fifo', 'hifo', 'lifo', 'short term', 'long term', 'sale', 'sold', 'gain']],
+  // paper/watch before portfolio so "pretend"/"public wallet" don't get caught by portfolio's "wallet".
+  ['paper', ['paper wallet', 'pretend', 'paper trading', 'paper backtest', 'fared']],
+  ['watch', ['watch list', 'watchlist', 'politician', 'arkham', 'public wallet', 'whose wallet', 'unverified']],
   ['portfolio', ['portfolio', 'holding', 'lot', 'cost basis', 'import', 'coinbase', 'wallet', 'add ', 'position']],
   ['longterm', ['long-term', 'longterm', 'trend', 'rsi', 'regime', '200-day', '200 day', 'accumulate']],
   ['settings', ['setting', 'voice', 'connect', 'api key', 'private', 'data', 'theme']],

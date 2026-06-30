@@ -148,4 +148,26 @@ export const HELP: Record<string, HelpEntry> = {
     title: 'Kill switch',
     body: 'Immediately halts all automated activity. A safety stop you can hit any time.',
   },
+  // ── Paper wallet ──
+  paperWallet: {
+    title: 'Paper wallet',
+    body: 'A pretend bag of coins, separate from your real portfolio. Stock it with whatever you like, then backtest how it would have done. No real funds, no real orders — nothing here touches your actual holdings.',
+  },
+  paperBacktest: {
+    title: 'Backtest',
+    body: 'Replays your pretend wallet against real past prices. The “algorithm” track rebalances back to its mix on a schedule; the “buy & hold” track never trades. Both start equal, so the gap shows what rebalancing would have added or cost. Ignores fees, slippage, and taxes.',
+  },
+  paperRebalanceCadence: {
+    title: 'Rebalance cadence',
+    body: 'How often the algorithm track trims winners and tops up laggards back to its target mix — daily, weekly, or monthly. More frequent = more reactive but more trading.',
+  },
+  // ── Watchlist ──
+  watchlist: {
+    title: 'Watch list',
+    body: 'Read-only tracking of OTHER people’s public wallets (politicians, government entities, etc.). Balances are shown live but never mixed into your portfolio. This is for curiosity/transparency, not your accounting.',
+  },
+  watchUnverified: {
+    title: 'Why “unverified”',
+    body: 'Linking a wallet to a person relies on third-party on-chain forensics (e.g. Arkham) and public reporting — it can be wrong, stale, or incomplete. Treat every entry as “reported, not confirmed,” and use the source link to judge for yourself.',
+  },
 };

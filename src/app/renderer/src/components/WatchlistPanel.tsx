@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, type CSSProperties } from 'react';
 import type { WatchlistView, WatchCategory } from '../../../ipc-types';
+import { InfoHint } from './InfoHint';
 
 function fmtUsd(n: number | null): string {
   if (n === null) return '—';
@@ -70,7 +71,7 @@ export function WatchlistPanel() {
   return (
     <div style={{ maxWidth: 1000, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
       <div className="fade-up">
-        <p className="eyebrow" style={{ marginBottom: '0.4rem' }}>Watch · Public wallets</p>
+        <p className="eyebrow" style={{ marginBottom: '0.4rem' }}>Watch · Public wallets<InfoHint id="watchlist" /></p>
         <h1 className="display" style={{ margin: 0, fontSize: '1.75rem', lineHeight: 1.05 }}>
           Follow the money on-chain.
         </h1>
