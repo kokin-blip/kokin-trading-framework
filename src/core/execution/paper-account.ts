@@ -7,6 +7,7 @@
 
 import type { ExecutionIntent, Holding } from '../types';
 import { estimatePlanCosts, type PlanCostEstimate } from './trade-costs';
+import type { SkippedAutoTrade } from './autotrade';
 
 export interface PaperTrade {
   id: string;
@@ -32,6 +33,9 @@ export interface PaperResult {
   turnoverUsd: number;
   /** Conservative estimate of fees/spread/slippage for the paper trades. */
   costEstimate: PlanCostEstimate;
+  /** Proposed moves the paper auto-trader refused to simulate. */
+  skippedTrades: SkippedAutoTrade[];
+  warnings: string[];
   at: number;
 }
 
@@ -45,6 +49,7 @@ export function simulateRebalance(
   intents: ExecutionIntent[],
   now: number,
   genId: () => string,
+  notes: { skippedTrades?: SkippedAutoTrade[]; warnings?: string[] } = {},
 ): PaperResult {
   const positions = new Map<string, PaperPosition>();
   const priceById = new Map<string, number>();
@@ -87,6 +92,8 @@ export function simulateRebalance(
     positions: [...positions.values()],
     turnoverUsd,
     costEstimate: estimatePlanCosts(trades),
+    skippedTrades: notes.skippedTrades ?? [],
+    warnings: notes.warnings ?? [],
     at: now,
   };
 }

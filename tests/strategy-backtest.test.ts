@@ -84,6 +84,30 @@ describe('backtestStrategies', () => {
     expect(r.assets).toEqual(['BTC', 'ETH']);
   });
 
+  it('reports estimated costs and reduces returns when trading costs are enabled', () => {
+    const closes = {
+      BTC: rising(100, 2, 60),
+      ETH: rising(100, 0.1, 60),
+    };
+    const free = backtestStrategies(closes, base, {
+      warmup: 5,
+      rebalanceEveryDays: 2,
+      commissionPct: 0,
+      evalSignal: holdAll,
+    });
+    const costly = backtestStrategies(closes, base, {
+      warmup: 5,
+      rebalanceEveryDays: 2,
+      tradeCosts: { feeBps: 100, spreadBps: 0, slippageBps: 0, minUsefulTradeUsd: 25 },
+      evalSignal: holdAll,
+    });
+
+    expect(costly.passive.costs.totalCostUsd).toBeGreaterThan(0);
+    expect(costly.passive.costs.turnoverUsd).toBeGreaterThan(0);
+    expect(costly.passive.costs.events).toBeGreaterThan(1);
+    expect(costly.passive.equity.at(-1)!.value).toBeLessThan(free.passive.equity.at(-1)!.value);
+  });
+
   it('reports a real Sortino when the series has down days', () => {
     // Up-and-down sawtooth → has downside, so Sortino is finite.
     const saw = Array.from({ length: 60 }, (_, i) => 100 + (i % 2 === 0 ? i : i - 3));

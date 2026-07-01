@@ -59,6 +59,17 @@ function bpsToUsd(amountUsd: number, bps: number): number {
   return Math.max(0, amountUsd) * (Math.max(0, bps) / 10_000);
 }
 
+export function totalTradeCostBps(config: TradeCostConfig = DEFAULT_TRADE_COST_CONFIG): number {
+  return Math.max(0, config.feeBps) + Math.max(0, config.spreadBps) + Math.max(0, config.slippageBps);
+}
+
+export function estimateTurnoverCostUsd(
+  turnoverUsd: number,
+  config: TradeCostConfig = DEFAULT_TRADE_COST_CONFIG,
+): number {
+  return bpsToUsd(turnoverUsd, totalTradeCostBps(config));
+}
+
 function tradeIdentity(trade: CostableTrade): { assetId: string; symbol: string } {
   return {
     assetId: trade.asset?.id ?? trade.assetId ?? trade.symbol ?? 'unknown',

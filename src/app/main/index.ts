@@ -27,6 +27,7 @@ import { askGemini, synthesizeSpeech, DEFAULT_AI_VOICE, DEFAULT_GEMINI_MODEL, ty
 import {
   canExecute,
   planAutoRebalance,
+  applyAutoTradeGuardrails,
   simulateRebalance,
   tiltTargets,
   resolveTiltConfig,
@@ -972,8 +973,12 @@ async function runAutoTrade(): Promise<PaperResult | null> {
   if (!canExecute(mode, killed)) return null;
   const holdings = await pricedHoldings();
   const policy = policyForStrategy(strategy, holdings);
-  const intents = planAutoRebalance(holdings, policy, Date.now());
-  return simulateRebalance(holdings, intents, Date.now(), () => randomUUID());
+  const now = Date.now();
+  const guarded = applyAutoTradeGuardrails(planAutoRebalance(holdings, policy, now), holdings);
+  return simulateRebalance(holdings, guarded.intents, now, () => randomUUID(), {
+    skippedTrades: guarded.skippedTrades,
+    warnings: guarded.warnings,
+  });
 }
 
 /**
@@ -989,22 +994,26 @@ async function getStrategyComparison(): Promise<StrategyComparison> {
   await getLongTermSignals().catch(() => []);
   const holdings = await pricedHoldings();
   const base = basePolicy();
+  const passivePlan = applyAutoTradeGuardrails(planAutoRebalance(holdings, base, now), holdings);
   const passive = simulateRebalance(
     holdings,
-    planAutoRebalance(holdings, base, now),
+    passivePlan.intents,
     now,
     () => randomUUID(),
+    { skippedTrades: passivePlan.skippedTrades, warnings: passivePlan.warnings },
   );
   const signals = signalsForHoldings(holdings);
   const tilt = signals ? tiltTargets(base.targets, signals, readStrategyConfig()) : null;
   const signalPolicy: AllocationPolicy = tilt
     ? { targets: tilt.targets, rebalanceBandPct: base.rebalanceBandPct }
     : base;
+  const signalPlan = applyAutoTradeGuardrails(planAutoRebalance(holdings, signalPolicy, now), holdings);
   const signal = simulateRebalance(
     holdings,
-    planAutoRebalance(holdings, signalPolicy, now),
+    signalPlan.intents,
     now,
     () => randomUUID(),
+    { skippedTrades: signalPlan.skippedTrades, warnings: signalPlan.warnings },
   );
   return {
     passive,

@@ -42,6 +42,8 @@ import type {
   TiltDetail,
   StrategyBacktestResult,
   StrategyMetrics,
+  StrategyCostSummary,
+  TrackResult,
   EquityPoint,
   TiltConfig,
 } from '../core/execution';
@@ -86,7 +88,7 @@ export type {
   PaperBacktestPoint,
 };
 
-export type { TiltDetail, StrategyBacktestResult, StrategyMetrics, EquityPoint, TiltConfig };
+export type { TiltDetail, StrategyBacktestResult, StrategyMetrics, StrategyCostSummary, TrackResult, EquityPoint, TiltConfig };
 
 /** Named risk-appetite presets for the signal strategy. */
 export type TiltPreset = 'cautious' | 'balanced' | 'bold';

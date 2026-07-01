@@ -19,6 +19,9 @@ function ratio(n: number | null): string {
   if (n === null || !Number.isFinite(n)) return '—';
   return n.toFixed(2);
 }
+function usd(n: number): string {
+  return `$${Math.abs(n).toLocaleString('en-US', { maximumFractionDigits: 0 })}`;
+}
 function pnlColor(n: number | null): string {
   if (n === null || n === 0) return 'var(--text-muted)';
   return n > 0 ? 'var(--tier-low)' : 'var(--tier-high)';
@@ -101,12 +104,13 @@ function MetricsTable({ view }: { view: StrategyBacktestView }) {
   const cell: React.CSSProperties = { fontSize: '0.78rem', textAlign: 'right', fontVariantNumeric: 'tabular-nums' };
 
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: '1fr repeat(4, minmax(58px, auto))', gap: '0.4rem 0.9rem', alignItems: 'center', marginTop: '0.5rem' }}>
+    <div style={{ display: 'grid', gridTemplateColumns: '1fr repeat(5, minmax(58px, auto))', gap: '0.4rem 0.9rem', alignItems: 'center', marginTop: '0.5rem' }}>
       <span />
       <span style={head}>
         Return
       </span>
       <span style={head}>Max DD</span>
+      <span style={head}>Est. cost</span>
       <span style={{ ...head, display: 'flex', justifyContent: 'flex-end', alignItems: 'center' }}>
         Sortino<InfoHint id="sortino" align="right" />
       </span>
@@ -124,6 +128,9 @@ function MetricsTable({ view }: { view: StrategyBacktestView }) {
             </span>
             <span style={{ ...cell, color: pnlColor(t.r.metrics.totalReturnPct) }}>{pct(t.r.metrics.totalReturnPct)}</span>
             <span style={{ ...cell, color: 'var(--tier-high)' }}>{pct(t.r.metrics.maxDrawdownPct)}</span>
+            <span style={{ ...cell, color: t.r.costs.totalCostUsd > 0 ? 'var(--text-muted)' : 'var(--text-dim)' }}>
+              {usd(t.r.costs.totalCostUsd)}
+            </span>
             <span style={{ ...cell, fontWeight: wins ? 700 : 500, color: wins ? 'var(--accent)' : 'var(--text)' }}>{ratio(t.r.metrics.sortino)}</span>
             <span style={cell}>{ratio(t.r.metrics.calmar)}</span>
           </div>
@@ -225,7 +232,7 @@ export function StrategyBacktestCard() {
           })()}
           <p style={{ margin: '0.7rem 0 0', fontSize: '0.64rem', color: 'var(--text-dim)', lineHeight: 1.5 }}>
             {view.days} tradeable days · rebalanced every {view.rebalanceEveryDays}d · based on {BASED_ON_LABEL[view.basedOn]}.
-            Ranked on <strong>Sortino</strong> (return per unit of downside) — most meaningful once the window includes an up-market.
+            Returns are net of estimated fee/spread/slippage. Ranked on <strong>Sortino</strong> (return per unit of downside) — most meaningful once the window includes an up-market.
             Free data caps it at ~165 days, so today this mainly tests capital preservation. Simulated, look-ahead-free; past results don’t predict the future.
           </p>
         </>

@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { estimatePlanCosts, estimateTradeCost } from '../src/core/execution/trade-costs';
+import {
+  estimatePlanCosts,
+  estimateTradeCost,
+  estimateTurnoverCostUsd,
+  totalTradeCostBps,
+} from '../src/core/execution/trade-costs';
 
 describe('estimateTradeCost', () => {
   it('estimates fee, spread, and slippage from basis-point settings', () => {
@@ -51,5 +56,14 @@ describe('estimatePlanCosts', () => {
     expect(estimate.totalCostUsd).toBe(0);
     expect(estimate.costPctOfTurnover).toBe(0);
     expect(estimate.warnings).toEqual([]);
+  });
+});
+
+describe('turnover cost helpers', () => {
+  it('estimates cost from turnover without per-asset trade rows', () => {
+    const config = { feeBps: 50, spreadBps: 10, slippageBps: 5, minUsefulTradeUsd: 25 };
+
+    expect(totalTradeCostBps(config)).toBe(65);
+    expect(estimateTurnoverCostUsd(2000, config)).toBeCloseTo(13, 6);
   });
 });

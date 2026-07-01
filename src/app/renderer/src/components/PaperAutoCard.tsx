@@ -32,7 +32,9 @@ function TrackColumn({ label, result, active }: { label: string; result: PaperRe
       {result === null ? (
         <p style={{ margin: '0.4rem 0 0', fontSize: '0.72rem', color: 'var(--text-dim)' }}>—</p>
       ) : result.trades.length === 0 ? (
-        <p style={{ margin: '0.4rem 0 0', fontSize: '0.72rem', color: 'var(--text-dim)' }}>On target — no moves.</p>
+        <p style={{ margin: '0.4rem 0 0', fontSize: '0.72rem', color: 'var(--text-dim)' }}>
+          {result.skippedTrades.length > 0 ? 'Guardrails skipped all moves.' : 'On target — no moves.'}
+        </p>
       ) : (
         <>
           <div style={{ fontSize: '0.66rem', color: 'var(--text-dim)', marginTop: '0.35rem' }}>
@@ -57,6 +59,11 @@ function TrackColumn({ label, result, active }: { label: string; result: PaperRe
             ))}
           </div>
         </>
+      )}
+      {result !== null && result.warnings.length > 0 && (
+        <p style={{ margin: '0.45rem 0 0', fontSize: '0.66rem', color: 'var(--tier-medium)', lineHeight: 1.35 }}>
+          {result.warnings[0]}
+        </p>
       )}
     </div>
   );

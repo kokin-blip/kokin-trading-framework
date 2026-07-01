@@ -1,4 +1,13 @@
-export { canExecute, planAutoRebalance, type AutoTradeMode } from './autotrade';
+export {
+  canExecute,
+  planAutoRebalance,
+  applyAutoTradeGuardrails,
+  DEFAULT_AUTO_TRADE_GUARDRAILS,
+  type AutoTradeMode,
+  type AutoTradeGuardrails,
+  type GuardedAutoRebalance,
+  type SkippedAutoTrade,
+} from './autotrade';
 export {
   assetConviction,
   tiltTargets,
@@ -38,6 +47,7 @@ export {
   backtestStrategies,
   type EquityPoint,
   type StrategyMetrics,
+  type StrategyCostSummary,
   type TrackResult,
   type StrategyBacktestResult,
   type StrategyBacktestOptions,

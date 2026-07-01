@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canExecute, planAutoRebalance } from '../src/core/execution/autotrade';
+import { applyAutoTradeGuardrails, canExecute, planAutoRebalance } from '../src/core/execution/autotrade';
 import { simulateRebalance } from '../src/core/execution/paper-account';
 import type { AllocationPolicy, AssetRef, Holding } from '../src/core/types';
 
@@ -58,6 +58,37 @@ describe('planAutoRebalance', () => {
   });
 });
 
+describe('applyAutoTradeGuardrails', () => {
+  it('skips trades below the minimum size', () => {
+    const intents = [
+      { asset: asset('BTC'), side: 'buy' as const, amountUsd: 10, origin: 'rebalance' as const, urgency: 'passive' as const },
+      { asset: asset('ETH'), side: 'buy' as const, amountUsd: 100, origin: 'rebalance' as const, urgency: 'passive' as const },
+    ];
+    const guarded = applyAutoTradeGuardrails(intents, [holding('BTC', 1, 1000), holding('ETH', 1, 1000)]);
+
+    expect(guarded.intents.map((i) => i.asset.id)).toEqual(['ETH']);
+    expect(guarded.skippedTrades).toHaveLength(1);
+    expect(guarded.skippedTrades[0]!.reason).toContain('minimum trade size');
+    expect(guarded.warnings[0]).toContain('skipped');
+  });
+
+  it('blocks the run when turnover exceeds the per-run cap', () => {
+    const intents = [
+      { asset: asset('BTC'), side: 'sell' as const, amountUsd: 900, origin: 'rebalance' as const, urgency: 'passive' as const },
+    ];
+    const guarded = applyAutoTradeGuardrails(intents, [holding('BTC', 1, 1000)], {
+      minTradeUsd: 25,
+      maxTurnoverPct: 0.5,
+      maxTradeCostPct: 2,
+      maxTrades: 8,
+    });
+
+    expect(guarded.intents).toEqual([]);
+    expect(guarded.skippedTrades[0]!.reason).toContain('turnover exceeds');
+    expect(guarded.warnings[0]).toContain('stood down');
+  });
+});
+
 describe('simulateRebalance', () => {
   it('applies intents to current holdings, clamps sells, logs trades', () => {
     let n = 0;
@@ -73,6 +104,8 @@ describe('simulateRebalance', () => {
     expect(res.turnoverUsd).toBe(8000);
     expect(res.costEstimate.turnoverUsd).toBe(8000);
     expect(res.costEstimate.totalCostUsd).toBeCloseTo(68, 6);
+    expect(res.skippedTrades).toEqual([]);
+    expect(res.warnings).toEqual([]);
     const btc = res.positions.find((p) => p.assetId === 'BTC')!;
     const eth = res.positions.find((p) => p.assetId === 'ETH')!;
     expect(btc.quantity).toBeCloseTo(5, 6); // 9 - 4000/1000

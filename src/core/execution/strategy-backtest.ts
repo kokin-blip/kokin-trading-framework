@@ -19,6 +19,11 @@
 
 import { momentumTargets, type MomentumConfig } from './momentum';
 import { tiltTargets, type AssetSignal, type TiltConfig, DEFAULT_TILT_CONFIG } from './signal-tilt';
+import {
+  DEFAULT_TRADE_COST_CONFIG,
+  estimateTurnoverCostUsd,
+  type TradeCostConfig,
+} from './trade-costs';
 
 /** A point on a strategy's equity curve. */
 export interface EquityPoint {
@@ -41,9 +46,21 @@ export interface StrategyMetrics {
   calmar: number | null;
 }
 
+export interface StrategyCostSummary {
+  /** Total dollars moved across all allocation/rebalance events. */
+  turnoverUsd: number;
+  /** Total estimated fees/spread/slippage charged to the equity curve. */
+  totalCostUsd: number;
+  /** Cost as percent of the starting notional. */
+  costPctOfStart: number;
+  /** Number of allocation/rebalance events charged. */
+  events: number;
+}
+
 export interface TrackResult {
   equity: EquityPoint[];
   metrics: StrategyMetrics;
+  costs: StrategyCostSummary;
 }
 
 export interface StrategyBacktestResult {
@@ -69,6 +86,8 @@ export interface StrategyBacktestOptions {
   rebalanceEveryDays: number;
   /** Round-trip cost per unit turnover, percent (default 0.1%). */
   commissionPct?: number;
+  /** Preferred cost model: exchange fee + spread + slippage in basis points. */
+  tradeCosts?: TradeCostConfig;
   tilt?: TiltConfig;
   momentum?: MomentumConfig;
   /** Per-asset read for the signal track; same fn applied to each asset's closes. */
@@ -77,6 +96,26 @@ export interface StrategyBacktestOptions {
 
 const YEAR = 365;
 const START_VALUE = 10_000;
+
+const EMPTY_COSTS: StrategyCostSummary = {
+  turnoverUsd: 0,
+  totalCostUsd: 0,
+  costPctOfStart: 0,
+  events: 0,
+};
+
+function resolveTradeCosts(opts: StrategyBacktestOptions): TradeCostConfig {
+  if (opts.tradeCosts) return opts.tradeCosts;
+  if (opts.commissionPct !== undefined) {
+    return {
+      feeBps: Math.max(0, opts.commissionPct) * 100,
+      spreadBps: 0,
+      slippageBps: 0,
+      minUsefulTradeUsd: DEFAULT_TRADE_COST_CONFIG.minUsefulTradeUsd,
+    };
+  }
+  return DEFAULT_TRADE_COST_CONFIG;
+}
 
 function normalize(targets: { assetId: string; weight: number }[]): Map<string, number> {
   const sum = targets.reduce((s, t) => s + Math.max(0, t.weight), 0);
@@ -99,10 +138,10 @@ function rebalance(
   units: Map<string, number>,
   prices: Map<string, number>,
   weights: Map<string, number>,
-  commissionPct: number,
-): { cash: number; units: Map<string, number> } {
+  tradeCosts: TradeCostConfig,
+): { cash: number; units: Map<string, number>; turnoverUsd: number; costUsd: number } {
   const v = bookValue(cash, units, prices);
-  if (v <= 0) return { cash, units };
+  if (v <= 0) return { cash, units, turnoverUsd: 0, costUsd: 0 };
   let turnover = 0;
   for (const [id, price] of prices) {
     const oldVal = (units.get(id) ?? 0) * price;
@@ -112,7 +151,7 @@ function rebalance(
   const cashOld = cash;
   const cashNew = (1 - [...weights.values()].reduce((s, w) => s + w, 0)) * v;
   turnover += Math.abs(cashNew - cashOld); // moving in/out of cash is turnover too
-  const cost = (commissionPct / 100) * turnover;
+  const cost = estimateTurnoverCostUsd(turnover, tradeCosts);
   const vAfter = Math.max(0, v - cost);
 
   const newUnits = new Map<string, number>();
@@ -120,7 +159,21 @@ function rebalance(
     if (price > 0) newUnits.set(id, ((weights.get(id) ?? 0) * vAfter) / price);
   }
   const invested = [...weights.values()].reduce((s, w) => s + w, 0);
-  return { cash: Math.max(0, (1 - invested) * vAfter), units: newUnits };
+  return { cash: Math.max(0, (1 - invested) * vAfter), units: newUnits, turnoverUsd: turnover, costUsd: cost };
+}
+
+function addCost(
+  costs: StrategyCostSummary,
+  event: { turnoverUsd: number; costUsd: number },
+): StrategyCostSummary {
+  const turnoverUsd = costs.turnoverUsd + event.turnoverUsd;
+  const totalCostUsd = costs.totalCostUsd + event.costUsd;
+  return {
+    turnoverUsd,
+    totalCostUsd,
+    costPctOfStart: (totalCostUsd / START_VALUE) * 100,
+    events: costs.events + (event.turnoverUsd > 0 ? 1 : 0),
+  };
 }
 
 function metricsFrom(equity: EquityPoint[]): StrategyMetrics {
@@ -181,13 +234,13 @@ export function backtestStrategies(
   baseTargets: { assetId: string; weight: number }[],
   opts: StrategyBacktestOptions,
 ): StrategyBacktestResult {
-  const commissionPct = opts.commissionPct ?? 0.1;
+  const tradeCosts = resolveTradeCosts(opts);
   const tiltOpts = opts.tilt ?? DEFAULT_TILT_CONFIG;
 
   // Use only assets that have history AND a (positive) base weight.
   const baseWeights = normalize(baseTargets);
   const assets = [...baseWeights.keys()].filter((id) => (closesById[id]?.length ?? 0) > 0);
-  const empty: TrackResult = { equity: [], metrics: metricsFrom([]) };
+  const empty: TrackResult = { equity: [], metrics: metricsFrom([]), costs: EMPTY_COSTS };
   if (assets.length === 0) {
     return { hold: empty, passive: empty, signal: empty, momentum: empty, assets: [], days: 0, rebalanceEveryDays: opts.rebalanceEveryDays };
   }
@@ -210,13 +263,37 @@ export function backtestStrategies(
   // Initialize all four books fully allocated to the base mix at day `start`.
   const init = () => {
     const cash = START_VALUE;
-    const r = rebalance(cash, new Map(), pricesAt(start), keptBase, commissionPct);
+    const r = rebalance(cash, new Map(), pricesAt(start), keptBase, tradeCosts);
     return r;
   };
   const hold = init();
   let passive = init();
   let signal = init();
   let momentum = init();
+  const holdCosts: StrategyCostSummary = {
+    turnoverUsd: hold.turnoverUsd,
+    totalCostUsd: hold.costUsd,
+    costPctOfStart: (hold.costUsd / START_VALUE) * 100,
+    events: hold.turnoverUsd > 0 ? 1 : 0,
+  };
+  let passiveCosts: StrategyCostSummary = {
+    turnoverUsd: passive.turnoverUsd,
+    totalCostUsd: passive.costUsd,
+    costPctOfStart: (passive.costUsd / START_VALUE) * 100,
+    events: passive.turnoverUsd > 0 ? 1 : 0,
+  };
+  let signalCosts: StrategyCostSummary = {
+    turnoverUsd: signal.turnoverUsd,
+    totalCostUsd: signal.costUsd,
+    costPctOfStart: (signal.costUsd / START_VALUE) * 100,
+    events: signal.turnoverUsd > 0 ? 1 : 0,
+  };
+  let momentumCosts: StrategyCostSummary = {
+    turnoverUsd: momentum.turnoverUsd,
+    totalCostUsd: momentum.costUsd,
+    costPctOfStart: (momentum.costUsd / START_VALUE) * 100,
+    events: momentum.turnoverUsd > 0 ? 1 : 0,
+  };
 
   const holdEq: EquityPoint[] = [];
   const passiveEq: EquityPoint[] = [];
@@ -229,7 +306,8 @@ export function backtestStrategies(
 
     // Rebalance on cadence (not on the first day — already allocated).
     if (tIdx > 0 && tIdx % opts.rebalanceEveryDays === 0) {
-      passive = rebalance(passive.cash, passive.units, prices, keptBase, commissionPct);
+      passive = rebalance(passive.cash, passive.units, prices, keptBase, tradeCosts);
+      passiveCosts = addCost(passiveCosts, passive);
 
       // Signal: read each asset from data up to today → tilt → rebalance.
       const signals: AssetSignal[] = [];
@@ -239,7 +317,8 @@ export function backtestStrategies(
       }
       const tilted = tiltTargets(baseTargetList, signals, tiltOpts);
       const weights = new Map(tilted.targets.map((t) => [t.assetId, t.weight]));
-      signal = rebalance(signal.cash, signal.units, prices, weights, commissionPct);
+      signal = rebalance(signal.cash, signal.units, prices, weights, tradeCosts);
+      signalCosts = addCost(signalCosts, signal);
 
       // Momentum: rank/scale from data up to today. If no asset has enough
       // lookback yet, stay with the passive base mix rather than fabricating a
@@ -249,7 +328,8 @@ export function backtestStrategies(
       const mom = momentumTargets(baseTargetList, closesToDate, opts.momentum);
       const momentumWeights =
         mom.stats.length > 0 ? new Map(mom.targets.map((t) => [t.assetId, t.weight])) : keptBase;
-      momentum = rebalance(momentum.cash, momentum.units, prices, momentumWeights, commissionPct);
+      momentum = rebalance(momentum.cash, momentum.units, prices, momentumWeights, tradeCosts);
+      momentumCosts = addCost(momentumCosts, momentum);
     }
 
     holdEq.push({ t: tIdx, value: bookValue(hold.cash, hold.units, prices) });
@@ -259,10 +339,10 @@ export function backtestStrategies(
   }
 
   return {
-    hold: { equity: holdEq, metrics: metricsFrom(holdEq) },
-    passive: { equity: passiveEq, metrics: metricsFrom(passiveEq) },
-    signal: { equity: signalEq, metrics: metricsFrom(signalEq) },
-    momentum: { equity: momentumEq, metrics: metricsFrom(momentumEq) },
+    hold: { equity: holdEq, metrics: metricsFrom(holdEq), costs: holdCosts },
+    passive: { equity: passiveEq, metrics: metricsFrom(passiveEq), costs: passiveCosts },
+    signal: { equity: signalEq, metrics: metricsFrom(signalEq), costs: signalCosts },
+    momentum: { equity: momentumEq, metrics: metricsFrom(momentumEq), costs: momentumCosts },
     assets,
     days: L - start,
     rebalanceEveryDays: opts.rebalanceEveryDays,
