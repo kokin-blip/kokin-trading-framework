@@ -65,8 +65,8 @@ describe('matchHelp', () => {
 });
 
 describe('system prompt', () => {
-  it('grounds the advisor and forbids financial advice', () => {
+  it('grounds the advisor and keeps the not-a-licensed-advisor disclaimer', () => {
     expect(ADVISOR_SYSTEM_PROMPT.length).toBeGreaterThan(100);
-    expect(ADVISOR_SYSTEM_PROMPT.toLowerCase()).toContain('not a financial advisor');
+    expect(ADVISOR_SYSTEM_PROMPT.toLowerCase()).toContain('not a licensed financial advisor');
   });
 });

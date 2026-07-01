@@ -1,10 +1,39 @@
 export { canExecute, planAutoRebalance, type AutoTradeMode } from './autotrade';
 export {
+  assetConviction,
+  tiltTargets,
+  resolveTiltConfig,
+  DEFAULT_TILT_CONFIG,
+  TILT_PRESETS,
+  type TiltAction,
+  type AssetSignal,
+  type TiltDetail,
+  type TiltResult,
+  type TiltConfig,
+} from './signal-tilt';
+export {
+  momentumStat,
+  momentumTargets,
+  DEFAULT_MOMENTUM_CONFIG,
+  type MomentumConfig,
+  type MomentumStat,
+  type MomentumTargetResult,
+} from './momentum';
+export {
   simulateRebalance,
   type PaperTrade,
   type PaperPosition,
   type PaperResult,
 } from './paper-account';
+export {
+  backtestStrategies,
+  type EquityPoint,
+  type StrategyMetrics,
+  type TrackResult,
+  type StrategyBacktestResult,
+  type StrategyBacktestOptions,
+  type SignalEvaluator,
+} from './strategy-backtest';
 export {
   valuePositions,
   backtestPaperWallet,

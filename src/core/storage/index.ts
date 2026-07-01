@@ -3,6 +3,8 @@ import { dirname } from 'node:path';
 import Database from 'better-sqlite3';
 import { migrations as defaultMigrations, type Migration } from './migrations';
 import type { AllocationPolicy, AssetRef, CostBasisMethod, Disposal, TaxLot } from '../types';
+import type { PortfolioSnapshot } from '../portfolio/performance';
+import { dayKey } from '../portfolio/performance';
 
 export type { Migration } from './migrations';
 export { migrations } from './migrations';
@@ -263,6 +265,55 @@ export function listDisposals(db: Db, assetId?: string): Disposal[] {
       : db.prepare('SELECT * FROM disposals WHERE asset_id = ? ORDER BY disposed_at DESC').all(assetId)
   ) as DisposalRow[];
   return rows.map(toDisposal);
+}
+
+// ---------------------------------------------------------------------------
+// Portfolio snapshots — forward-only daily value history (migration 11)
+// ---------------------------------------------------------------------------
+
+interface SnapshotRow {
+  at: number;
+  value_usd: number;
+  cost_usd: number;
+  realized_pnl_usd: number;
+}
+
+const toSnapshot = (r: SnapshotRow): PortfolioSnapshot => ({
+  at: r.at,
+  valueUsd: r.value_usd,
+  costUsd: r.cost_usd,
+  realizedPnlUsd: r.realized_pnl_usd,
+});
+
+/**
+ * Record one daily {@link PortfolioSnapshot}. The timestamp is normalized to its
+ * day-start, so multiple recordings within a day upsert (last write that day
+ * wins) rather than appending — one row per day.
+ */
+export function upsertPortfolioSnapshot(snapshot: PortfolioSnapshot, db: Db): void {
+  db.prepare(
+    `INSERT INTO portfolio_snapshots (at, value_usd, cost_usd, realized_pnl_usd)
+     VALUES (@at, @value_usd, @cost_usd, @realized_pnl_usd)
+     ON CONFLICT(at) DO UPDATE SET
+       value_usd = excluded.value_usd,
+       cost_usd = excluded.cost_usd,
+       realized_pnl_usd = excluded.realized_pnl_usd`,
+  ).run({
+    at: dayKey(snapshot.at),
+    value_usd: snapshot.valueUsd,
+    cost_usd: snapshot.costUsd,
+    realized_pnl_usd: snapshot.realizedPnlUsd,
+  });
+}
+
+/** All snapshots, oldest-first; pass `sinceMs` to scope to recent history. */
+export function listPortfolioSnapshots(db: Db, sinceMs?: number): PortfolioSnapshot[] {
+  const rows = (
+    sinceMs === undefined
+      ? db.prepare('SELECT * FROM portfolio_snapshots ORDER BY at ASC').all()
+      : db.prepare('SELECT * FROM portfolio_snapshots WHERE at >= ? ORDER BY at ASC').all(sinceMs)
+  ) as SnapshotRow[];
+  return rows.map(toSnapshot);
 }
 
 /** Settings key for the rebalance band, stored alongside the targets table. */

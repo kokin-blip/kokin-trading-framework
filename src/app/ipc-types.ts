@@ -25,7 +25,13 @@ import type {
   RebalancePlan,
   RebalanceTrade,
 } from '../core/types';
-import type { TaxSummary } from '../core/portfolio';
+import type {
+  TaxSummary,
+  PerformanceSummary,
+  PortfolioSnapshot,
+  HarvestSummary,
+  HarvestOpportunity,
+} from '../core/portfolio';
 import type {
   AutoTradeMode,
   PaperResult,
@@ -33,9 +39,15 @@ import type {
   PaperPosition,
   PaperBacktest,
   PaperBacktestPoint,
+  TiltDetail,
+  StrategyBacktestResult,
+  StrategyMetrics,
+  EquityPoint,
+  TiltConfig,
 } from '../core/execution';
 import type { WalletChain, TrackedWallet, WatchEntry, WatchEntryInput, WatchCategory } from '../core/market';
 import type { AdvisorTurn, TtsAudio } from '../core/advisor';
+import type { Alert, AlertKind, AlertSeverity, AlertRulesConfig } from '../core/alerts';
 
 export type {
   MajorCoin,
@@ -62,6 +74,10 @@ export type {
   RebalancePlan,
   RebalanceTrade,
   TaxSummary,
+  PerformanceSummary,
+  PortfolioSnapshot,
+  HarvestSummary,
+  HarvestOpportunity,
   AutoTradeMode,
   PaperResult,
   PaperTrade,
@@ -70,11 +86,76 @@ export type {
   PaperBacktestPoint,
 };
 
+export type { TiltDetail, StrategyBacktestResult, StrategyMetrics, EquityPoint, TiltConfig };
+
+/** Named risk-appetite presets for the signal strategy. */
+export type TiltPreset = 'cautious' | 'balanced' | 'bold';
+
+/** A patch to the strategy config: an optional preset to start from + field overrides. */
+export type StrategyConfigPatch = Partial<TiltConfig> & { preset?: TiltPreset };
+
+/** Which paper strategy the auto-trader runs. `passive` = rebalance to base targets. */
+export type AutoStrategy = 'passive' | 'signal';
+
+/**
+ * Playback series — normalized wallet-value paths per $1 (start = 1.0) for
+ * buy-&-hold, DCA, and the signal strategy over the same window. The renderer
+ * animates a cursor along these and scales to the chosen invest amount live.
+ */
+export interface PlaybackData {
+  /** Coin symbol or a mix label ("your targets"/"the majors"…). */
+  label: string;
+  basedOn: 'coin' | 'targets' | 'holdings' | 'majors';
+  /** Number of daily points. */
+  days: number;
+  /** Approx timestamp of the first point. */
+  startMs: number;
+  dayMs: number;
+  /** Buy-&-hold wallet value per $1 invested at day 0 (hold[0] = 1). */
+  hold: number[];
+  /** Signal strategy wallet value per $1. */
+  signal: number[];
+  /** DCA wallet value per $1 total planned (money added over time). */
+  dca: number[];
+  /** Fraction of the total invest deployed by each day (DCA). */
+  dcaDeployed: number[];
+  dcaEveryDays: number;
+}
+
+/** The strategy backtest (hold vs passive vs signal) + what mix it was based on. */
+export interface StrategyBacktestView extends StrategyBacktestResult {
+  /** Where the base mix came from: the user's saved targets, their holdings, or the majors. */
+  basedOn: 'targets' | 'holdings' | 'majors';
+  /** The base weights used (assetId → weight), for display. */
+  baseMix: { assetId: string; weight: number }[];
+  asOf: number;
+}
+
 /** The auto-trade activation state. `off` = tracking only (default). */
 export interface AutoTradeState {
   mode: AutoTradeMode;
   /** When true, all automation is halted (the kill switch). */
   killed: boolean;
+  /** The active paper strategy (passive rebalance vs signal-tilted). */
+  strategy: AutoStrategy;
+}
+
+/** One strategy's simulated rebalance + how much it would move. */
+export interface StrategyTrack {
+  result: PaperResult;
+}
+
+/** Side-by-side compare of the passive vs signal-tilted paper strategies (right now). */
+export interface StrategyComparison {
+  passive: PaperResult;
+  signal: PaperResult;
+  /** Per-asset tilt the signal strategy applied (action, conviction, base→tilted weight). */
+  tilt: TiltDetail[];
+  /** Cash the signal tilt would raise (0–1), if defensive. */
+  cashWeight: number;
+  /** True when long-term signals were available to tilt with. */
+  haveSignals: boolean;
+  asOf: number;
 }
 
 /** One pretend-wallet holding, valued live. */
@@ -111,6 +192,16 @@ export interface PaperBacktestInput {
 }
 
 export type { WalletChain, TrackedWallet, WatchEntry, WatchEntryInput, WatchCategory, AdvisorTurn, TtsAudio };
+export type { Alert, AlertKind, AlertSeverity, AlertRulesConfig };
+
+/** The alerts surface: recent alerts (newest-first), unread count, and the rules. */
+export interface AlertsView {
+  alerts: Alert[];
+  unread: number;
+  config: AlertRulesConfig;
+  /** Whether the OS supports native notifications (informational). */
+  notificationsSupported: boolean;
+}
 
 /** A watched public wallet, valued at live prices. */
 export interface WatchEntryView extends WatchEntry {
@@ -167,6 +258,22 @@ export interface WalletSyncResult {
 export interface TaxView {
   disposals: Disposal[];
   summary: TaxSummary;
+}
+
+/** Tax-loss harvesting view: losing positions you could realize to offset gains. */
+export interface HarvestView extends HarvestSummary {
+  asOf: number;
+}
+
+/** Result of a disposals CSV export. */
+export interface ExportResult {
+  ok: boolean;
+  /** Rows written (excluding header). */
+  count: number;
+  /** Where it was saved, when ok. */
+  path?: string;
+  /** Why it failed / was cancelled. */
+  error?: string;
 }
 
 /** Fields the user supplies to record a sale (a disposal against open lots). */
@@ -341,6 +448,8 @@ export interface UserSettings {
   coinbasePrimary: boolean;
   /** Fall back to CoinGecko's free tier when Coinbase has no data. */
   coinGeckoFallback: boolean;
+  /** Let the Iznob advisor swear (on-brand). Off = keep it clean. */
+  iznobSwearing: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -367,6 +476,8 @@ export const IPC = {
   ALLOCATION_SUGGEST: 'kokintrader:allocation:suggest',
   TAX_VIEW: 'kokintrader:tax:view',
   RECORD_SALE: 'kokintrader:tax:record-sale',
+  HARVEST_VIEW: 'kokintrader:tax:harvest',
+  TAX_EXPORT: 'kokintrader:tax:export',
   COINBASE_STATUS: 'kokintrader:coinbase:status',
   COINBASE_CONNECT: 'kokintrader:coinbase:connect',
   COINBASE_SYNC: 'kokintrader:coinbase:sync',
@@ -375,6 +486,12 @@ export const IPC = {
   AUTOTRADE_SET_MODE: 'kokintrader:autotrade:set-mode',
   AUTOTRADE_KILL: 'kokintrader:autotrade:kill',
   AUTOTRADE_RUN: 'kokintrader:autotrade:run',
+  AUTOTRADE_SET_STRATEGY: 'kokintrader:autotrade:set-strategy',
+  STRATEGY_COMPARE: 'kokintrader:autotrade:compare',
+  STRATEGY_BACKTEST: 'kokintrader:autotrade:backtest',
+  STRATEGY_CONFIG_GET: 'kokintrader:autotrade:config-get',
+  STRATEGY_CONFIG_SET: 'kokintrader:autotrade:config-set',
+  PLAYBACK_DATA: 'kokintrader:playback:data',
   PAPER_WALLET_GET: 'kokintrader:paper:get',
   PAPER_WALLET_SET: 'kokintrader:paper:set',
   PAPER_WALLET_CLEAR: 'kokintrader:paper:clear',
@@ -398,6 +515,11 @@ export const IPC = {
   COINS_SEARCH: 'kokintrader:coins:search',
   LONG_TERM: 'kokintrader:longterm:signals',
   LONG_TERM_SIM: 'kokintrader:longterm:sim',
+  PERFORMANCE_VIEW: 'kokintrader:performance:view',
+  ALERTS_GET: 'kokintrader:alerts:get',
+  ALERTS_CONFIG_SET: 'kokintrader:alerts:config-set',
+  ALERTS_MARK_READ: 'kokintrader:alerts:mark-read',
+  ALERTS_CLEAR: 'kokintrader:alerts:clear',
   SETTINGS_GET: 'kokintrader:settings:get',
   SETTINGS_SET: 'kokintrader:settings:set',
 } as const;
@@ -438,6 +560,10 @@ export interface PumpDeckAPI {
   getTaxView(): Promise<TaxView>;
   /** Record a sale → disposals; returns fresh tax + portfolio views + shortfall. */
   recordSale(input: RecordSaleInput): Promise<RecordSaleResult>;
+  /** Tax-loss harvesting opportunities: open positions at an unrealized loss, priced live. */
+  getHarvestView(): Promise<HarvestView>;
+  /** Export disposals to a CSV file (calendar `year`, or all when omitted) via a save dialog. */
+  exportTaxCsv(year?: number): Promise<ExportResult>;
   /** Whether a read-only Coinbase API key is connected. */
   getCoinbaseStatus(): Promise<CoinbaseStatus>;
   /** Store a read-only Coinbase API key in the keychain; returns the new status. */
@@ -454,6 +580,18 @@ export interface PumpDeckAPI {
   setKillSwitch(on: boolean): Promise<AutoTradeState>;
   /** Run one paper auto-rebalance simulation; null when not armed/executable. */
   runAutoTrade(): Promise<PaperResult | null>;
+  /** Set the paper strategy ('passive' | 'signal'); returns the new state. */
+  setAutoStrategy(strategy: AutoStrategy): Promise<AutoTradeState>;
+  /** Compare the passive vs signal-tilted paper strategies on the current portfolio. */
+  getStrategyComparison(): Promise<StrategyComparison>;
+  /** Backtest hold vs passive vs signal over real daily history (risk-adjusted metrics). */
+  getStrategyBacktest(rebalanceEveryDays?: number): Promise<StrategyBacktestView>;
+  /** The signal strategy's tunable tilt config. */
+  getStrategyConfig(): Promise<TiltConfig>;
+  /** Update the tilt config (optionally from a preset); returns the merged config. */
+  setStrategyConfig(patch: StrategyConfigPatch): Promise<TiltConfig>;
+  /** Playback series (hold/DCA/signal per $1) for a coin, or the mix when coinId omitted. */
+  getPlaybackData(coinId?: string, dcaEveryDays?: number): Promise<PlaybackData>;
   /** The pretend wallet, valued at live prices. */
   getPaperWallet(): Promise<PaperWalletView>;
   /** Add/update a pretend-wallet position (quantity ≤ 0 removes); returns the view. */
@@ -504,6 +642,16 @@ export interface PumpDeckAPI {
   getLongTermSignals(): Promise<LongTermSignal[]>;
   /** Run a windowed backtest for one coin. */
   runLongTermSim(coinId: string, windowDays: number): Promise<LongTermSim>;
+  /** Portfolio value-over-time history + performance metrics (forward-only daily snapshots). */
+  getPerformanceView(): Promise<PerformanceSummary>;
+  /** Recent alerts + unread count + the alert rules. Poll for the header bell badge. */
+  getAlerts(): Promise<AlertsView>;
+  /** Update which alert rules are on + the big-move threshold; returns the fresh view. */
+  setAlertRules(patch: Partial<AlertRulesConfig>): Promise<AlertsView>;
+  /** Mark all alerts read (clears the unread badge); returns the fresh view. */
+  markAlertsRead(): Promise<AlertsView>;
+  /** Clear the alert history; returns the (empty) view. */
+  clearAlerts(): Promise<AlertsView>;
   /** The user-editable settings (currency, cost-basis method, rebalance band, data sources). */
   getSettings(): Promise<UserSettings>;
   /** Update settings (partial); returns the merged + persisted result. */

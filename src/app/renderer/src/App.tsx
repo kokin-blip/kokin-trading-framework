@@ -7,10 +7,12 @@ import { ChartsPanel } from './components/ChartsPanel';
 import { PortfolioPanel } from './components/PortfolioPanel';
 import { AllocationPanel } from './components/AllocationPanel';
 import { TaxPanel } from './components/TaxPanel';
+import { PerformancePanel } from './components/PerformancePanel';
 import { PaperWalletPanel } from './components/PaperWalletPanel';
 import { WatchlistPanel } from './components/WatchlistPanel';
 import { SettingsPanel } from './components/SettingsPanel';
 import { AutoTradeControl } from './components/AutoTradeControl';
+import { AlertsBell } from './components/AlertsBell';
 import { Advisor } from './components/Advisor';
 
 export type Tab =
@@ -18,6 +20,7 @@ export type Tab =
   | 'portfolio'
   | 'allocation'
   | 'tax'
+  | 'performance'
   | 'markets'
   | 'charts'
   | 'longterm'
@@ -30,6 +33,7 @@ const ORDER: Tab[] = [
   'portfolio',
   'allocation',
   'tax',
+  'performance',
   'markets',
   'charts',
   'longterm',
@@ -98,6 +102,15 @@ function Icon({ id }: { id: Tab }) {
         <path d="M16 5h4v4" />
       </svg>
     );
+  if (id === 'performance')
+    return (
+      <svg {...common}>
+        <path d="M4 19V5" opacity="0.45" />
+        <path d="M4 19h16" opacity="0.45" />
+        <path d="M7 16l3.5-5 3 2.5L20 7" />
+        <circle cx="20" cy="7" r="1.3" fill="currentColor" stroke="none" />
+      </svg>
+    );
   if (id === 'paper')
     return (
       <svg {...common}>
@@ -127,6 +140,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'portfolio', label: 'Portfolio' },
   { id: 'allocation', label: 'Allocation' },
   { id: 'tax', label: 'Tax' },
+  { id: 'performance', label: 'Performance' },
   { id: 'markets', label: 'Markets' },
   { id: 'charts', label: 'Charts' },
   { id: 'longterm', label: 'Long-term' },
@@ -317,6 +331,7 @@ export function App() {
           }}
         >
           <AutoTradeControl />
+          <AlertsBell />
           <button
             data-tour-tab="settings"
             onClick={() => {
@@ -387,6 +402,7 @@ export function App() {
               />
             )}
             {tab === 'tax' && <TaxPanel />}
+            {tab === 'performance' && <PerformancePanel />}
             {tab === 'markets' && <MarketsPanel onOpenChart={openChart} />}
             {tab === 'charts' && <ChartsPanel initialCoinId={chartCoin} />}
             {tab === 'longterm' && <LongTermPanel />}

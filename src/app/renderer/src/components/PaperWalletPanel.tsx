@@ -1,6 +1,8 @@
 import { useState, useEffect, useRef, useCallback, type CSSProperties } from 'react';
 import type { PaperWalletView, AssetRef, PaperBacktest } from '../../../ipc-types';
 import { InfoHint } from './InfoHint';
+import { PaperAutoCard } from './PaperAutoCard';
+import { StrategyBacktestCard } from './StrategyBacktestCard';
 
 function fmtUsd(n: number | null, dp = 2): string {
   if (n === null) return '—';
@@ -288,6 +290,17 @@ export function PaperWalletPanel() {
         Simulation only — past results don&apos;t predict the future, and the backtest ignores fees,
         slippage, and taxes. It&apos;s a feel for how rebalancing would have behaved, not a promise.
       </p>
+
+      {/* Auto-trade strategy — the passive-vs-signal comparison + backtest scoreboard,
+          consolidated here so all simulated-trading lives in one place. */}
+      <div className="fade-up" style={{ marginTop: '0.75rem' }}>
+        <p className="eyebrow" style={{ marginBottom: '0.4rem' }}>Auto-trade strategy</p>
+        <h2 className="display" style={{ margin: 0, fontSize: '1.35rem', lineHeight: 1.1 }}>
+          Passive vs signal — simulated.
+        </h2>
+      </div>
+      <PaperAutoCard />
+      <StrategyBacktestCard />
     </div>
   );
 }

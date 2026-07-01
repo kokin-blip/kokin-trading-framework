@@ -1,0 +1,227 @@
+import { useEffect, useMemo, useState } from 'react';
+import { InfoHint } from './InfoHint';
+import type { StrategyBacktestView, TrackResult, EquityPoint } from '../../../ipc-types';
+
+type TrackKey = 'hold' | 'passive' | 'signal';
+
+const TRACKS: { key: TrackKey; label: string; color: string }[] = [
+  { key: 'hold', label: 'Hold', color: 'var(--text-dim)' },
+  { key: 'passive', label: 'Passive', color: '#60a5fa' },
+  { key: 'signal', label: 'Signal', color: 'var(--accent)' },
+];
+
+function pct(n: number | null, dp = 1): string {
+  if (n === null || !Number.isFinite(n)) return '—';
+  return `${n >= 0 ? '+' : ''}${n.toFixed(dp)}%`;
+}
+function ratio(n: number | null): string {
+  if (n === null || !Number.isFinite(n)) return '—';
+  return n.toFixed(2);
+}
+function pnlColor(n: number | null): string {
+  if (n === null || n === 0) return 'var(--text-muted)';
+  return n > 0 ? 'var(--tier-low)' : 'var(--tier-high)';
+}
+
+const W = 720;
+const H = 200;
+const PAD = 6;
+
+/** Normalize a curve to start=100 and map to an SVG path over a shared y-range. */
+function linePath(eq: EquityPoint[], lo: number, hi: number, n: number): string {
+  if (eq.length === 0) return '';
+  const first = eq[0]!.value || 1;
+  const span = hi - lo || 1;
+  const xStep = n > 1 ? (W - PAD * 2) / (n - 1) : 0;
+  return eq
+    .map((p, i) => {
+      const norm = (p.value / first) * 100;
+      const x = PAD + i * xStep;
+      const y = H - PAD - ((norm - lo) / span) * (H - PAD * 2);
+      return `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
+    })
+    .join(' ');
+}
+
+function Chart({ view }: { view: StrategyBacktestView }) {
+  const { paths, lo, hi, n } = useMemo(() => {
+    const curves: Record<TrackKey, EquityPoint[]> = {
+      hold: view.hold.equity,
+      passive: view.passive.equity,
+      signal: view.signal.equity,
+    };
+    const norms: number[] = [];
+    for (const k of Object.keys(curves) as TrackKey[]) {
+      const eq = curves[k];
+      const first = eq[0]?.value || 1;
+      for (const p of eq) norms.push((p.value / first) * 100);
+    }
+    const lo = norms.length ? Math.min(...norms) : 90;
+    const hi = norms.length ? Math.max(...norms) : 110;
+    const n = Math.max(view.hold.equity.length, view.passive.equity.length, view.signal.equity.length);
+    const paths = TRACKS.map((t) => ({ ...t, d: linePath(curves[t.key], lo, hi, n) }));
+    return { paths, lo, hi, n };
+  }, [view]);
+
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} width="100%" height={H} preserveAspectRatio="none" style={{ display: 'block' }}>
+      {/* 100 baseline (starting value) */}
+      {hi > 100 && lo < 100 && (
+        <line
+          x1={PAD}
+          x2={W - PAD}
+          y1={H - PAD - ((100 - lo) / (hi - lo || 1)) * (H - PAD * 2)}
+          y2={H - PAD - ((100 - lo) / (hi - lo || 1)) * (H - PAD * 2)}
+          stroke="var(--border)"
+          strokeDasharray="3 5"
+        />
+      )}
+      {paths.map((p) => (p.d ? <path key={p.key} d={p.d} fill="none" stroke={p.color} strokeWidth={p.key === 'signal' ? 2.2 : 1.6} strokeLinejoin="round" /> : null))}
+      <title>{`${n} days, normalized to 100`}</title>
+    </svg>
+  );
+}
+
+function MetricsTable({ view }: { view: StrategyBacktestView }) {
+  const tracks: { key: TrackKey; label: string; color: string; r: TrackResult }[] = TRACKS.map((t) => ({
+    ...t,
+    r: view[t.key],
+  }));
+  // Winner = highest Sortino (nulls last).
+  const bestSortino = Math.max(...tracks.map((t) => t.r.metrics.sortino ?? -Infinity));
+
+  const head: React.CSSProperties = { fontSize: '0.6rem', textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--text-dim)', textAlign: 'right' };
+  const cell: React.CSSProperties = { fontSize: '0.78rem', textAlign: 'right', fontVariantNumeric: 'tabular-nums' };
+
+  return (
+    <div style={{ display: 'grid', gridTemplateColumns: '1fr repeat(4, minmax(58px, auto))', gap: '0.4rem 0.9rem', alignItems: 'center', marginTop: '0.5rem' }}>
+      <span />
+      <span style={head}>
+        Return
+      </span>
+      <span style={head}>Max DD</span>
+      <span style={{ ...head, display: 'flex', justifyContent: 'flex-end', alignItems: 'center' }}>
+        Sortino<InfoHint id="sortino" align="right" />
+      </span>
+      <span style={{ ...head, display: 'flex', justifyContent: 'flex-end', alignItems: 'center' }}>
+        Calmar<InfoHint id="calmar" align="right" />
+      </span>
+      {tracks.map((t) => {
+        const wins = t.r.metrics.sortino !== null && t.r.metrics.sortino === bestSortino;
+        return (
+          <div key={t.key} style={{ display: 'contents' }}>
+            <span style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.8rem', fontWeight: wins ? 700 : 500 }}>
+              <span style={{ width: 10, height: 3, background: t.color, borderRadius: 2 }} />
+              {t.label}
+              {wins && <span style={{ fontSize: '0.56rem', fontWeight: 700, color: 'var(--accent)' }}>BEST</span>}
+            </span>
+            <span style={{ ...cell, color: pnlColor(t.r.metrics.totalReturnPct) }}>{pct(t.r.metrics.totalReturnPct)}</span>
+            <span style={{ ...cell, color: 'var(--tier-high)' }}>{pct(t.r.metrics.maxDrawdownPct)}</span>
+            <span style={{ ...cell, fontWeight: wins ? 700 : 500, color: wins ? 'var(--accent)' : 'var(--text)' }}>{ratio(t.r.metrics.sortino)}</span>
+            <span style={cell}>{ratio(t.r.metrics.calmar)}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+const CADENCES = [7, 14, 30];
+const BASED_ON_LABEL: Record<StrategyBacktestView['basedOn'], string> = {
+  targets: 'your allocation targets',
+  holdings: 'your current holdings (equal-weight)',
+  majors: 'the majors (equal-weight) — set targets or add holdings to personalize',
+};
+
+export function StrategyBacktestCard() {
+  const [view, setView] = useState<StrategyBacktestView | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [cadence, setCadence] = useState(7);
+
+  useEffect(() => {
+    let alive = true;
+    setLoading(true);
+    void window.kokintrader.getStrategyBacktest(cadence).then((v) => {
+      if (alive) {
+        setView(v);
+        setLoading(false);
+      }
+    });
+    return () => {
+      alive = false;
+    };
+  }, [cadence]);
+
+  const hasData = view !== null && view.days >= 2 && view.assets.length > 0;
+
+  return (
+    <div className="glass-card" style={{ padding: '1.1rem 1.25rem' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+        <span className="eyebrow">
+          Strategy backtest · signal vs passive vs hold
+          <InfoHint id="strategyBacktest" />
+        </span>
+        <div style={{ display: 'flex', gap: 2, padding: 2, borderRadius: '0.5rem', background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+          {CADENCES.map((c) => (
+            <button
+              key={c}
+              onClick={() => setCadence(c)}
+              style={{
+                background: cadence === c ? 'var(--accent-soft)' : 'transparent',
+                color: cadence === c ? 'var(--accent)' : 'var(--text-muted)',
+                border: 'none',
+                borderRadius: '0.4rem',
+                padding: '0.15rem 0.5rem',
+                fontSize: '0.66rem',
+                fontWeight: 600,
+                cursor: 'pointer',
+                fontFamily: 'inherit',
+              }}
+            >
+              {c}d
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {loading ? (
+        <p style={{ margin: '0.9rem 0 0', fontSize: '0.8rem', color: 'var(--text-dim)' }}>
+          Running the backtest over daily history… (first run fetches closes — a few seconds.)
+        </p>
+      ) : !hasData ? (
+        <p style={{ margin: '0.9rem 0 0', fontSize: '0.8rem', color: 'var(--text-dim)' }}>
+          Not enough daily history yet to backtest (need ~200 days past the trend warmup). Try again later.
+        </p>
+      ) : (
+        <>
+          <div style={{ marginTop: '0.7rem' }}>
+            <Chart view={view} />
+          </div>
+          <MetricsTable view={view} />
+          {(() => {
+            const tracks = [
+              { label: 'Hold', ret: view.hold.metrics.totalReturnPct },
+              { label: 'Passive', ret: view.passive.metrics.totalReturnPct },
+              { label: 'Signal', ret: view.signal.metrics.totalReturnPct },
+            ];
+            const allDown = tracks.every((t) => t.ret < 0);
+            const best = tracks.reduce((a, b) => (b.ret > a.ret ? b : a));
+            return allDown ? (
+              <p style={{ margin: '0.6rem 0 0', fontSize: '0.68rem', color: 'var(--text-muted)', lineHeight: 1.5 }}>
+                Every strategy is down over this window — it’s an all-bear stretch. In a market with no upside, risk ratios
+                (Sortino/Calmar) get unreliable, so read <strong>return + max drawdown</strong>:{' '}
+                <strong style={{ color: 'var(--tier-low)' }}>{best.label} preserved the most capital</strong>{' '}
+                ({pct(best.ret)}).
+              </p>
+            ) : null;
+          })()}
+          <p style={{ margin: '0.7rem 0 0', fontSize: '0.64rem', color: 'var(--text-dim)', lineHeight: 1.5 }}>
+            {view.days} tradeable days · rebalanced every {view.rebalanceEveryDays}d · based on {BASED_ON_LABEL[view.basedOn]}.
+            Ranked on <strong>Sortino</strong> (return per unit of downside) — most meaningful once the window includes an up-market.
+            Free data caps it at ~165 days, so today this mainly tests capital preservation. Simulated, look-ahead-free; past results don’t predict the future.
+          </p>
+        </>
+      )}
+    </div>
+  );
+}

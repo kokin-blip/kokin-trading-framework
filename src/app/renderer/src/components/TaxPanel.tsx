@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import type { TaxView, Holding, UserSettings } from '../../../ipc-types';
+import type { TaxView, Holding, UserSettings, HarvestView } from '../../../ipc-types';
 import { InfoHint } from './InfoHint';
 
 function fmtUsd(n: number | null, dp = 2): string {
@@ -188,10 +188,109 @@ function SummaryCards({ view }: { view: TaxView }) {
   );
 }
 
+// ── Tax-loss harvesting ────────────────────────────────────────────────────────
+
+function HarvestCard({ harvest }: { harvest: HarvestView | null }) {
+  if (harvest === null || harvest.opportunities.length === 0) return null;
+  return (
+    <div className="glass-card" style={{ padding: '1rem 1.25rem', display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', flexWrap: 'wrap', gap: '0.5rem' }}>
+        <span className="eyebrow">
+          Tax-loss harvesting
+          <InfoHint id="harvest" />
+        </span>
+        <span style={{ fontSize: '0.78rem', color: 'var(--text-dim)' }}>
+          Up to <strong style={{ color: 'var(--tier-high)' }}>{signed(harvest.totalHarvestableLossUsd)}</strong> in losses you could realize
+        </span>
+      </div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+        {harvest.opportunities.map((o) => (
+          <div
+            key={o.asset.id}
+            style={{
+              display: 'grid',
+              gridTemplateColumns: '1fr auto auto',
+              gap: '0.6rem',
+              alignItems: 'center',
+              fontSize: '0.78rem',
+              padding: '0.35rem 0',
+              borderTop: '1px solid var(--border)',
+            }}
+          >
+            <span>
+              <strong>{o.asset.symbol}</strong>{' '}
+              <span style={{ color: 'var(--text-dim)', fontSize: '0.68rem' }}>
+                {fmtQty(o.quantity)} · cost {fmtUsd(o.costBasisUsd)} → now {fmtUsd(o.marketValueUsd)}
+              </span>
+            </span>
+            <span style={{ fontSize: '0.62rem', color: 'var(--text-dim)' }}>
+              {o.longTermLossUsd < 0 && `long ${signed(o.longTermLossUsd)}`}
+              {o.longTermLossUsd < 0 && o.shortTermLossUsd < 0 && ' · '}
+              {o.shortTermLossUsd < 0 && `short ${signed(o.shortTermLossUsd)}`}
+            </span>
+            <span style={{ textAlign: 'right', fontWeight: 700, color: 'var(--tier-high)', minWidth: 80 }}>
+              {signed(o.unrealizedLossUsd)}
+            </span>
+          </div>
+        ))}
+      </div>
+      <p style={{ margin: 0, fontSize: '0.64rem', color: 'var(--text-dim)' }}>
+        Selling a losing lot realizes the loss to offset gains. Doesn’t account for the 30-day wash-sale rule. Not tax advice.
+      </p>
+    </div>
+  );
+}
+
+// ── Export ──────────────────────────────────────────────────────────────────────
+
+function ExportRow({ disposals }: { disposals: TaxView['disposals'] }) {
+  const years = [...new Set(disposals.map((d) => new Date(d.disposedAt).getFullYear()))].sort((a, b) => b - a);
+  const [year, setYear] = useState<string>('all');
+  const [msg, setMsg] = useState<string | null>(null);
+
+  async function run() {
+    setMsg(null);
+    const res = await window.kokintrader.exportTaxCsv(year === 'all' ? undefined : Number(year));
+    setMsg(res.ok ? `Exported ${res.count} disposal${res.count === 1 ? '' : 's'}.` : res.error ?? 'Export failed');
+  }
+
+  if (disposals.length === 0) return null;
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+      <span className="eyebrow" style={{ marginRight: '0.2rem' }}>
+        Export
+        <InfoHint id="taxExport" />
+      </span>
+      <select value={year} onChange={(e) => setYear(e.target.value)} style={{ ...control }}>
+        <option value="all">All years</option>
+        {years.map((y) => (
+          <option key={y} value={String(y)}>
+            {y}
+          </option>
+        ))}
+      </select>
+      <button
+        onClick={() => void run()}
+        style={{
+          ...control,
+          cursor: 'pointer',
+          background: 'var(--surface-2)',
+          color: 'var(--text)',
+          fontWeight: 600,
+        }}
+      >
+        Export CSV ⤓
+      </button>
+      {msg && <span style={{ fontSize: '0.72rem', color: 'var(--text-dim)' }}>{msg}</span>}
+    </div>
+  );
+}
+
 export function TaxPanel() {
   const [view, setView] = useState<TaxView | null>(null);
   const [holdings, setHoldings] = useState<Holding[]>([]);
   const [method, setMethod] = useState<UserSettings['costBasisMethod'] | null>(null);
+  const [harvest, setHarvest] = useState<HarvestView | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -203,6 +302,9 @@ export function TaxPanel() {
     });
     void window.kokintrader.getSettings().then((s) => {
       if (alive) setMethod(s.costBasisMethod);
+    });
+    void window.kokintrader.getHarvestView().then((h) => {
+      if (alive) setHarvest(h);
     });
     return () => {
       alive = false;
@@ -240,6 +342,10 @@ export function TaxPanel() {
           setHoldings(h);
         }}
       />
+
+      <HarvestCard harvest={harvest} />
+
+      {disposals.length > 0 && <ExportRow disposals={disposals} />}
 
       {/* Disposals ledger */}
       {disposals.length === 0 ? (

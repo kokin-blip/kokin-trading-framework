@@ -310,4 +310,47 @@ export const migrations: Migration[] = [
       db.exec(`ALTER TABLE disposals ADD COLUMN source TEXT NOT NULL DEFAULT 'manual';`);
     },
   },
+  {
+    version: 11,
+    name: 'portfolio_snapshots',
+    // Forward-only daily value history (CLAUDE.md §5): one row per day holding
+    // the live market value + cost basis + cumulative realized P&L of the lot
+    // ledger at that moment. `at` is a day-start (UTC midnight) so re-recording
+    // within a day upserts the latest value rather than appending. Lets the
+    // Performance view chart value over time and split growth from contributions.
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS portfolio_snapshots (
+          at               INTEGER PRIMARY KEY,
+          value_usd        REAL NOT NULL,
+          cost_usd         REAL NOT NULL,
+          realized_pnl_usd REAL NOT NULL DEFAULT 0
+        );
+      `);
+    },
+  },
+  {
+    version: 12,
+    name: 'drop_memecoin_tables',
+    // Housekeeping: the pivot to kokintrader retired the memecoin engine, but its
+    // tables (migrations 1–6) lingered as empty/inert schema. Drop them now. The
+    // kokintrader DB is a fresh file (the rebrand changed the filename), so these
+    // never held data here; anyone's old memecoin data lives on `archive/memecoin`.
+    // We KEEP `holdings` (migration 8) as append-only history and the lot ledger.
+    up: (db) => {
+      db.exec(`
+        DROP TABLE IF EXISTS wallet_hits;
+        DROP TABLE IF EXISTS tracked_wallets;
+        DROP TABLE IF EXISTS sim_equity;
+        DROP TABLE IF EXISTS sim_positions;
+        DROP TABLE IF EXISTS sim_accounts;
+        DROP TABLE IF EXISTS signals;
+        DROP TABLE IF EXISTS token_history;
+        DROP TABLE IF EXISTS risk_reports;
+        DROP TABLE IF EXISTS trades;
+        DROP TABLE IF EXISTS deployers;
+        DROP TABLE IF EXISTS tokens;
+      `);
+    },
+  },
 ];

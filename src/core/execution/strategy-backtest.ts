@@ -1,0 +1,250 @@
+/**
+ * Strategy backtest — Phase B of the algorithm refinement (vault note 17). Pure
+ * (CLAUDE.md §2). Replays three portfolio strategies over the SAME real daily
+ * closes so they're directly comparable, look-ahead-free, and reports risk-
+ * adjusted metrics (Sortino/Calmar/max-drawdown) — the honest scoreboard for
+ * "does the signal tilt actually beat passive + buy-and-hold?".
+ *
+ *  - hold     : buy the base mix once, never touch it (the do-nothing benchmark).
+ *  - passive  : rebalance back to the base mix every N days (constant-mix).
+ *  - signal   : every N days, re-read each asset from the data UP TO that day,
+ *               tilt the base targets ({@link tiltTargets}), rebalance to that —
+ *               raising cash when the reads turn defensive.
+ *
+ * The per-asset read is INJECTED (`evalSignal`) so this engine never imports the
+ * market module — it stays trivially testable with a stub.
+ */
+
+import { tiltTargets, type AssetSignal, type TiltConfig, DEFAULT_TILT_CONFIG } from './signal-tilt';
+
+/** A point on a strategy's equity curve. */
+export interface EquityPoint {
+  /** Index into the tradeable window (0-based). */
+  t: number;
+  value: number;
+}
+
+/** Risk/return metrics derived from an equity curve. */
+export interface StrategyMetrics {
+  totalReturnPct: number;
+  annualizedReturnPct: number;
+  /** Worst peak-to-trough drop, percent (≤ 0). */
+  maxDrawdownPct: number;
+  /** Annualized volatility of daily returns, percent. */
+  volatilityPct: number;
+  /** Annualized return ÷ downside deviation; null when there's no downside. */
+  sortino: number | null;
+  /** Annualized return ÷ |max drawdown|; null when there's no drawdown. */
+  calmar: number | null;
+}
+
+export interface TrackResult {
+  equity: EquityPoint[];
+  metrics: StrategyMetrics;
+}
+
+export interface StrategyBacktestResult {
+  hold: TrackResult;
+  passive: TrackResult;
+  signal: TrackResult;
+  /** Assets actually used (those with enough aligned history). */
+  assets: string[];
+  /** Tradeable days measured (after warmup). */
+  days: number;
+  rebalanceEveryDays: number;
+}
+
+/** The injected per-asset read at a point in time (null = not enough data yet). */
+export type SignalEvaluator = (
+  closes: number[],
+) => { action: AssetSignal['action']; rsi: number | null; regime: AssetSignal['regime'] } | null;
+
+export interface StrategyBacktestOptions {
+  /** Days of leading history reserved for indicator warmup (e.g. the 200-day SMA). */
+  warmup: number;
+  rebalanceEveryDays: number;
+  /** Round-trip cost per unit turnover, percent (default 0.1%). */
+  commissionPct?: number;
+  tilt?: TiltConfig;
+  /** Per-asset read for the signal track; same fn applied to each asset's closes. */
+  evalSignal: SignalEvaluator;
+}
+
+const YEAR = 365;
+const START_VALUE = 10_000;
+
+function normalize(targets: { assetId: string; weight: number }[]): Map<string, number> {
+  const sum = targets.reduce((s, t) => s + Math.max(0, t.weight), 0);
+  const m = new Map<string, number>();
+  if (sum <= 0) return m;
+  for (const t of targets) if (t.weight > 0) m.set(t.assetId, t.weight / sum);
+  return m;
+}
+
+/** Value a {cash, units} book at day `i`. */
+function bookValue(cash: number, units: Map<string, number>, prices: Map<string, number>): number {
+  let v = cash;
+  for (const [id, u] of units) v += u * (prices.get(id) ?? 0);
+  return v;
+}
+
+/** Rebalance the book to `weights` (summing ≤ 1; remainder → cash), charging commission. */
+function rebalance(
+  cash: number,
+  units: Map<string, number>,
+  prices: Map<string, number>,
+  weights: Map<string, number>,
+  commissionPct: number,
+): { cash: number; units: Map<string, number> } {
+  const v = bookValue(cash, units, prices);
+  if (v <= 0) return { cash, units };
+  let turnover = 0;
+  for (const [id, price] of prices) {
+    const oldVal = (units.get(id) ?? 0) * price;
+    const newVal = (weights.get(id) ?? 0) * v;
+    turnover += Math.abs(newVal - oldVal);
+  }
+  const cashOld = cash;
+  const cashNew = (1 - [...weights.values()].reduce((s, w) => s + w, 0)) * v;
+  turnover += Math.abs(cashNew - cashOld); // moving in/out of cash is turnover too
+  const cost = (commissionPct / 100) * turnover;
+  const vAfter = Math.max(0, v - cost);
+
+  const newUnits = new Map<string, number>();
+  for (const [id, price] of prices) {
+    if (price > 0) newUnits.set(id, ((weights.get(id) ?? 0) * vAfter) / price);
+  }
+  const invested = [...weights.values()].reduce((s, w) => s + w, 0);
+  return { cash: Math.max(0, (1 - invested) * vAfter), units: newUnits };
+}
+
+function metricsFrom(equity: EquityPoint[]): StrategyMetrics {
+  const zero: StrategyMetrics = {
+    totalReturnPct: 0,
+    annualizedReturnPct: 0,
+    maxDrawdownPct: 0,
+    volatilityPct: 0,
+    sortino: null,
+    calmar: null,
+  };
+  if (equity.length < 2) return zero;
+  const first = equity[0]!.value;
+  const last = equity[equity.length - 1]!.value;
+  if (first <= 0) return zero;
+
+  const rets: number[] = [];
+  let peak = first;
+  let maxDd = 0;
+  for (let i = 1; i < equity.length; i++) {
+    const prev = equity[i - 1]!.value;
+    const cur = equity[i]!.value;
+    if (prev > 0) rets.push(cur / prev - 1);
+    if (cur > peak) peak = cur;
+    if (peak > 0) maxDd = Math.min(maxDd, (cur - peak) / peak);
+  }
+  const nDays = equity.length - 1;
+  const totalReturn = last / first - 1;
+  const annReturn = Math.pow(last / first, YEAR / nDays) - 1;
+
+  const mean = rets.reduce((s, r) => s + r, 0) / rets.length;
+  const variance = rets.reduce((s, r) => s + (r - mean) ** 2, 0) / rets.length;
+  const vol = Math.sqrt(variance) * Math.sqrt(YEAR);
+  const downside = rets.filter((r) => r < 0);
+  const dd =
+    downside.length > 0
+      ? Math.sqrt(downside.reduce((s, r) => s + r * r, 0) / downside.length) * Math.sqrt(YEAR)
+      : 0;
+
+  return {
+    totalReturnPct: totalReturn * 100,
+    annualizedReturnPct: annReturn * 100,
+    maxDrawdownPct: maxDd * 100,
+    volatilityPct: vol * 100,
+    sortino: dd > 0 ? annReturn / dd : null,
+    calmar: maxDd < 0 ? annReturn / Math.abs(maxDd) : null,
+  };
+}
+
+/**
+ * Run the three tracks over the aligned closes. Assets are trimmed to their
+ * shortest common length; the first `warmup` days are skipped so the signal read
+ * has a valid trend. Returns equity curves + metrics for hold/passive/signal.
+ */
+export function backtestStrategies(
+  closesById: Record<string, number[]>,
+  baseTargets: { assetId: string; weight: number }[],
+  opts: StrategyBacktestOptions,
+): StrategyBacktestResult {
+  const commissionPct = opts.commissionPct ?? 0.1;
+  const tiltOpts = opts.tilt ?? DEFAULT_TILT_CONFIG;
+
+  // Use only assets that have history AND a (positive) base weight.
+  const baseWeights = normalize(baseTargets);
+  const assets = [...baseWeights.keys()].filter((id) => (closesById[id]?.length ?? 0) > 0);
+  const empty: TrackResult = { equity: [], metrics: metricsFrom([]) };
+  if (assets.length === 0) {
+    return { hold: empty, passive: empty, signal: empty, assets: [], days: 0, rebalanceEveryDays: opts.rebalanceEveryDays };
+  }
+
+  // Align to the shortest series (most recent L closes of each).
+  const L = Math.min(...assets.map((id) => closesById[id]!.length));
+  const series = new Map<string, number[]>(assets.map((id) => [id, closesById[id]!.slice(-L)]));
+  const start = opts.warmup;
+  if (L - start < 2) {
+    return { hold: empty, passive: empty, signal: empty, assets, days: Math.max(0, L - start), rebalanceEveryDays: opts.rebalanceEveryDays };
+  }
+
+  // Re-normalize base weights over the assets we kept.
+  const keptBase = normalize(assets.map((id) => ({ assetId: id, weight: baseWeights.get(id) ?? 0 })));
+  const baseTargetList = assets.map((id) => ({ assetId: id, weight: keptBase.get(id) ?? 0 }));
+
+  const pricesAt = (i: number): Map<string, number> =>
+    new Map(assets.map((id) => [id, series.get(id)![i]!]));
+
+  // Initialize all three books fully allocated to the base mix at day `start`.
+  const init = () => {
+    const cash = START_VALUE;
+    const r = rebalance(cash, new Map(), pricesAt(start), keptBase, commissionPct);
+    return r;
+  };
+  const hold = init();
+  let passive = init();
+  let signal = init();
+
+  const holdEq: EquityPoint[] = [];
+  const passiveEq: EquityPoint[] = [];
+  const signalEq: EquityPoint[] = [];
+
+  for (let i = start; i < L; i++) {
+    const tIdx = i - start;
+    const prices = pricesAt(i);
+
+    // Rebalance on cadence (not on the first day — already allocated).
+    if (tIdx > 0 && tIdx % opts.rebalanceEveryDays === 0) {
+      passive = rebalance(passive.cash, passive.units, prices, keptBase, commissionPct);
+
+      // Signal: read each asset from data up to today → tilt → rebalance.
+      const signals: AssetSignal[] = [];
+      for (const id of assets) {
+        const read = opts.evalSignal(series.get(id)!.slice(0, i + 1));
+        if (read) signals.push({ assetId: id, action: read.action, rsi: read.rsi, regime: read.regime });
+      }
+      const tilted = tiltTargets(baseTargetList, signals, tiltOpts);
+      const weights = new Map(tilted.targets.map((t) => [t.assetId, t.weight]));
+      signal = rebalance(signal.cash, signal.units, prices, weights, commissionPct);
+    }
+
+    holdEq.push({ t: tIdx, value: bookValue(hold.cash, hold.units, prices) });
+    passiveEq.push({ t: tIdx, value: bookValue(passive.cash, passive.units, prices) });
+    signalEq.push({ t: tIdx, value: bookValue(signal.cash, signal.units, prices) });
+  }
+
+  return {
+    hold: { equity: holdEq, metrics: metricsFrom(holdEq) },
+    passive: { equity: passiveEq, metrics: metricsFrom(passiveEq) },
+    signal: { equity: signalEq, metrics: metricsFrom(signalEq) },
+    assets,
+    days: L - start,
+    rebalanceEveryDays: opts.rebalanceEveryDays,
+  };
+}

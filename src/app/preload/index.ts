@@ -53,6 +53,12 @@ const api: PumpDeckAPI = {
   recordSale: (input) =>
     ipcRenderer.invoke(IPC.RECORD_SALE, input) as ReturnType<PumpDeckAPI['recordSale']>,
 
+  getHarvestView: () =>
+    ipcRenderer.invoke(IPC.HARVEST_VIEW) as ReturnType<PumpDeckAPI['getHarvestView']>,
+
+  exportTaxCsv: (year) =>
+    ipcRenderer.invoke(IPC.TAX_EXPORT, year) as ReturnType<PumpDeckAPI['exportTaxCsv']>,
+
   getCoinbaseStatus: () =>
     ipcRenderer.invoke(IPC.COINBASE_STATUS) as ReturnType<PumpDeckAPI['getCoinbaseStatus']>,
 
@@ -78,6 +84,32 @@ const api: PumpDeckAPI = {
 
   runAutoTrade: () =>
     ipcRenderer.invoke(IPC.AUTOTRADE_RUN) as ReturnType<PumpDeckAPI['runAutoTrade']>,
+
+  setAutoStrategy: (strategy) =>
+    ipcRenderer.invoke(IPC.AUTOTRADE_SET_STRATEGY, strategy) as ReturnType<
+      PumpDeckAPI['setAutoStrategy']
+    >,
+
+  getStrategyComparison: () =>
+    ipcRenderer.invoke(IPC.STRATEGY_COMPARE) as ReturnType<PumpDeckAPI['getStrategyComparison']>,
+
+  getStrategyBacktest: (rebalanceEveryDays) =>
+    ipcRenderer.invoke(IPC.STRATEGY_BACKTEST, rebalanceEveryDays) as ReturnType<
+      PumpDeckAPI['getStrategyBacktest']
+    >,
+
+  getStrategyConfig: () =>
+    ipcRenderer.invoke(IPC.STRATEGY_CONFIG_GET) as ReturnType<PumpDeckAPI['getStrategyConfig']>,
+
+  setStrategyConfig: (patch) =>
+    ipcRenderer.invoke(IPC.STRATEGY_CONFIG_SET, patch) as ReturnType<
+      PumpDeckAPI['setStrategyConfig']
+    >,
+
+  getPlaybackData: (coinId, dcaEveryDays) =>
+    ipcRenderer.invoke(IPC.PLAYBACK_DATA, coinId, dcaEveryDays) as ReturnType<
+      PumpDeckAPI['getPlaybackData']
+    >,
 
   getPaperWallet: () =>
     ipcRenderer.invoke(IPC.PAPER_WALLET_GET) as ReturnType<PumpDeckAPI['getPaperWallet']>,
@@ -158,6 +190,19 @@ const api: PumpDeckAPI = {
     ipcRenderer.invoke(IPC.LONG_TERM_SIM, coinId, windowDays) as ReturnType<
       PumpDeckAPI['runLongTermSim']
     >,
+
+  getPerformanceView: () =>
+    ipcRenderer.invoke(IPC.PERFORMANCE_VIEW) as ReturnType<PumpDeckAPI['getPerformanceView']>,
+
+  getAlerts: () => ipcRenderer.invoke(IPC.ALERTS_GET) as ReturnType<PumpDeckAPI['getAlerts']>,
+
+  setAlertRules: (patch) =>
+    ipcRenderer.invoke(IPC.ALERTS_CONFIG_SET, patch) as ReturnType<PumpDeckAPI['setAlertRules']>,
+
+  markAlertsRead: () =>
+    ipcRenderer.invoke(IPC.ALERTS_MARK_READ) as ReturnType<PumpDeckAPI['markAlertsRead']>,
+
+  clearAlerts: () => ipcRenderer.invoke(IPC.ALERTS_CLEAR) as ReturnType<PumpDeckAPI['clearAlerts']>,
 
   getSettings: () => ipcRenderer.invoke(IPC.SETTINGS_GET) as ReturnType<PumpDeckAPI['getSettings']>,
 

@@ -1,7 +1,6 @@
 import { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { InfoHint } from './InfoHint';
-import { PaperAutoCard } from './PaperAutoCard';
 import { FearGreedGauge } from './FearGreedGauge';
 import type {
   PortfolioView,
@@ -393,7 +392,6 @@ export function DashboardPanel({ onGoToPortfolio }: { onGoToPortfolio: () => voi
             <Movers movers={movers} />
             <FearGreedGauge />
           </div>
-          <PaperAutoCard />
           <Regime signals={regime} />
           <p style={{ margin: 0, fontSize: '0.66rem', color: 'var(--text-dim)' }}>
             Live off free market data. Allocation shows actual-vs-target drift once you set targets in the Allocation tab.

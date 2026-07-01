@@ -115,6 +115,78 @@ export const HELP: Record<string, HelpEntry> = {
     body: 'How the strategy would have performed on past data versus simply buying and holding. Past results don’t guarantee the future — it’s a sanity check, not advice.',
   },
 
+  // ── Tax ──
+  harvest: {
+    title: 'Tax-loss harvesting',
+    body: 'Coins you hold that are currently worth less than you paid. Selling one "realizes" that loss, which can offset realized gains and lower your tax bill. This just shows what’s red — it doesn’t handle the 30-day wash-sale rule or place trades. Not tax advice.',
+  },
+  taxExport: {
+    title: 'Export disposals',
+    body: 'Save your recorded sales as a CSV (per year or all) to hand to an accountant or import into tax software. Columns: asset, quantity, date sold, proceeds, cost basis, gain/loss, term, method.',
+  },
+
+  // ── Playback ──
+  playback: {
+    title: 'Playback simulator',
+    body: 'Pick a coin or your mix, choose how much to invest, then press play and watch that money ride real price history. Overlay DCA (drip money in over time) and the Signal strategy to compare. Simulated — no real funds.',
+  },
+  playbackDca: {
+    title: 'DCA overlay',
+    body: 'Dollar-cost averaging: instead of investing everything at once, you drip in an equal chunk every so often. This line shows how that wallet would have grown as the money went in over time.',
+  },
+  playbackStrategy: {
+    title: 'Strategy overlay',
+    body: 'What the Signal strategy would have done with the same money — tilting toward strength and raising cash on weakness — versus simply buying and holding.',
+  },
+
+  // ── Performance ──
+  perfHistory: {
+    title: 'Value history',
+    body: 'A record of what your portfolio was worth over time. It starts the first day you open kokintrader and grows from there — it can’t show value from before it was tracking (no fabricated history).',
+  },
+  growthVsFlows: {
+    title: 'Growth vs contributions',
+    body: 'Your value can rise two ways: the market moves, or you add money. We subtract money you put in (the change in cost basis) so "growth" shows only what the market actually did.',
+  },
+  twr: {
+    title: 'Time-weighted return',
+    body: 'A return that ignores the timing and size of your deposits, so it reflects how your mix of coins performed — not how much you happened to add. The fairest way to judge the picks themselves.',
+  },
+  maxDrawdown: {
+    title: 'Max drawdown',
+    body: 'The deepest drop from a peak to a later low over the tracked window. A read on how rough the ride got.',
+  },
+  sortino: {
+    title: 'Sortino ratio',
+    body: 'Return earned per unit of DOWNSIDE risk (it ignores upside swings). Higher is better — it rewards strategies that grow without deep losses. The fairest single score to rank strategies on.',
+  },
+  calmar: {
+    title: 'Calmar ratio',
+    body: 'Annual return divided by the worst drawdown. Higher is better — how much growth you got for the pain of the deepest dip.',
+  },
+  strategyBacktest: {
+    title: 'Strategy backtest',
+    body: 'Replays three approaches over real daily history: Hold (buy the mix and do nothing), Passive (rebalance back to your mix), and Signal (tilt the mix by the long-term reads, raising cash when they turn defensive). It’s look-ahead-free but limited by free data to ~165 tradeable days — enough to test capital preservation, not yet a full bull run. Past results don’t predict the future.',
+  },
+
+  // ── Strategy tuning ──
+  strategyTuning: {
+    title: 'Signal strategy tuning',
+    body: 'These knobs shape the Signal strategy — how hard it tilts your mix on the long-term reads. The defaults (Balanced) are meant to be effective out of the box; adjust only if you want it more cautious or bolder. It stays SIMULATED until real trading is ever enabled.',
+  },
+  maxTilt: {
+    title: 'Max tilt',
+    body: 'How far the strategy can push a coin above or below your target weight. Higher = more aggressive tilts (bigger overweights, bigger cash raises on Exit); lower = stays closer to your set mix.',
+  },
+  volatileDampen: {
+    title: 'Volatile dampening',
+    body: 'How much to shrink tilts when a coin’s market is choppy/whippy. Lower = trust a volatile read less (smaller moves). A calm market always gets the full tilt.',
+  },
+  calmTrimRelief: {
+    title: 'Let winners run',
+    body: 'In a calm uptrend, how gently to trim a coin that’s run up. Lower = trim sooner (lock gains); higher = let winners ride longer before trimming.',
+  },
+
   // ── Settings / data ──
   dataSources: {
     title: 'Data sources',
@@ -147,6 +219,14 @@ export const HELP: Record<string, HelpEntry> = {
   killSwitch: {
     title: 'Kill switch',
     body: 'Immediately halts all automated activity. A safety stop you can hit any time.',
+  },
+  signalStrategy: {
+    title: 'Strategy: Passive vs Signal',
+    body: 'Passive simply rebalances back to your target mix. Signal tilts those targets using the long-term reads (Accumulate/Hold/Trim/Exit + RSI + regime): it overweights conviction buys and trims/raises cash on weak ones. Both are SIMULATED — no real funds. We show them side by side so you can judge whether the signal tilt is worth it before it ever touches real money.',
+  },
+  signalConviction: {
+    title: 'Conviction',
+    body: 'How strongly the signal tilts a coin, from −100% (retreat to cash) to +100% (max overweight). It blends the action with how stretched RSI is, and is dampened in a volatile market.',
   },
   // ── Paper wallet ──
   paperWallet: {

@@ -1,0 +1,107 @@
+import { describe, expect, it } from 'vitest';
+import { backtestStrategies, type SignalEvaluator } from '../src/core/execution/strategy-backtest';
+
+// A signal evaluator stub: reads the last close vs a threshold to pick an action.
+const holdAll: SignalEvaluator = () => ({ action: 'hold', rsi: 50, regime: 'calm' });
+const exitAll: SignalEvaluator = () => ({ action: 'exit', rsi: 30, regime: 'calm' });
+
+/** A rising series of length n starting at `from`, +`step` per day. */
+function rising(from: number, step: number, n: number): number[] {
+  return Array.from({ length: n }, (_, i) => from + i * step);
+}
+
+const base = [
+  { assetId: 'BTC', weight: 0.5 },
+  { assetId: 'ETH', weight: 0.5 },
+];
+
+describe('backtestStrategies', () => {
+  it('degrades cleanly when there is not enough history past warmup', () => {
+    const r = backtestStrategies({ BTC: [1, 2, 3], ETH: [1, 2, 3] }, base, {
+      warmup: 10,
+      rebalanceEveryDays: 2,
+      evalSignal: holdAll,
+    });
+    expect(r.days).toBe(0);
+    expect(r.hold.equity).toHaveLength(0);
+  });
+
+  it('with hold signals, the signal track matches passive (no tilt)', () => {
+    const closes = { BTC: rising(100, 1, 40), ETH: rising(50, 0.5, 40) };
+    const r = backtestStrategies(closes, base, {
+      warmup: 5,
+      rebalanceEveryDays: 3,
+      commissionPct: 0,
+      evalSignal: holdAll,
+    });
+    expect(r.signal.equity.length).toBeGreaterThan(2);
+    const sigEnd = r.signal.equity.at(-1)!.value;
+    const passEnd = r.passive.equity.at(-1)!.value;
+    expect(sigEnd).toBeCloseTo(passEnd, 4);
+  });
+
+  it('in a rising market, an exit-all signal underperforms staying invested', () => {
+    const closes = { BTC: rising(100, 2, 40), ETH: rising(100, 2, 40) };
+    const r = backtestStrategies(closes, base, {
+      warmup: 5,
+      rebalanceEveryDays: 2,
+      commissionPct: 0,
+      evalSignal: exitAll,
+    });
+    // exit raises ~60% cash → captures less of the rally than fully-invested hold.
+    expect(r.signal.equity.at(-1)!.value).toBeLessThan(r.hold.equity.at(-1)!.value);
+  });
+
+  it('in a falling market, an exit-all signal preserves capital vs hold', () => {
+    const falling = Array.from({ length: 40 }, (_, i) => 200 - i * 3);
+    const r = backtestStrategies({ BTC: falling, ETH: falling }, base, {
+      warmup: 5,
+      rebalanceEveryDays: 2,
+      commissionPct: 0,
+      evalSignal: exitAll,
+    });
+    // raising cash cushions the drawdown → less negative than hold.
+    expect(r.signal.metrics.maxDrawdownPct).toBeGreaterThan(r.hold.metrics.maxDrawdownPct);
+    expect(r.signal.equity.at(-1)!.value).toBeGreaterThan(r.hold.equity.at(-1)!.value);
+  });
+
+  it('computes a positive return in an uptrend; null Sortino/Calmar with no downside', () => {
+    const closes = { BTC: rising(100, 1, 50), ETH: rising(100, 1, 50) };
+    const r = backtestStrategies(closes, base, {
+      warmup: 5,
+      rebalanceEveryDays: 5,
+      commissionPct: 0,
+      evalSignal: holdAll,
+    });
+    expect(r.hold.metrics.totalReturnPct).toBeGreaterThan(0);
+    // A monotonic rise has no down days and no drawdown → both ratios are null.
+    expect(r.hold.metrics.sortino).toBeNull();
+    expect(r.hold.metrics.calmar).toBeNull();
+    expect(r.assets).toEqual(['BTC', 'ETH']);
+  });
+
+  it('reports a real Sortino when the series has down days', () => {
+    // Up-and-down sawtooth → has downside, so Sortino is finite.
+    const saw = Array.from({ length: 60 }, (_, i) => 100 + (i % 2 === 0 ? i : i - 3));
+    const r = backtestStrategies({ BTC: saw, ETH: saw }, base, {
+      warmup: 5,
+      rebalanceEveryDays: 4,
+      commissionPct: 0,
+      evalSignal: holdAll,
+    });
+    expect(r.hold.metrics.sortino).not.toBeNull();
+    expect(Number.isFinite(r.hold.metrics.sortino as number)).toBe(true);
+  });
+
+  it('drops assets without history and renormalizes', () => {
+    const closes = { BTC: rising(100, 1, 30) }; // ETH missing
+    const r = backtestStrategies(closes, base, {
+      warmup: 5,
+      rebalanceEveryDays: 3,
+      commissionPct: 0,
+      evalSignal: holdAll,
+    });
+    expect(r.assets).toEqual(['BTC']);
+    expect(r.hold.equity.length).toBeGreaterThan(2);
+  });
+});

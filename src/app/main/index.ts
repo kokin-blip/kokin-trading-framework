@@ -1,6 +1,7 @@
 import 'dotenv/config'; // load .env (e.g. GEMINI_API_KEY) in dev; no-op when absent
-import { app, BrowserWindow, ipcMain, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Notification, shell } from 'electron';
 import { join } from 'path';
+import { writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { loadConfigAsync, defaultConfig, type Config } from '../../core/config';
 import {
@@ -17,6 +18,8 @@ import {
   deleteDisposalsBySource,
   getAllocationPolicy,
   saveAllocationPolicy,
+  upsertPortfolioSnapshot,
+  listPortfolioSnapshots,
   type Db,
 } from '../../core/storage';
 import { createKeytarStore, readSecret, type SecretStore } from '../../core/secrets';
@@ -25,9 +28,15 @@ import {
   canExecute,
   planAutoRebalance,
   simulateRebalance,
+  tiltTargets,
+  resolveTiltConfig,
+  TILT_PRESETS,
+  backtestStrategies,
   valuePositions,
   backtestPaperWallet,
   type AutoTradeMode,
+  type AssetSignal,
+  type TiltConfig,
   type PaperWalletPosition,
 } from '../../core/execution';
 import {
@@ -36,6 +45,9 @@ import {
   computeRebalancePlan,
   disposeLots,
   summarizeDisposals,
+  summarizePerformance,
+  harvestOpportunities,
+  disposalsToCsv,
 } from '../../core/portfolio';
 import type {
   AssetRef,
@@ -114,11 +126,19 @@ import {
   type TaxView,
   type RecordSaleInput,
   type RecordSaleResult,
+  type PerformanceSummary,
+  type HarvestView,
+  type ExportResult,
   type CoinbaseStatus,
   type CoinbaseConnectInput,
   type CoinbaseSyncResult,
   type CoinbaseDisconnectResult,
   type AutoTradeState,
+  type AutoStrategy,
+  type StrategyComparison,
+  type StrategyConfigPatch,
+  type StrategyBacktestView,
+  type PlaybackData,
   type PaperResult,
   type PaperWalletView,
   type PaperPositionInput,
@@ -136,6 +156,15 @@ import {
 } from '../ipc-types';
 import { createFullHttpClient, createRateLimiterRegistry } from '../../core/http';
 import type { HttpClient, RateLimiterRegistry } from '../../core/http';
+import {
+  evaluateAlerts,
+  applyCooldown,
+  DEFAULT_ALERT_RULES,
+  type Alert,
+  type AlertKind,
+  type AlertRulesConfig,
+} from '../../core/alerts';
+import type { AlertsView } from '../ipc-types';
 
 // ---------------------------------------------------------------------------
 // App state (initialized in app.whenReady)
@@ -272,6 +301,7 @@ function defaultUserSettings(config: Config): UserSettings {
     rebalanceBandPct: config.rebalanceBandPct,
     coinbasePrimary: config.dataSource.coinbasePrimary,
     coinGeckoFallback: config.dataSource.coinGeckoFallback,
+    iznobSwearing: true,
   };
 }
 
@@ -302,6 +332,7 @@ function sanitizeSettingsPatch(patch: Partial<UserSettings>): Partial<UserSettin
     out.rebalanceBandPct = patch.rebalanceBandPct;
   if (typeof patch.coinbasePrimary === 'boolean') out.coinbasePrimary = patch.coinbasePrimary;
   if (typeof patch.coinGeckoFallback === 'boolean') out.coinGeckoFallback = patch.coinGeckoFallback;
+  if (typeof patch.iznobSwearing === 'boolean') out.iznobSwearing = patch.iznobSwearing;
   return out;
 }
 
@@ -482,9 +513,12 @@ function buildPriceSource(assets: AssetRef[]): PriceSource | null {
 /** Live USD spot for the given assets, keyed by canonical `AssetRef.id`. */
 async function priceAssets(assets: AssetRef[]): Promise<Record<string, number | undefined>> {
   if (assets.length === 0) return {};
-  const source = buildPriceSource(assets);
+  // Backfill a CoinGecko id for any major missing one (e.g. lots saved from the
+  // catalog) so the CoinGecko price fallback actually works for them.
+  const enriched = assets.map(enrichAssetRef);
+  const source = buildPriceSource(enriched);
   if (!source) return {};
-  const ids = [...new Set(assets.map((a) => a.id))];
+  const ids = [...new Set(enriched.map((a) => a.id))];
   return source.spot(ids);
 }
 
@@ -552,6 +586,7 @@ async function addLot(input: AddLotInput): Promise<PortfolioView> {
       externalId: null,
     };
     upsertTaxLot(lot, db);
+    void recordSnapshot();
   }
   return getPortfolioView();
 }
@@ -566,7 +601,10 @@ function listAssetLots(assetId: string): TaxLot[] {
 
 /** Remove one lot by id; returns the recomputed view. */
 async function removeLot(lotId: string): Promise<PortfolioView> {
-  if (db && typeof lotId === 'string') deleteTaxLot(lotId, db);
+  if (db && typeof lotId === 'string') {
+    deleteTaxLot(lotId, db);
+    void recordSnapshot();
+  }
   return getPortfolioView();
 }
 
@@ -576,6 +614,7 @@ async function removeAsset(assetId: string): Promise<PortfolioView> {
     for (const l of listTaxLots(db, false)) {
       if (l.asset.id === assetId) deleteTaxLot(l.id, db);
     }
+    void recordSnapshot();
   }
   return getPortfolioView();
 }
@@ -615,6 +654,42 @@ async function getDashboardMovers(): Promise<DashboardMover[]> {
   });
   movers.sort((x, y) => Math.abs(y.change24hPct ?? 0) - Math.abs(x.change24hPct ?? 0));
   return movers;
+}
+
+// ---------------------------------------------------------------------------
+// Performance history — forward-only daily value snapshots. We can't reconstruct
+// what the portfolio was worth before the app first valued it, so this records a
+// snapshot on launch and after every ledger mutation; the Performance view then
+// summarizes the series (value over time, growth-vs-contributions, drawdown, TWR).
+// ---------------------------------------------------------------------------
+
+/**
+ * Record one daily snapshot of the current portfolio (value + cost + cumulative
+ * realized P&L). Keyed to the day, so repeated calls within a day just refresh
+ * today's point. Best-effort: never throws into a caller's mutation flow.
+ */
+async function recordSnapshot(): Promise<void> {
+  if (!db) return;
+  try {
+    const view = await getPortfolioView();
+    const realized = summarizeDisposals(listDisposals(db), Date.now()).allTimeRealizedUsd;
+    upsertPortfolioSnapshot(
+      {
+        at: Date.now(),
+        valueUsd: view.totalValueUsd,
+        costUsd: view.totalCostUsd,
+        realizedPnlUsd: realized,
+      },
+      db,
+    );
+  } catch {
+    /* a snapshot is best-effort telemetry; never break the action that triggered it */
+  }
+}
+
+/** Portfolio value-over-time history + performance metrics. */
+function getPerformanceView(): PerformanceSummary {
+  return summarizePerformance(db ? listPortfolioSnapshots(db) : []);
 }
 
 // ---------------------------------------------------------------------------
@@ -735,9 +810,53 @@ async function recordSale(input: RecordSaleInput): Promise<RecordSaleResult> {
         insertDisposals(result.disposals, dbRef);
       });
       persist();
+      void recordSnapshot();
     }
   }
   return { taxView: getTaxView(), portfolio: await getPortfolioView(), shortfall };
+}
+
+/**
+ * Tax-loss harvesting opportunities: the open lots currently at an unrealized
+ * loss, priced live. Information only — does not account for wash-sale rules or
+ * place any trades.
+ */
+async function getHarvestView(): Promise<HarvestView> {
+  if (!db) {
+    return { opportunities: [], totalHarvestableLossUsd: 0, totalLongTermLossUsd: 0, totalShortTermLossUsd: 0, asOf: Date.now() };
+  }
+  const openLots = listTaxLots(db, true);
+  const assets = [...new Map(openLots.map((l) => [l.asset.id, l.asset])).values()];
+  const prices = await priceAssets(assets);
+  return { ...harvestOpportunities(openLots, prices, Date.now()), asOf: Date.now() };
+}
+
+/**
+ * Export the disposals ledger to a CSV file via a native save dialog. Filters to
+ * a calendar `year` when given. Returns early (no dialog) when there's nothing to
+ * export; surfaces a cancel/error without throwing.
+ */
+async function exportTaxCsv(year?: number): Promise<ExportResult> {
+  if (!db) return { ok: false, count: 0, error: 'No database' };
+  const yr = typeof year === 'number' && Number.isFinite(year) ? Math.floor(year) : undefined;
+  const all = listDisposals(db);
+  const rows = yr === undefined ? all : all.filter((d) => new Date(d.disposedAt).getFullYear() === yr);
+  if (rows.length === 0) return { ok: false, count: 0, error: 'No disposals to export' };
+
+  const csv = disposalsToCsv(all, yr);
+  const suggested = `kokintrader-disposals-${yr ?? 'all'}.csv`;
+  try {
+    const result = await dialog.showSaveDialog({
+      title: 'Export disposals',
+      defaultPath: suggested,
+      filters: [{ name: 'CSV', extensions: ['csv'] }],
+    });
+    if (result.canceled || !result.filePath) return { ok: false, count: 0, error: 'Cancelled' };
+    writeFileSync(result.filePath, csv, 'utf8');
+    return { ok: true, count: rows.length, path: result.filePath };
+  } catch (e) {
+    return { ok: false, count: 0, error: e instanceof Error ? e.message : String(e) };
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -746,6 +865,7 @@ async function recordSale(input: RecordSaleInput): Promise<RecordSaleResult> {
 
 const AUTO_TRADE_MODE_KEY = 'auto_trade_mode';
 const KILL_SWITCH_KEY = 'kill_switch';
+const AUTO_STRATEGY_KEY = 'auto_strategy';
 
 /** Read the persisted mode; `live` is never restored (reserved/disabled). */
 function readAutoTradeMode(): AutoTradeMode {
@@ -755,8 +875,11 @@ function readAutoTradeMode(): AutoTradeMode {
 function readKillSwitch(): boolean {
   return db ? getSetting(KILL_SWITCH_KEY, db) === '1' : false;
 }
+function readAutoStrategy(): AutoStrategy {
+  return db && getSetting(AUTO_STRATEGY_KEY, db) === 'signal' ? 'signal' : 'passive';
+}
 function getAutoTrade(): AutoTradeState {
-  return { mode: readAutoTradeMode(), killed: readKillSwitch() };
+  return { mode: readAutoTradeMode(), killed: readKillSwitch(), strategy: readAutoStrategy() };
 }
 
 /** Set mode; only `paper`/`off` are accepted — `live` is coerced to `off`. */
@@ -769,16 +892,292 @@ function setKillSwitch(on: boolean): AutoTradeState {
   if (db) setSetting(KILL_SWITCH_KEY, on ? '1' : '0', db);
   return getAutoTrade();
 }
+function setAutoStrategy(strategy: AutoStrategy): AutoTradeState {
+  const safe: AutoStrategy = strategy === 'signal' ? 'signal' : 'passive';
+  if (db) setSetting(AUTO_STRATEGY_KEY, safe, db);
+  return getAutoTrade();
+}
+
+// The signal strategy's tunable tilt config (Phase C). Persisted as JSON; missing
+// fields fall back to the effective defaults so the out-of-the-box strategy works.
+const STRATEGY_CONFIG_KEY = 'strategy_tilt_config';
+
+function readStrategyConfig(): TiltConfig {
+  return resolveTiltConfig(readJsonSetting<Partial<TiltConfig>>(STRATEGY_CONFIG_KEY, {}));
+}
+
+/** Apply an optional preset then merge field overrides; validates + persists. */
+function setStrategyConfig(patch: (Partial<TiltConfig> & { preset?: keyof typeof TILT_PRESETS }) | null): TiltConfig {
+  const preset = patch?.preset && TILT_PRESETS[patch.preset] ? TILT_PRESETS[patch.preset] : readStrategyConfig();
+  const next: TiltConfig = { ...preset };
+  const num = (v: unknown): number | undefined =>
+    typeof v === 'number' && Number.isFinite(v) ? v : undefined;
+  if (patch) {
+    const mt = num(patch.maxTilt);
+    if (mt !== undefined) next.maxTilt = Math.max(0, Math.min(1, mt));
+    const bt = num(patch.baseTilt);
+    if (bt !== undefined) next.baseTilt = Math.max(0, Math.min(1, bt));
+    const rs = num(patch.rsiScale);
+    if (rs !== undefined) next.rsiScale = Math.max(0, Math.min(1, rs));
+    const rw = num(patch.rsiWindow);
+    if (rw !== undefined) next.rsiWindow = Math.max(1, Math.min(50, rw));
+    const vd = num(patch.volatileDampen);
+    if (vd !== undefined) next.volatileDampen = Math.max(0, Math.min(1, vd));
+    const ct = num(patch.calmTrimRelief);
+    if (ct !== undefined) next.calmTrimRelief = Math.max(0, Math.min(1, ct));
+  }
+  if (db) setSetting(STRATEGY_CONFIG_KEY, JSON.stringify(next), db);
+  return next;
+}
+
+/**
+ * Map the warm long-term signals onto the held assets (by symbol) as tilt inputs.
+ * Returns `null` when no signals are available so callers can fall back to passive.
+ */
+function signalsForHoldings(holdings: Holding[]): AssetSignal[] | null {
+  const longTerm = longTermCache?.signals ?? [];
+  if (longTerm.length === 0) return null;
+  const bySymbol = new Map(longTerm.map((s) => [s.symbol.toUpperCase(), s]));
+  const out: AssetSignal[] = [];
+  for (const h of holdings) {
+    const s = bySymbol.get(h.asset.symbol.toUpperCase());
+    if (s) out.push({ assetId: h.asset.id, action: s.action, rsi: s.rsi, regime: s.regime });
+  }
+  return out.length > 0 ? out : null;
+}
+
+/** The base allocation policy (saved targets + Settings band). */
+function basePolicy(): AllocationPolicy {
+  const band = currentSettings().rebalanceBandPct;
+  const stored = db ? getAllocationPolicy(db) : { targets: [], rebalanceBandPct: band };
+  return { targets: stored.targets, rebalanceBandPct: band };
+}
+
+/**
+ * The effective policy for a strategy: `passive` returns the base targets;
+ * `signal` tilts them by the long-term reads (falls back to base if no signals).
+ */
+function policyForStrategy(strategy: AutoStrategy, holdings: Holding[]): AllocationPolicy {
+  const base = basePolicy();
+  if (strategy !== 'signal') return base;
+  const signals = signalsForHoldings(holdings);
+  if (!signals) return base;
+  const tilted = tiltTargets(base.targets, signals, readStrategyConfig());
+  return { targets: tilted.targets, rebalanceBandPct: base.rebalanceBandPct };
+}
 
 /** One paper auto-rebalance simulation against current holdings; null when inert. */
 async function runAutoTrade(): Promise<PaperResult | null> {
-  const { mode, killed } = getAutoTrade();
+  const { mode, killed, strategy } = getAutoTrade();
   if (!canExecute(mode, killed)) return null;
   const holdings = await pricedHoldings();
-  const band = currentSettings().rebalanceBandPct;
-  const stored = db ? getAllocationPolicy(db) : { targets: [], rebalanceBandPct: band };
-  const intents = planAutoRebalance(holdings, { targets: stored.targets, rebalanceBandPct: band }, Date.now());
+  const policy = policyForStrategy(strategy, holdings);
+  const intents = planAutoRebalance(holdings, policy, Date.now());
   return simulateRebalance(holdings, intents, Date.now(), () => randomUUID());
+}
+
+/**
+ * Compare the passive vs signal-tilted strategies on the current portfolio, right
+ * now — both simulated against the same holdings so they're directly comparable.
+ * This is the Phase-A scoreboard (vault note 17): does the signal tilt do anything
+ * different, and is it sensible? Long-term signals come from the warm cache.
+ */
+async function getStrategyComparison(): Promise<StrategyComparison> {
+  const now = Date.now();
+  // Ensure the long-term cache is warm (cached 1h after the first call) so the
+  // signal tilt has data; degrade to passive if it can't load.
+  await getLongTermSignals().catch(() => []);
+  const holdings = await pricedHoldings();
+  const base = basePolicy();
+  const passive = simulateRebalance(
+    holdings,
+    planAutoRebalance(holdings, base, now),
+    now,
+    () => randomUUID(),
+  );
+  const signals = signalsForHoldings(holdings);
+  const tilt = signals ? tiltTargets(base.targets, signals, readStrategyConfig()) : null;
+  const signalPolicy: AllocationPolicy = tilt
+    ? { targets: tilt.targets, rebalanceBandPct: base.rebalanceBandPct }
+    : base;
+  const signal = simulateRebalance(
+    holdings,
+    planAutoRebalance(holdings, signalPolicy, now),
+    now,
+    () => randomUUID(),
+  );
+  return {
+    passive,
+    signal,
+    tilt: tilt?.details ?? [],
+    cashWeight: tilt?.cashWeight ?? 0,
+    haveSignals: signals !== null,
+    asOf: now,
+  };
+}
+
+/** A base mix to test + each asset's daily closes. Shared by backtest + playback. */
+interface MixCloses {
+  basedOn: 'coin' | 'targets' | 'holdings' | 'majors';
+  /** Human label for the mix (a symbol, or "your targets"/"the majors"…). */
+  label: string;
+  baseMix: { assetId: string; weight: number }[];
+  closesById: Record<string, number[]>;
+}
+
+/**
+ * Resolve what to test and fetch its daily closes. With `coinId` it's that single
+ * coin; otherwise the mix falls back saved-targets → holdings → majors (so there's
+ * always something). Cached; cold fetches are spaced to dodge free-tier 429s.
+ */
+async function resolveMixCloses(coinId?: string): Promise<MixCloses> {
+  const holdings = await pricedHoldings();
+  const heldById = new Map(holdings.map((h) => [h.asset.id, h.asset]));
+
+  if (coinId) {
+    const coin: CoinMeta =
+      COIN_CATALOG.find((c) => c.id === coinId || c.symbol.toUpperCase() === coinId.toUpperCase()) ??
+      trackedCoins.find((c) => c.id === coinId) ??
+      { id: coinId, symbol: coinId.toUpperCase(), name: coinId, kind: 'custom' };
+    const key = coin.symbol.toUpperCase();
+    const closes = await getClosesCached(coin);
+    return {
+      basedOn: 'coin',
+      label: key,
+      baseMix: [{ assetId: key, weight: 1 }],
+      closesById: closes.length > 0 ? { [key]: closes } : {},
+    };
+  }
+
+  const stored = db ? getAllocationPolicy(db) : { targets: [], rebalanceBandPct: 5 };
+  let basedOn: MixCloses['basedOn'];
+  let label: string;
+  let baseMix: { assetId: string; weight: number }[];
+  if (stored.targets.length > 0) {
+    basedOn = 'targets';
+    label = 'your targets';
+    baseMix = stored.targets;
+  } else if (holdings.length > 0) {
+    basedOn = 'holdings';
+    label = 'your holdings';
+    const w = 1 / holdings.length;
+    baseMix = holdings.map((h) => ({ assetId: h.asset.id, weight: w }));
+  } else {
+    basedOn = 'majors';
+    label = 'the majors';
+    const majors = longTermCoins();
+    const w = majors.length > 0 ? 1 / majors.length : 0;
+    baseMix = majors.map((c) => ({ assetId: c.symbol.toUpperCase(), weight: w }));
+  }
+
+  const closesById: Record<string, number[]> = {};
+  for (let i = 0; i < baseMix.length; i++) {
+    const id = baseMix[i]!.assetId;
+    const held = heldById.get(id);
+    const coin: CoinMeta =
+      (held ? paperCoinMeta(held) : undefined) ??
+      COIN_CATALOG.find((c) => c.symbol.toUpperCase() === id.toUpperCase()) ??
+      { id, symbol: id, name: id, kind: 'custom' };
+    if (i > 0) await sleep(LONG_TERM_FETCH_GAP_MS);
+    const closes = await getClosesCached(coin);
+    if (closes.length > 0) closesById[id] = closes;
+  }
+  return { basedOn, label, baseMix, closesById };
+}
+
+/** The evaluator the signal track uses in backtests (real long-term read). */
+const backtestEvalSignal = (closes: number[]) => {
+  const a = evaluateLongTerm(closes, DEFAULT_LONG_TERM_PARAMS);
+  return { action: a.action, rsi: a.rsi, regime: a.regime };
+};
+
+/**
+ * Backtest hold vs passive vs signal over real daily closes — the Phase-B
+ * scoreboard (vault note 17). Look-ahead-free; reports risk-adjusted metrics.
+ * Free daily history caps the window at ~365d, minus the 200-day warmup.
+ */
+async function getStrategyBacktest(rebalanceEveryDays = 7): Promise<StrategyBacktestView> {
+  const cadence = Math.max(1, Math.min(60, Math.floor(Number(rebalanceEveryDays) || 7)));
+  const now = Date.now();
+  const mix = await resolveMixCloses();
+  const result = backtestStrategies(mix.closesById, mix.baseMix, {
+    warmup: DEFAULT_LONG_TERM_PARAMS.trendPeriod,
+    rebalanceEveryDays: cadence,
+    commissionPct: 0.1,
+    tilt: readStrategyConfig(),
+    evalSignal: backtestEvalSignal,
+  });
+  const basedOn: StrategyBacktestView['basedOn'] = mix.basedOn === 'coin' ? 'majors' : mix.basedOn;
+  return { ...result, basedOn, baseMix: mix.baseMix, asOf: now };
+}
+
+const PLAYBACK_DAY_MS = 86_400_000;
+
+/**
+ * Playback series (Phase: Playback tab) — normalized wallet-value paths per $1 for
+ * buy-&-hold, DCA, and the signal strategy over the same window, so the renderer
+ * can animate a cursor along them and scale to any invest amount live. Reuses the
+ * backtest engine (hold + signal equity); DCA is derived from the hold path.
+ */
+async function getPlaybackData(coinId?: string, dcaEveryDays = 30): Promise<PlaybackData> {
+  const dca = Math.max(1, Math.min(90, Math.floor(Number(dcaEveryDays) || 30)));
+  await getLongTermSignals().catch(() => []);
+  const mix = await resolveMixCloses(coinId);
+  const bt = backtestStrategies(mix.closesById, mix.baseMix, {
+    warmup: DEFAULT_LONG_TERM_PARAMS.trendPeriod,
+    rebalanceEveryDays: 7,
+    commissionPct: 0.1,
+    tilt: readStrategyConfig(),
+    evalSignal: backtestEvalSignal,
+  });
+  const holdEq = bt.hold.equity;
+  const sigEq = bt.signal.equity;
+  const days = holdEq.length;
+  const empty: PlaybackData = {
+    label: mix.label,
+    basedOn: mix.basedOn,
+    days: 0,
+    startMs: Date.now(),
+    dayMs: PLAYBACK_DAY_MS,
+    hold: [],
+    signal: [],
+    dca: [],
+    dcaDeployed: [],
+    dcaEveryDays: dca,
+  };
+  if (days < 2 || holdEq[0]!.value <= 0) return empty;
+
+  const h0 = holdEq[0]!.value;
+  const s0 = sigEq[0]?.value || h0;
+  const priceIndex = holdEq.map((p) => p.value / h0); // mix growth per $1 (hold)
+  const signalIdx = sigEq.map((p) => p.value / s0);
+
+  // DCA per $1 total: buy an equal chunk every `dca` days into the mix.
+  const buyDays: number[] = [];
+  for (let i = 0; i < days; i += dca) buyDays.push(i);
+  const chunk = 1 / (buyDays.length || 1);
+  const dcaSeries = priceIndex.map((_, i) => {
+    let v = 0;
+    for (const j of buyDays) {
+      if (j > i) break;
+      v += chunk * (priceIndex[i]! / priceIndex[j]!);
+    }
+    return v;
+  });
+  const dcaDeployed = priceIndex.map((_, i) => buyDays.filter((j) => j <= i).length * chunk);
+
+  return {
+    label: mix.label,
+    basedOn: mix.basedOn,
+    days,
+    startMs: Date.now() - (days - 1) * PLAYBACK_DAY_MS,
+    dayMs: PLAYBACK_DAY_MS,
+    hold: priceIndex,
+    signal: signalIdx,
+    dca: dcaSeries,
+    dcaDeployed,
+    dcaEveryDays: dca,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -969,6 +1368,7 @@ async function syncCoinbase(): Promise<CoinbaseSyncResult> {
       insertDisposals(disposals, dbRef);
     });
     persist();
+    void recordSnapshot();
     return { imported: lots.length, error: null, portfolio: await getPortfolioView() };
   } catch (e) {
     return {
@@ -1054,6 +1454,7 @@ async function syncWallets(): Promise<WalletSyncResult> {
     saveTaxLots(lots, dbRef);
   });
   persist();
+  void recordSnapshot();
   return { imported: lots.length, errors, portfolio: await getPortfolioView() };
 }
 
@@ -1248,8 +1649,12 @@ async function askAdvisor(input: AdvisorAskInput): Promise<string | null> {
     .slice(-10);
   const name = typeof input.userName === 'string' ? input.userName.trim().slice(0, 40) : '';
   const market = await buildMarketContext().catch(() => '');
+  const clean = currentSettings().iznobSwearing
+    ? ''
+    : 'This user prefers a CLEAN tone — do not swear or use profanity. Stay warm and blunt, just keep it family-friendly.';
   const extra = [
     name ? `The user's name is ${name}; address them by it occasionally and warmly.` : '',
+    clean,
     market,
   ]
     .filter(Boolean)
@@ -1415,6 +1820,148 @@ async function runLongTermSim(coinId: string, windowDays: number): Promise<LongT
 }
 
 // ---------------------------------------------------------------------------
+// Alerts — watch the portfolio for things worth surfacing (allocation drift past
+// the band, a major changing its long-term regime, big 24h moves on held coins),
+// fire a native OS notification when something new crosses, and keep a small
+// history the header bell reads. State lives in app_settings. A timer ticks every
+// few minutes; the renderer polls getAlerts for the badge.
+// ---------------------------------------------------------------------------
+
+const ALERTS_CONFIG_KEY = 'alerts_config';
+const ALERTS_FIRED_KEY = 'alerts_fired';
+const ALERTS_ACTIONS_KEY = 'alerts_actions';
+const ALERTS_LOG_KEY = 'alerts_log';
+const ALERTS_READ_AT_KEY = 'alerts_read_at';
+const ALERTS_LOG_CAP = 50;
+const ALERT_TICK_MS = 3 * 60_000;
+
+const ALERT_COOLDOWN_MS: Record<AlertKind, number> = {
+  allocation_drift: 6 * 60 * 60_000,
+  regime_change: 60 * 60_000,
+  big_move: 12 * 60 * 60_000,
+};
+
+let alertTimer: ReturnType<typeof setInterval> | null = null;
+
+function readJsonSetting<T>(key: string, fallback: T): T {
+  if (!db) return fallback;
+  const raw = getSetting(key, db);
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function alertRules(): AlertRulesConfig {
+  return { ...DEFAULT_ALERT_RULES, ...readJsonSetting<Partial<AlertRulesConfig>>(ALERTS_CONFIG_KEY, {}) };
+}
+
+function alertLog(): Alert[] {
+  return readJsonSetting<Alert[]>(ALERTS_LOG_KEY, []);
+}
+
+function unreadCount(log: Alert[]): number {
+  const readAt = Number(db ? getSetting(ALERTS_READ_AT_KEY, db) : 0) || 0;
+  return log.filter((a) => a.at > readAt).length;
+}
+
+function alertsView(): AlertsView {
+  const log = alertLog();
+  return {
+    alerts: log,
+    unread: unreadCount(log),
+    config: alertRules(),
+    notificationsSupported: Notification.isSupported(),
+  };
+}
+
+/** Gather current state, evaluate the rules, fire fresh alerts, persist. */
+async function alertsTick(): Promise<void> {
+  if (!db) return;
+  try {
+    const config = alertRules();
+    const [alloc, movers] = await Promise.all([getAllocationView(), getDashboardMovers()]);
+    // Long-term reads only from the warm cache — never force a cold fetch on a tick.
+    const regimes = (longTermCache?.signals ?? []).map((s) => ({
+      symbol: s.symbol,
+      action: s.action,
+      bull: s.bull,
+    }));
+    const drifts = alloc.allocation.slices
+      .filter(
+        (s): s is typeof s & { targetWeight: number; driftPct: number } =>
+          s.targetWeight !== null && s.targetWeight > 0 && s.driftPct !== null,
+      )
+      .map((s) => ({ symbol: s.asset.symbol, driftPct: s.driftPct, bandPct: alloc.policy.rebalanceBandPct }));
+
+    const now = Date.now();
+    const { alerts: candidates, actions } = evaluateAlerts({
+      drifts,
+      regimes,
+      movers: movers.map((m) => ({ symbol: m.symbol, change24hPct: m.change24hPct })),
+      config,
+      prevActions: readJsonSetting<Record<string, string>>(ALERTS_ACTIONS_KEY, {}),
+      now,
+    });
+    setSetting(ALERTS_ACTIONS_KEY, JSON.stringify(actions), db);
+
+    const { fresh, fired } = applyCooldown(
+      candidates,
+      readJsonSetting<Record<string, number>>(ALERTS_FIRED_KEY, {}),
+      now,
+      ALERT_COOLDOWN_MS,
+    );
+    if (fresh.length === 0) return;
+    setSetting(ALERTS_FIRED_KEY, JSON.stringify(fired), db);
+
+    // Prepend fresh alerts to the capped log (newest-first).
+    const log = [...fresh].reverse().concat(alertLog()).slice(0, ALERTS_LOG_CAP);
+    setSetting(ALERTS_LOG_KEY, JSON.stringify(log), db);
+
+    // Fire native notifications (one per fresh alert; OS coalesces if many).
+    if (Notification.isSupported()) {
+      for (const a of fresh) {
+        new Notification({ title: a.title, body: a.body, silent: false }).show();
+      }
+    }
+  } catch {
+    /* alerts are best-effort; never break the app on a bad tick */
+  }
+}
+
+function getAlerts(): AlertsView {
+  return alertsView();
+}
+
+function setAlertRules(patch: Partial<AlertRulesConfig>): AlertsView {
+  if (db) {
+    const next: AlertRulesConfig = { ...alertRules() };
+    if (typeof patch?.driftEnabled === 'boolean') next.driftEnabled = patch.driftEnabled;
+    if (typeof patch?.regimeEnabled === 'boolean') next.regimeEnabled = patch.regimeEnabled;
+    if (typeof patch?.bigMoveEnabled === 'boolean') next.bigMoveEnabled = patch.bigMoveEnabled;
+    if (typeof patch?.bigMovePct === 'number' && patch.bigMovePct > 0)
+      next.bigMovePct = Math.min(100, patch.bigMovePct);
+    setSetting(ALERTS_CONFIG_KEY, JSON.stringify(next), db);
+  }
+  return alertsView();
+}
+
+function markAlertsRead(): AlertsView {
+  if (db) setSetting(ALERTS_READ_AT_KEY, String(Date.now()), db);
+  return alertsView();
+}
+
+function clearAlerts(): AlertsView {
+  if (db) {
+    setSetting(ALERTS_LOG_KEY, '[]', db);
+    setSetting(ALERTS_READ_AT_KEY, String(Date.now()), db);
+  }
+  return alertsView();
+}
+
+// ---------------------------------------------------------------------------
 // Window
 // ---------------------------------------------------------------------------
 
@@ -1502,6 +2049,8 @@ function registerIpc(): void {
   ipcMain.handle(IPC.ALLOCATION_SUGGEST, () => getSuggestedTargets());
   ipcMain.handle(IPC.TAX_VIEW, () => getTaxView());
   ipcMain.handle(IPC.RECORD_SALE, (_event, input: RecordSaleInput) => recordSale(input));
+  ipcMain.handle(IPC.HARVEST_VIEW, () => getHarvestView());
+  ipcMain.handle(IPC.TAX_EXPORT, (_event, year?: number) => exportTaxCsv(year));
   ipcMain.handle(IPC.COINBASE_STATUS, () => getCoinbaseStatus());
   ipcMain.handle(IPC.COINBASE_CONNECT, (_event, input: CoinbaseConnectInput) =>
     connectCoinbase(input),
@@ -1512,6 +2061,20 @@ function registerIpc(): void {
   ipcMain.handle(IPC.AUTOTRADE_SET_MODE, (_event, mode: AutoTradeMode) => setAutoTradeMode(mode));
   ipcMain.handle(IPC.AUTOTRADE_KILL, (_event, on: boolean) => setKillSwitch(on));
   ipcMain.handle(IPC.AUTOTRADE_RUN, () => runAutoTrade());
+  ipcMain.handle(IPC.AUTOTRADE_SET_STRATEGY, (_event, strategy: AutoStrategy) =>
+    setAutoStrategy(strategy),
+  );
+  ipcMain.handle(IPC.STRATEGY_COMPARE, () => getStrategyComparison());
+  ipcMain.handle(IPC.STRATEGY_BACKTEST, (_event, rebalanceEveryDays?: number) =>
+    getStrategyBacktest(rebalanceEveryDays),
+  );
+  ipcMain.handle(IPC.STRATEGY_CONFIG_GET, (): TiltConfig => readStrategyConfig());
+  ipcMain.handle(IPC.STRATEGY_CONFIG_SET, (_event, patch: StrategyConfigPatch): TiltConfig =>
+    setStrategyConfig(patch),
+  );
+  ipcMain.handle(IPC.PLAYBACK_DATA, (_event, coinId?: string, dcaEveryDays?: number) =>
+    getPlaybackData(coinId, dcaEveryDays),
+  );
   ipcMain.handle(IPC.PAPER_WALLET_GET, () => getPaperWallet());
   ipcMain.handle(IPC.PAPER_WALLET_SET, (_event, input: PaperPositionInput) => setPaperPosition(input));
   ipcMain.handle(IPC.PAPER_WALLET_CLEAR, () => clearPaperWallet());
@@ -1548,6 +2111,13 @@ function registerIpc(): void {
   ipcMain.handle(IPC.LONG_TERM_SIM, (_event, coinId: string, windowDays: number) =>
     runLongTermSim(coinId, windowDays),
   );
+  ipcMain.handle(IPC.PERFORMANCE_VIEW, (): PerformanceSummary => getPerformanceView());
+  ipcMain.handle(IPC.ALERTS_GET, (): AlertsView => getAlerts());
+  ipcMain.handle(IPC.ALERTS_CONFIG_SET, (_event, patch: Partial<AlertRulesConfig>): AlertsView =>
+    setAlertRules(patch),
+  );
+  ipcMain.handle(IPC.ALERTS_MARK_READ, (): AlertsView => markAlertsRead());
+  ipcMain.handle(IPC.ALERTS_CLEAR, (): AlertsView => clearAlerts());
 
   ipcMain.handle(IPC.SETTINGS_GET, (): UserSettings => currentSettings());
   ipcMain.handle(IPC.SETTINGS_SET, (_event, patch: Partial<UserSettings>): UserSettings =>
@@ -1570,6 +2140,16 @@ void app.whenReady().then(async () => {
   registerIpc();
   createWindow();
 
+  // Record today's portfolio value once at launch so the Performance history
+  // keeps accruing even on days the user only opens the app (no mutations).
+  void recordSnapshot();
+
+  // Warm the long-term cache (regime alerts read it), then start the alert loop.
+  // First tick is delayed so allocation/movers/long-term data can load.
+  void getLongTermSignals().catch(() => undefined);
+  setTimeout(() => void alertsTick(), 20_000);
+  alertTimer = setInterval(() => void alertsTick(), ALERT_TICK_MS);
+
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
@@ -1580,5 +2160,6 @@ app.on('window-all-closed', () => {
 });
 
 app.on('before-quit', () => {
+  if (alertTimer) clearInterval(alertTimer);
   db?.close();
 });

@@ -52,3 +52,58 @@ export function summarizeDisposals(disposals: Disposal[], now: number): TaxSumma
   }
   return s;
 }
+
+/** The calendar years (descending) that have at least one disposal. */
+export function disposalYears(disposals: Disposal[]): number[] {
+  const years = new Set<number>();
+  for (const d of disposals) years.add(new Date(d.disposedAt).getFullYear());
+  return [...years].sort((a, b) => b - a);
+}
+
+/** RFC-4180-safe CSV cell: quote when it contains a comma, quote, or newline. */
+function csvCell(v: string | number): string {
+  const s = String(v);
+  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+/**
+ * Render disposals to a CSV the user can hand to an accountant or import. Filters
+ * to a calendar `year` when given. Columns mirror what a gains report needs:
+ * asset, quantity, date sold, proceeds, cost basis, gain/loss, term, method.
+ * Rows are oldest-first within the file. Pure so it's testable without the disk.
+ */
+export function disposalsToCsv(disposals: Disposal[], year?: number): string {
+  const rows = disposals
+    .filter((d) => year === undefined || new Date(d.disposedAt).getFullYear() === year)
+    .sort((a, b) => a.disposedAt - b.disposedAt);
+  const header = [
+    'Asset',
+    'Symbol',
+    'Quantity',
+    'Date Sold',
+    'Proceeds (USD)',
+    'Cost Basis (USD)',
+    'Gain/Loss (USD)',
+    'Term',
+    'Method',
+    'Source',
+  ];
+  const lines = [header.join(',')];
+  for (const d of rows) {
+    lines.push(
+      [
+        csvCell(d.asset.name),
+        csvCell(d.asset.symbol),
+        csvCell(d.quantity),
+        csvCell(new Date(d.disposedAt).toISOString().slice(0, 10)),
+        csvCell(d.proceedsUsd.toFixed(2)),
+        csvCell(d.costBasisUsd.toFixed(2)),
+        csvCell(d.realizedPnlUsd.toFixed(2)),
+        csvCell(d.longTerm ? 'Long' : 'Short'),
+        csvCell(d.method),
+        csvCell(d.source),
+      ].join(','),
+    );
+  }
+  return lines.join('\n');
+}

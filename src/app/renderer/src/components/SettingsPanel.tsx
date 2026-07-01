@@ -7,6 +7,8 @@ import type {
   TrackedWallet,
   WalletChain,
   AdvisorStatus,
+  TiltConfig,
+  TiltPreset,
 } from '../../../ipc-types';
 import { InfoHint } from './InfoHint';
 import {
@@ -149,6 +151,9 @@ export function SettingsPanel() {
   const [wMsg, setWMsg] = useState<string | null>(null);
   const [wBusy, setWBusy] = useState(false);
 
+  // Strategy (signal auto-trade tilt config)
+  const [strat, setStrat] = useState<TiltConfig | null>(null);
+
   // Advisor
   const [adv, setAdv] = useState<AdvisorStatus | null>(null);
   const [advKey, setAdvKey] = useState('');
@@ -187,6 +192,7 @@ export function SettingsPanel() {
     void window.kokintrader.getSettings().then(setSettings);
     void window.kokintrader.getCoinbaseStatus().then(setCb);
     void window.kokintrader.listWallets().then(setWallets);
+    void window.kokintrader.getStrategyConfig().then(setStrat);
     void window.kokintrader.getAdvisorStatus().then(setAdv);
     void listVoices().then((all) => {
       ensureDefaultVoice(all);
@@ -245,6 +251,10 @@ export function SettingsPanel() {
 
   function update(patch: Partial<UserSettings>) {
     void window.kokintrader.setSettings(patch).then(setSettings);
+  }
+
+  function updateStrategy(patch: Partial<TiltConfig> & { preset?: TiltPreset }) {
+    void window.kokintrader.setStrategyConfig(patch).then(setStrat);
   }
 
   async function connectCb() {
@@ -585,6 +595,21 @@ export function SettingsPanel() {
 
       <Row>
         <div>
+          <div style={labelStyle}>Let Iznob swear</div>
+          <div style={hintStyle}>
+            Iznob is a blunt, foul-mouthed gorilla by default. Turn this off to keep his answers clean.
+          </div>
+        </div>
+        <Toggle
+          on={settings?.iznobSwearing ?? true}
+          onClick={() => {
+            update({ iznobSwearing: !(settings?.iznobSwearing ?? true) });
+          }}
+        />
+      </Row>
+
+      <Row>
+        <div>
           <div style={labelStyle}>Voice engine</div>
           <div style={hintStyle}>
             AI = neural Gemini voice (needs the key above); System = your Mac&apos;s built-in voice
@@ -753,6 +778,105 @@ export function SettingsPanel() {
           }}
         />
       </Row>
+
+      {/* ── Strategy (signal auto-trade tuning) ── */}
+      <h2 style={sectionTitle}>
+        Signal strategy
+        <InfoHint id="strategyTuning" />
+      </h2>
+      {strat && (
+        <>
+          <div style={{ ...hintStyle, marginBottom: '0.5rem' }}>
+            Shapes the <strong>Signal</strong> paper strategy (the one on the dashboard + Performance backtest).
+            Pick a preset or fine-tune. Defaults are built to be effective; still SIMULATED — no real trades.
+          </div>
+          <Row>
+            <div style={labelStyle}>Preset</div>
+            <div style={{ display: 'flex', gap: 4, padding: 3, borderRadius: '0.55rem', background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+              {(['cautious', 'balanced', 'bold'] as TiltPreset[]).map((p) => (
+                <button
+                  key={p}
+                  onClick={() => updateStrategy({ preset: p })}
+                  style={{
+                    background: 'transparent',
+                    color: 'var(--text-muted)',
+                    border: '1px solid transparent',
+                    borderRadius: '0.4rem',
+                    padding: '0.25rem 0.7rem',
+                    fontSize: '0.72rem',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    fontFamily: 'inherit',
+                    textTransform: 'capitalize',
+                  }}
+                >
+                  {p}
+                </button>
+              ))}
+            </div>
+          </Row>
+          <Row>
+            <div>
+              <div style={labelStyle}>
+                Max tilt
+                <InfoHint id="maxTilt" />
+              </div>
+              <div style={hintStyle}>How far above/below target it can push a coin.</div>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+              <input
+                type="range"
+                min={0.2}
+                max={1}
+                step={0.05}
+                value={strat.maxTilt}
+                onChange={(e) => updateStrategy({ maxTilt: Number(e.target.value) })}
+              />
+              <span style={{ ...hintStyle, minWidth: 38, textAlign: 'right' }}>{Math.round(strat.maxTilt * 100)}%</span>
+            </div>
+          </Row>
+          <Row>
+            <div>
+              <div style={labelStyle}>
+                Volatile dampening
+                <InfoHint id="volatileDampen" />
+              </div>
+              <div style={hintStyle}>Shrink tilts when the market is choppy.</div>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+              <input
+                type="range"
+                min={0.2}
+                max={1}
+                step={0.05}
+                value={strat.volatileDampen}
+                onChange={(e) => updateStrategy({ volatileDampen: Number(e.target.value) })}
+              />
+              <span style={{ ...hintStyle, minWidth: 38, textAlign: 'right' }}>{Math.round(strat.volatileDampen * 100)}%</span>
+            </div>
+          </Row>
+          <Row>
+            <div>
+              <div style={labelStyle}>
+                Let winners run
+                <InfoHint id="calmTrimRelief" />
+              </div>
+              <div style={hintStyle}>In a calm uptrend, trim gently (higher) or lock gains sooner (lower).</div>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+              <input
+                type="range"
+                min={0.2}
+                max={1}
+                step={0.05}
+                value={strat.calmTrimRelief}
+                onChange={(e) => updateStrategy({ calmTrimRelief: Number(e.target.value) })}
+              />
+              <span style={{ ...hintStyle, minWidth: 38, textAlign: 'right' }}>{Math.round(strat.calmTrimRelief * 100)}%</span>
+            </div>
+          </Row>
+        </>
+      )}
 
       {/* ── Appearance ── */}
       <h2 style={sectionTitle}>Appearance</h2>
