@@ -35,6 +35,13 @@ export {
   type SignalEvaluator,
 } from './strategy-backtest';
 export {
+  evaluateMomentumResearch,
+  type MomentumResearchCandidate,
+  type MomentumResearchOptions,
+  type MomentumResearchResult,
+  type ResearchWindowScore,
+} from './research';
+export {
   valuePositions,
   backtestPaperWallet,
   type PaperWalletPosition,
