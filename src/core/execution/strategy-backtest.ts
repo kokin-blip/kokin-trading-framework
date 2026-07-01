@@ -1,6 +1,6 @@
 /**
  * Strategy backtest — Phase B of the algorithm refinement (vault note 17). Pure
- * (CLAUDE.md §2). Replays three portfolio strategies over the SAME real daily
+ * (CLAUDE.md §2). Replays four portfolio strategies over the SAME real daily
  * closes so they're directly comparable, look-ahead-free, and reports risk-
  * adjusted metrics (Sortino/Calmar/max-drawdown) — the honest scoreboard for
  * "does the signal tilt actually beat passive + buy-and-hold?".
@@ -10,11 +10,14 @@
  *  - signal   : every N days, re-read each asset from the data UP TO that day,
  *               tilt the base targets ({@link tiltTargets}), rebalance to that —
  *               raising cash when the reads turn defensive.
+ *  - momentum : every N days, rebuild targets from absolute momentum, relative
+ *               risk-adjusted momentum, and volatility scaling.
  *
  * The per-asset read is INJECTED (`evalSignal`) so this engine never imports the
  * market module — it stays trivially testable with a stub.
  */
 
+import { momentumTargets, type MomentumConfig } from './momentum';
 import { tiltTargets, type AssetSignal, type TiltConfig, DEFAULT_TILT_CONFIG } from './signal-tilt';
 
 /** A point on a strategy's equity curve. */
@@ -47,6 +50,7 @@ export interface StrategyBacktestResult {
   hold: TrackResult;
   passive: TrackResult;
   signal: TrackResult;
+  momentum: TrackResult;
   /** Assets actually used (those with enough aligned history). */
   assets: string[];
   /** Tradeable days measured (after warmup). */
@@ -66,6 +70,7 @@ export interface StrategyBacktestOptions {
   /** Round-trip cost per unit turnover, percent (default 0.1%). */
   commissionPct?: number;
   tilt?: TiltConfig;
+  momentum?: MomentumConfig;
   /** Per-asset read for the signal track; same fn applied to each asset's closes. */
   evalSignal: SignalEvaluator;
 }
@@ -166,9 +171,10 @@ function metricsFrom(equity: EquityPoint[]): StrategyMetrics {
 }
 
 /**
- * Run the three tracks over the aligned closes. Assets are trimmed to their
+ * Run the four tracks over the aligned closes. Assets are trimmed to their
  * shortest common length; the first `warmup` days are skipped so the signal read
- * has a valid trend. Returns equity curves + metrics for hold/passive/signal.
+ * has a valid trend. Returns equity curves + metrics for hold/passive/signal/
+ * momentum.
  */
 export function backtestStrategies(
   closesById: Record<string, number[]>,
@@ -183,7 +189,7 @@ export function backtestStrategies(
   const assets = [...baseWeights.keys()].filter((id) => (closesById[id]?.length ?? 0) > 0);
   const empty: TrackResult = { equity: [], metrics: metricsFrom([]) };
   if (assets.length === 0) {
-    return { hold: empty, passive: empty, signal: empty, assets: [], days: 0, rebalanceEveryDays: opts.rebalanceEveryDays };
+    return { hold: empty, passive: empty, signal: empty, momentum: empty, assets: [], days: 0, rebalanceEveryDays: opts.rebalanceEveryDays };
   }
 
   // Align to the shortest series (most recent L closes of each).
@@ -191,7 +197,7 @@ export function backtestStrategies(
   const series = new Map<string, number[]>(assets.map((id) => [id, closesById[id]!.slice(-L)]));
   const start = opts.warmup;
   if (L - start < 2) {
-    return { hold: empty, passive: empty, signal: empty, assets, days: Math.max(0, L - start), rebalanceEveryDays: opts.rebalanceEveryDays };
+    return { hold: empty, passive: empty, signal: empty, momentum: empty, assets, days: Math.max(0, L - start), rebalanceEveryDays: opts.rebalanceEveryDays };
   }
 
   // Re-normalize base weights over the assets we kept.
@@ -201,7 +207,7 @@ export function backtestStrategies(
   const pricesAt = (i: number): Map<string, number> =>
     new Map(assets.map((id) => [id, series.get(id)![i]!]));
 
-  // Initialize all three books fully allocated to the base mix at day `start`.
+  // Initialize all four books fully allocated to the base mix at day `start`.
   const init = () => {
     const cash = START_VALUE;
     const r = rebalance(cash, new Map(), pricesAt(start), keptBase, commissionPct);
@@ -210,10 +216,12 @@ export function backtestStrategies(
   const hold = init();
   let passive = init();
   let signal = init();
+  let momentum = init();
 
   const holdEq: EquityPoint[] = [];
   const passiveEq: EquityPoint[] = [];
   const signalEq: EquityPoint[] = [];
+  const momentumEq: EquityPoint[] = [];
 
   for (let i = start; i < L; i++) {
     const tIdx = i - start;
@@ -232,17 +240,29 @@ export function backtestStrategies(
       const tilted = tiltTargets(baseTargetList, signals, tiltOpts);
       const weights = new Map(tilted.targets.map((t) => [t.assetId, t.weight]));
       signal = rebalance(signal.cash, signal.units, prices, weights, commissionPct);
+
+      // Momentum: rank/scale from data up to today. If no asset has enough
+      // lookback yet, stay with the passive base mix rather than fabricating a
+      // defensive read.
+      const closesToDate: Record<string, number[]> = {};
+      for (const id of assets) closesToDate[id] = series.get(id)!.slice(0, i + 1);
+      const mom = momentumTargets(baseTargetList, closesToDate, opts.momentum);
+      const momentumWeights =
+        mom.stats.length > 0 ? new Map(mom.targets.map((t) => [t.assetId, t.weight])) : keptBase;
+      momentum = rebalance(momentum.cash, momentum.units, prices, momentumWeights, commissionPct);
     }
 
     holdEq.push({ t: tIdx, value: bookValue(hold.cash, hold.units, prices) });
     passiveEq.push({ t: tIdx, value: bookValue(passive.cash, passive.units, prices) });
     signalEq.push({ t: tIdx, value: bookValue(signal.cash, signal.units, prices) });
+    momentumEq.push({ t: tIdx, value: bookValue(momentum.cash, momentum.units, prices) });
   }
 
   return {
     hold: { equity: holdEq, metrics: metricsFrom(holdEq) },
     passive: { equity: passiveEq, metrics: metricsFrom(passiveEq) },
     signal: { equity: signalEq, metrics: metricsFrom(signalEq) },
+    momentum: { equity: momentumEq, metrics: metricsFrom(momentumEq) },
     assets,
     days: L - start,
     rebalanceEveryDays: opts.rebalanceEveryDays,

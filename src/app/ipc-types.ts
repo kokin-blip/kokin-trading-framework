@@ -122,7 +122,7 @@ export interface PlaybackData {
   dcaEveryDays: number;
 }
 
-/** The strategy backtest (hold vs passive vs signal) + what mix it was based on. */
+/** The strategy backtest (hold vs passive vs signal vs momentum) + what mix it was based on. */
 export interface StrategyBacktestView extends StrategyBacktestResult {
   /** Where the base mix came from: the user's saved targets, their holdings, or the majors. */
   basedOn: 'targets' | 'holdings' | 'majors';
@@ -584,7 +584,7 @@ export interface PumpDeckAPI {
   setAutoStrategy(strategy: AutoStrategy): Promise<AutoTradeState>;
   /** Compare the passive vs signal-tilted paper strategies on the current portfolio. */
   getStrategyComparison(): Promise<StrategyComparison>;
-  /** Backtest hold vs passive vs signal over real daily history (risk-adjusted metrics). */
+  /** Backtest hold vs passive vs signal vs momentum over real daily history. */
   getStrategyBacktest(rebalanceEveryDays?: number): Promise<StrategyBacktestView>;
   /** The signal strategy's tunable tilt config. */
   getStrategyConfig(): Promise<TiltConfig>;

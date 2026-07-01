@@ -2,12 +2,13 @@ import { useEffect, useMemo, useState } from 'react';
 import { InfoHint } from './InfoHint';
 import type { StrategyBacktestView, TrackResult, EquityPoint } from '../../../ipc-types';
 
-type TrackKey = 'hold' | 'passive' | 'signal';
+type TrackKey = 'hold' | 'passive' | 'signal' | 'momentum';
 
 const TRACKS: { key: TrackKey; label: string; color: string }[] = [
   { key: 'hold', label: 'Hold', color: 'var(--text-dim)' },
   { key: 'passive', label: 'Passive', color: '#60a5fa' },
   { key: 'signal', label: 'Signal', color: 'var(--accent)' },
+  { key: 'momentum', label: 'Momentum', color: '#fbbf24' },
 ];
 
 function pct(n: number | null, dp = 1): string {
@@ -49,6 +50,7 @@ function Chart({ view }: { view: StrategyBacktestView }) {
       hold: view.hold.equity,
       passive: view.passive.equity,
       signal: view.signal.equity,
+      momentum: view.momentum.equity,
     };
     const norms: number[] = [];
     for (const k of Object.keys(curves) as TrackKey[]) {
@@ -58,7 +60,12 @@ function Chart({ view }: { view: StrategyBacktestView }) {
     }
     const lo = norms.length ? Math.min(...norms) : 90;
     const hi = norms.length ? Math.max(...norms) : 110;
-    const n = Math.max(view.hold.equity.length, view.passive.equity.length, view.signal.equity.length);
+    const n = Math.max(
+      view.hold.equity.length,
+      view.passive.equity.length,
+      view.signal.equity.length,
+      view.momentum.equity.length,
+    );
     const paths = TRACKS.map((t) => ({ ...t, d: linePath(curves[t.key], lo, hi, n) }));
     return { paths, lo, hi, n };
   }, [view]);
@@ -76,7 +83,7 @@ function Chart({ view }: { view: StrategyBacktestView }) {
           strokeDasharray="3 5"
         />
       )}
-      {paths.map((p) => (p.d ? <path key={p.key} d={p.d} fill="none" stroke={p.color} strokeWidth={p.key === 'signal' ? 2.2 : 1.6} strokeLinejoin="round" /> : null))}
+      {paths.map((p) => (p.d ? <path key={p.key} d={p.d} fill="none" stroke={p.color} strokeWidth={p.key === 'signal' || p.key === 'momentum' ? 2.2 : 1.6} strokeLinejoin="round" /> : null))}
       <title>{`${n} days, normalized to 100`}</title>
     </svg>
   );
@@ -158,7 +165,7 @@ export function StrategyBacktestCard() {
     <div className="glass-card" style={{ padding: '1.1rem 1.25rem' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
         <span className="eyebrow">
-          Strategy backtest · signal vs passive vs hold
+          Strategy backtest · signal vs momentum vs passive
           <InfoHint id="strategyBacktest" />
         </span>
         <div style={{ display: 'flex', gap: 2, padding: 2, borderRadius: '0.5rem', background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
@@ -203,6 +210,7 @@ export function StrategyBacktestCard() {
               { label: 'Hold', ret: view.hold.metrics.totalReturnPct },
               { label: 'Passive', ret: view.passive.metrics.totalReturnPct },
               { label: 'Signal', ret: view.signal.metrics.totalReturnPct },
+              { label: 'Momentum', ret: view.momentum.metrics.totalReturnPct },
             ];
             const allDown = tracks.every((t) => t.ret < 0);
             const best = tracks.reduce((a, b) => (b.ret > a.ret ? b : a));

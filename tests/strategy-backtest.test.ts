@@ -10,6 +10,10 @@ function rising(from: number, step: number, n: number): number[] {
   return Array.from({ length: n }, (_, i) => from + i * step);
 }
 
+function compound(from: number, dailyReturn: number, n: number): number[] {
+  return Array.from({ length: n }, (_, i) => from * (1 + dailyReturn) ** i);
+}
+
 const base = [
   { assetId: 'BTC', weight: 0.5 },
   { assetId: 'ETH', weight: 0.5 },
@@ -103,5 +107,46 @@ describe('backtestStrategies', () => {
     });
     expect(r.assets).toEqual(['BTC']);
     expect(r.hold.equity.length).toBeGreaterThan(2);
+  });
+
+  it('adds a momentum track that rotates toward stronger risk-adjusted momentum', () => {
+    const r = backtestStrategies(
+      { BTC: compound(100, 0.01, 180), ETH: compound(100, 0.001, 180) },
+      base,
+      {
+        warmup: 100,
+        rebalanceEveryDays: 5,
+        commissionPct: 0,
+        momentum: {
+          lookbackDays: 40,
+          volatilityDays: 20,
+          maxRelativeTilt: 0.5,
+          defensiveScale: 0.35,
+          targetVolatilityPct: 200,
+        },
+        evalSignal: holdAll,
+      },
+    );
+    expect(r.momentum.equity.length).toBe(r.hold.equity.length);
+    expect(r.momentum.equity.at(-1)!.value).toBeGreaterThan(r.passive.equity.at(-1)!.value);
+  });
+
+  it('momentum raises cash when absolute momentum is negative', () => {
+    const falling = Array.from({ length: 180 }, (_, i) => 300 - i);
+    const r = backtestStrategies({ BTC: falling, ETH: falling }, base, {
+      warmup: 100,
+      rebalanceEveryDays: 5,
+      commissionPct: 0,
+      momentum: {
+        lookbackDays: 40,
+        volatilityDays: 20,
+        maxRelativeTilt: 0.35,
+        defensiveScale: 0.25,
+        targetVolatilityPct: 200,
+      },
+      evalSignal: holdAll,
+    });
+    expect(r.momentum.equity.at(-1)!.value).toBeGreaterThan(r.hold.equity.at(-1)!.value);
+    expect(r.momentum.metrics.maxDrawdownPct).toBeGreaterThan(r.hold.metrics.maxDrawdownPct);
   });
 });

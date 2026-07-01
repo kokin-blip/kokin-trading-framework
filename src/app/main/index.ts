@@ -1092,8 +1092,8 @@ const backtestEvalSignal = (closes: number[]) => {
 };
 
 /**
- * Backtest hold vs passive vs signal over real daily closes — the Phase-B
- * scoreboard (vault note 17). Look-ahead-free; reports risk-adjusted metrics.
+ * Backtest hold vs passive vs signal vs momentum over real daily closes — the
+ * scoreboard (vault notes 17/18). Look-ahead-free; reports risk-adjusted metrics.
  * Free daily history caps the window at ~365d, minus the 200-day warmup.
  */
 async function getStrategyBacktest(rebalanceEveryDays = 7): Promise<StrategyBacktestView> {
