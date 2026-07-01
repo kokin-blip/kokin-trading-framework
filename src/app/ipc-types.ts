@@ -448,7 +448,7 @@ export interface UserSettings {
   coinbasePrimary: boolean;
   /** Fall back to CoinGecko's free tier when Coinbase has no data. */
   coinGeckoFallback: boolean;
-  /** Let the Iznob advisor swear (on-brand). Off = keep it clean. */
+  /** Let Iznob lightly mirror profanity when the user swears first. Off = always clean. */
   iznobSwearing: boolean;
 }
 

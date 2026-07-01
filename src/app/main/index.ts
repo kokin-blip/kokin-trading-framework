@@ -1580,6 +1580,10 @@ function markAdvisorWelcomeSeen(): void {
   if (db) setSetting(ADVISOR_WELCOME_KEY, '1', db);
 }
 
+function containsProfanity(text: string): boolean {
+  return /\b(fuck|fucking|shit|bullshit|damn|ass|asshole|bitch|crap|wtf)\b/i.test(text);
+}
+
 /** Synthesize Iznob's voice via Gemini TTS; null → renderer uses the system voice. */
 async function synthSpeech(input: SynthSpeechInput) {
   const key = await advisorKey();
@@ -1649,12 +1653,14 @@ async function askAdvisor(input: AdvisorAskInput): Promise<string | null> {
     .slice(-10);
   const name = typeof input.userName === 'string' ? input.userName.trim().slice(0, 40) : '';
   const market = await buildMarketContext().catch(() => '');
-  const clean = currentSettings().iznobSwearing
-    ? ''
-    : 'This user prefers a CLEAN tone — do not swear or use profanity. Stay warm and blunt, just keep it family-friendly.';
+  const recentText = [question, ...prior.slice(-3).map((t) => t.text)].join('\n');
+  const canMirrorProfanity = currentSettings().iznobSwearing && containsProfanity(recentText);
+  const tone = canMirrorProfanity
+    ? 'The user used profanity recently, so you may lightly mirror that tone if it feels natural. Use at most one mild profanity in the answer; stay professional, helpful, and never use slurs.'
+    : 'Use a clean, professional tone. Do not swear or use profanity unless the user swears first in this conversation and the app explicitly allows mirroring.';
   const extra = [
     name ? `The user's name is ${name}; address them by it occasionally and warmly.` : '',
-    clean,
+    tone,
     market,
   ]
     .filter(Boolean)

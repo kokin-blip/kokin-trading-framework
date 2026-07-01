@@ -595,9 +595,9 @@ export function SettingsPanel() {
 
       <Row>
         <div>
-          <div style={labelStyle}>Let Iznob swear</div>
+          <div style={labelStyle}>Let Iznob mirror profanity</div>
           <div style={hintStyle}>
-            Iznob is a blunt, foul-mouthed gorilla by default. Turn this off to keep his answers clean.
+            Iznob stays professional by default. When this is on, he can lightly match your tone if you swear first.
           </div>
         </div>
         <Toggle
