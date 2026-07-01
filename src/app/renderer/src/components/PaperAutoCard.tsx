@@ -2,8 +2,8 @@ import { useState, useEffect } from 'react';
 import type { AutoTradeState, AutoStrategy, StrategyComparison, PaperResult, TiltDetail } from '../../../ipc-types';
 import { InfoHint } from './InfoHint';
 
-function fmtUsd(n: number): string {
-  return `$${Math.abs(n).toLocaleString('en-US', { maximumFractionDigits: 0 })}`;
+function fmtUsd(n: number, dp = 0): string {
+  return `$${Math.abs(n).toLocaleString('en-US', { maximumFractionDigits: dp })}`;
 }
 
 const ACTION_COLOR: Record<TiltDetail['action'], string> = {
@@ -37,6 +37,13 @@ function TrackColumn({ label, result, active }: { label: string; result: PaperRe
         <>
           <div style={{ fontSize: '0.66rem', color: 'var(--text-dim)', marginTop: '0.35rem' }}>
             {result.trades.length} move{result.trades.length === 1 ? '' : 's'} · {fmtUsd(result.turnoverUsd)} turnover
+          </div>
+          <div style={{ fontSize: '0.66rem', color: 'var(--text-dim)', marginTop: '0.15rem' }}>
+            est. cost{' '}
+            <strong style={{ color: 'var(--text-muted)' }}>
+              {fmtUsd(result.costEstimate.totalCostUsd, 2)}
+            </strong>{' '}
+            ({result.costEstimate.costPctOfTurnover.toFixed(2)}%)
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem', marginTop: '0.35rem' }}>
             {result.trades.slice(0, 4).map((t) => (

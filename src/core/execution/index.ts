@@ -26,6 +26,15 @@ export {
   type PaperResult,
 } from './paper-account';
 export {
+  estimateTradeCost,
+  estimatePlanCosts,
+  DEFAULT_TRADE_COST_CONFIG,
+  type CostableTrade,
+  type TradeCostConfig,
+  type TradeCostEstimate,
+  type PlanCostEstimate,
+} from './trade-costs';
+export {
   backtestStrategies,
   type EquityPoint,
   type StrategyMetrics,

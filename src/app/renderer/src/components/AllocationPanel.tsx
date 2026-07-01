@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import type { AllocationView, AllocationSlice } from '../../../ipc-types';
+import { estimatePlanCosts } from '../../../../core/execution';
 import { InfoHint } from './InfoHint';
 
 function fmtUsd(n: number | null, dp = 0): string {
@@ -226,6 +227,7 @@ function TargetsEditor({
 function RebalancePlanCard({ view }: { view: AllocationView }) {
   const { plan, policy } = view;
   const hasTargets = policy.targets.length > 0;
+  const costEstimate = estimatePlanCosts(plan.trades);
   return (
     <div className="glass-card" style={{ padding: '1.1rem 1.25rem' }}>
       <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between' }}>
@@ -292,6 +294,7 @@ function RebalancePlanCard({ view }: { view: AllocationView }) {
             style={{
               display: 'flex',
               gap: '1.5rem',
+              flexWrap: 'wrap',
               paddingTop: '0.6rem',
               borderTop: '1px solid var(--border)',
               fontSize: '0.72rem',
@@ -305,7 +308,21 @@ function RebalancePlanCard({ view }: { view: AllocationView }) {
               Max drift{' '}
               <strong style={{ color: 'var(--text)' }}>{plan.maxDriftPct.toFixed(1)}pp</strong>
             </span>
+            <span>
+              Est. cost{' '}
+              <strong style={{ color: 'var(--text)' }}>
+                {fmtUsd(costEstimate.totalCostUsd, 2)}
+              </strong>{' '}
+              <span style={{ color: 'var(--text-dim)' }}>
+                ({costEstimate.costPctOfTurnover.toFixed(2)}%)
+              </span>
+            </span>
           </div>
+          {costEstimate.warnings.length > 0 && (
+            <p style={{ margin: 0, fontSize: '0.68rem', color: 'var(--tier-medium)' }}>
+              {costEstimate.warnings[0]}
+            </p>
+          )}
         </div>
       )}
     </div>

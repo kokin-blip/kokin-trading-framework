@@ -6,6 +6,7 @@
  */
 
 import type { ExecutionIntent, Holding } from '../types';
+import { estimatePlanCosts, type PlanCostEstimate } from './trade-costs';
 
 export interface PaperTrade {
   id: string;
@@ -29,6 +30,8 @@ export interface PaperResult {
   positions: PaperPosition[];
   /** Σ |amountUsd| moved. */
   turnoverUsd: number;
+  /** Conservative estimate of fees/spread/slippage for the paper trades. */
+  costEstimate: PlanCostEstimate;
   at: number;
 }
 
@@ -79,5 +82,11 @@ export function simulateRebalance(
     });
   }
 
-  return { trades, positions: [...positions.values()], turnoverUsd, at: now };
+  return {
+    trades,
+    positions: [...positions.values()],
+    turnoverUsd,
+    costEstimate: estimatePlanCosts(trades),
+    at: now,
+  };
 }

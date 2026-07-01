@@ -71,6 +71,8 @@ describe('simulateRebalance', () => {
 
     expect(res.trades).toHaveLength(2);
     expect(res.turnoverUsd).toBe(8000);
+    expect(res.costEstimate.turnoverUsd).toBe(8000);
+    expect(res.costEstimate.totalCostUsd).toBeCloseTo(68, 6);
     const btc = res.positions.find((p) => p.assetId === 'BTC')!;
     const eth = res.positions.find((p) => p.assetId === 'ETH')!;
     expect(btc.quantity).toBeCloseTo(5, 6); // 9 - 4000/1000
