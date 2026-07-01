@@ -6,6 +6,7 @@ import { useSpeech, isMuted, setMuted as persistMuted, speechSupported, listVoic
 import { TOUR_STEPS } from '../tour';
 import { WalkAround, type Guide } from './WalkAround';
 import type { Tab } from '../App';
+import type { StrategyBacktestView, StrategyMetrics } from '../../../ipc-types';
 
 const HELP_ENTRIES: HelpEntryLite[] = Object.entries(HELP).map(([id, e]) => ({ id, title: e.title, body: e.body }));
 const NAME_KEY = 'iznob_user_name';
@@ -14,6 +15,22 @@ const MODE_KEY = 'iznob_mode';
 interface Msg {
   role: 'user' | 'advisor';
   text: string;
+}
+
+interface BriefingItem {
+  id: string;
+  title: string;
+  detail: string;
+  tab: Tab;
+  action: string;
+  tone: 'neutral' | 'good' | 'warn' | 'bad';
+}
+
+interface BriefingState {
+  loading: boolean;
+  items: BriefingItem[];
+  summary: string;
+  error: string | null;
 }
 
 const SUGGESTIONS: Record<string, string[]> = {
@@ -52,6 +69,36 @@ function routeTab(question: string): Tab | null {
   return null;
 }
 
+function fmtUsd(n: number, dp = 0): string {
+  const abs = Math.abs(n);
+  const s = abs >= 1 ? abs.toLocaleString('en-US', { maximumFractionDigits: dp }) : abs.toFixed(4);
+  return `${n < 0 ? '−' : ''}$${s}`;
+}
+
+function pct(n: number | null, dp = 1): string {
+  if (n === null || !Number.isFinite(n)) return '—';
+  return `${n >= 0 ? '+' : ''}${n.toFixed(dp)}%`;
+}
+
+function settled<T>(r: PromiseSettledResult<T>): T | null {
+  return r.status === 'fulfilled' ? r.value : null;
+}
+
+function scoreStrategy(m: StrategyMetrics): number {
+  return m.totalReturnPct + m.maxDrawdownPct + (m.sortino ?? 0) + (m.calmar ?? 0);
+}
+
+function bestStrategy(view: StrategyBacktestView): { label: string; metrics: StrategyMetrics } | null {
+  if (view.days < 2 || view.assets.length === 0) return null;
+  const tracks = [
+    { label: 'Hold', metrics: view.hold.metrics },
+    { label: 'Passive', metrics: view.passive.metrics },
+    { label: 'Signal', metrics: view.signal.metrics },
+    { label: 'Momentum', metrics: view.momentum.metrics },
+  ];
+  return tracks.reduce((best, t) => (scoreStrategy(t.metrics) > scoreStrategy(best.metrics) ? t : best));
+}
+
 export function Advisor({ tab, onNavigate }: { tab: string; onNavigate: (tab: Tab) => void }) {
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<'buddy' | 'chat'>(() => (localStorage.getItem(MODE_KEY) === 'chat' ? 'chat' : 'buddy'));
@@ -67,6 +114,12 @@ export function Advisor({ tab, onNavigate }: { tab: string; onNavigate: (tab: Ta
   const [nameInput, setNameInput] = useState('');
   const [tourStep, setTourStep] = useState<number | null>(null);
   const [spotlight, setSpotlight] = useState<{ tab: Tab; text: string } | null>(null);
+  const [briefing, setBriefing] = useState<BriefingState>({
+    loading: false,
+    items: [],
+    summary: 'Open Iznob for a local read on what needs attention.',
+    error: null,
+  });
   const scrollRef = useRef<HTMLDivElement>(null);
   const goRef = useRef<(i: number) => void>(() => {});
   const { speak, cancel, speaking, flap } = useSpeech();
@@ -127,6 +180,11 @@ export function Advisor({ tab, onNavigate }: { tab: string; onNavigate: (tab: Ta
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight });
   }, [msgs, busy]);
 
+  useEffect(() => {
+    if (!open || askingName || askingStyle || tourStep !== null) return;
+    void loadBriefing();
+  }, [open, tab]);
+
   function finishOnboarding() {
     void window.kokintrader.markAdvisorWelcomeSeen();
   }
@@ -172,6 +230,145 @@ export function Advisor({ tab, onNavigate }: { tab: string; onNavigate: (tab: Ta
   function switchMode(next: 'buddy' | 'chat') {
     localStorage.setItem(MODE_KEY, next);
     setMode(next);
+  }
+
+  async function loadBriefing() {
+    setBriefing((b) => ({ ...b, loading: true, error: null }));
+    try {
+      const [portfolioR, allocationR, harvestR, backtestR, moversR, autoR] = await Promise.allSettled([
+        window.kokintrader.getPortfolioView(),
+        window.kokintrader.getAllocationView(),
+        window.kokintrader.getHarvestView(),
+        window.kokintrader.getStrategyBacktest(14),
+        window.kokintrader.getDashboardMovers(),
+        window.kokintrader.getAutoTrade(),
+      ]);
+      const portfolio = settled(portfolioR);
+      const allocation = settled(allocationR);
+      const harvest = settled(harvestR);
+      const backtest = settled(backtestR);
+      const movers = settled(moversR);
+      const auto = settled(autoR);
+      const items: BriefingItem[] = [];
+
+      if (!portfolio || portfolio.holdings.length === 0) {
+        items.push({
+          id: 'add-holdings',
+          title: 'Add holdings first',
+          detail: 'Iznob cannot judge drift, tax lots, or strategy fit until the portfolio has positions.',
+          tab: 'portfolio',
+          action: 'Open Portfolio',
+          tone: 'warn',
+        });
+      } else {
+        items.push({
+          id: 'portfolio-read',
+          title: `${fmtUsd(portfolio.totalValueUsd)} tracked`,
+          detail: `Unrealized P&L is ${fmtUsd(portfolio.totalUnrealizedPnlUsd)} (${pct(portfolio.totalUnrealizedPnlPct)}).`,
+          tab: 'portfolio',
+          action: 'Review holdings',
+          tone: portfolio.totalUnrealizedPnlUsd >= 0 ? 'good' : 'bad',
+        });
+      }
+
+      const targetCount = allocation?.policy.targets.length ?? 0;
+      if (portfolio && portfolio.holdings.length > 0 && targetCount === 0) {
+        items.push({
+          id: 'set-targets',
+          title: 'Set target weights',
+          detail: 'Saved targets unlock useful drift checks and cleaner strategy comparisons.',
+          tab: 'allocation',
+          action: 'Set allocation',
+          tone: 'warn',
+        });
+      } else {
+        const band = allocation?.policy.rebalanceBandPct ?? 5;
+        const drift = (allocation?.allocation.slices ?? [])
+          .filter((s) => s.driftPct !== null)
+          .sort((a, b) => Math.abs(b.driftPct ?? 0) - Math.abs(a.driftPct ?? 0))[0];
+        if (drift && Math.abs(drift.driftPct ?? 0) >= band) {
+          items.push({
+            id: 'drift',
+            title: `${drift.asset.symbol} is drifting`,
+            detail: `${drift.driftPct! >= 0 ? 'Overweight' : 'Underweight'} by ${Math.abs(drift.driftPct!).toFixed(1)}pp; your band is ${band}pp.`,
+            tab: 'allocation',
+            action: 'Check drift',
+            tone: 'warn',
+          });
+        }
+      }
+
+      if (harvest && harvest.opportunities.length > 0) {
+        items.push({
+          id: 'harvest',
+          title: 'Tax-loss harvest exists',
+          detail: `${fmtUsd(harvest.totalHarvestableLossUsd)} in unrealized losses across ${harvest.opportunities.length} position${harvest.opportunities.length === 1 ? '' : 's'}.`,
+          tab: 'tax',
+          action: 'Open Tax',
+          tone: 'warn',
+        });
+      }
+
+      if (backtest) {
+        const best = bestStrategy(backtest);
+        if (best) {
+          items.push({
+            id: 'strategy',
+            title: `${best.label} leads the scoreboard`,
+            detail: `${pct(best.metrics.totalReturnPct)} return, ${pct(best.metrics.maxDrawdownPct)} max drawdown over ${backtest.days} days.`,
+            tab: 'performance',
+            action: 'Open Performance',
+            tone: best.metrics.totalReturnPct >= 0 ? 'good' : 'neutral',
+          });
+        }
+      }
+
+      const mover = (movers ?? [])
+        .filter((m) => m.change24hPct !== null)
+        .sort((a, b) => Math.abs(b.change24hPct!) - Math.abs(a.change24hPct!))[0];
+      if (mover && Math.abs(mover.change24hPct!) >= 5) {
+        items.push({
+          id: 'mover',
+          title: `${mover.symbol} moved ${pct(mover.change24hPct)}`,
+          detail: 'Largest held 24h move. Worth checking before reacting.',
+          tab: 'dashboard',
+          action: 'Open Home',
+          tone: mover.change24hPct! >= 0 ? 'good' : 'bad',
+        });
+      }
+
+      if (auto?.killed) {
+        items.unshift({
+          id: 'halted',
+          title: 'Automation is halted',
+          detail: 'The kill switch is on. Paper automation will not run until you turn it off.',
+          tab: 'dashboard',
+          action: 'Check status',
+          tone: 'bad',
+        });
+      }
+
+      const summary =
+        items.length === 0
+          ? 'Nothing urgent. Portfolio, drift, harvest, and strategy checks are quiet.'
+          : `${items.length} thing${items.length === 1 ? '' : 's'} worth checking.`;
+      setBriefing({ loading: false, items: items.slice(0, 5), summary, error: null });
+    } catch {
+      setBriefing({
+        loading: false,
+        items: [],
+        summary: 'Iznob could not build the local briefing right now.',
+        error: 'Briefing unavailable.',
+      });
+    }
+  }
+
+  function takeBriefingAction(item: BriefingItem) {
+    onNavigate(item.tab);
+    if (getGuideStyle() === 'walk') {
+      setOpen(false);
+      setSpotlight({ tab: item.tab, text: `${item.title}. ${item.detail}` });
+    }
   }
 
   async function ask(question: string) {
@@ -241,6 +438,72 @@ export function Advisor({ tab, onNavigate }: { tab: string; onNavigate: (tab: Ta
         {extra}
         {muteBtn}
         <button aria-label="Close advisor" onClick={toggle} style={iconBtn}>×</button>
+      </div>
+    );
+  }
+
+  function toneColor(tone: BriefingItem['tone']): string {
+    if (tone === 'good') return 'var(--tier-low)';
+    if (tone === 'warn') return 'var(--tier-medium)';
+    if (tone === 'bad') return 'var(--tier-high)';
+    return 'var(--text-muted)';
+  }
+
+  function renderBriefing() {
+    return (
+      <div style={{ alignSelf: 'stretch', display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+          <strong style={{ fontSize: '0.76rem', color: 'var(--text)' }}>Today</strong>
+          <span style={{ flex: 1, fontSize: '0.7rem', color: 'var(--text-dim)' }}>
+            {briefing.loading ? 'checking…' : briefing.summary}
+          </span>
+          <button
+            onClick={() => void loadBriefing()}
+            disabled={briefing.loading}
+            title="Refresh briefing"
+            style={{ ...iconBtn, fontSize: '0.78rem', color: 'var(--text-muted)' }}
+          >
+            ↻
+          </button>
+        </div>
+        {briefing.error && (
+          <div style={{ fontSize: '0.72rem', color: 'var(--tier-medium)' }}>{briefing.error}</div>
+        )}
+        {briefing.items.length > 0 && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+            {briefing.items.map((item) => (
+              <button
+                key={item.id}
+                onClick={() => takeBriefingAction(item)}
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: '0.45rem 1fr auto',
+                  gap: '0.5rem',
+                  alignItems: 'center',
+                  textAlign: 'left',
+                  background: 'var(--surface-2)',
+                  border: '1px solid var(--border)',
+                  borderRadius: '0.5rem',
+                  color: 'var(--text)',
+                  cursor: 'pointer',
+                  fontFamily: 'inherit',
+                  padding: '0.45rem 0.55rem',
+                }}
+              >
+                <span style={{ width: 7, height: 7, borderRadius: 3, background: toneColor(item.tone) }} />
+                <span style={{ minWidth: 0 }}>
+                  <span style={{ display: 'block', fontSize: '0.74rem', fontWeight: 700 }}>{item.title}</span>
+                  <span style={{ display: 'block', marginTop: '0.08rem', fontSize: '0.68rem', lineHeight: 1.35, color: 'var(--text-dim)' }}>
+                    {item.detail}
+                  </span>
+                </span>
+                <span style={{ fontSize: '0.66rem', color: 'var(--accent)', whiteSpace: 'nowrap' }}>
+                  {item.action}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
       </div>
     );
   }
@@ -347,6 +610,7 @@ export function Advisor({ tab, onNavigate }: { tab: string; onNavigate: (tab: Ta
             <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)', lineHeight: 1.5, textAlign: 'center', minHeight: '1.2rem' }}>
               {busy ? 'thinking…' : (lastReply ?? `Hey${userName ? ' ' + userName : ''}! Ask me anything about the app.`)}
             </div>
+            {renderBriefing()}
             {noUserYet && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', alignSelf: 'stretch' }}>
                 {suggestions.map((s) => (
