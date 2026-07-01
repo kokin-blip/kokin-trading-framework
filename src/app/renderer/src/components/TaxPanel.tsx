@@ -358,7 +358,7 @@ export function TaxPanel() {
             : 'No sales recorded yet — record one above to build your realized-P&L ledger.'}
         </div>
       ) : (
-        <div className="glass-card" style={{ padding: '0.5rem 0.25rem' }}>
+        <div className="glass-card" style={{ padding: '0.5rem 0.25rem', overflowX: 'auto' }}>
           <div
             style={{
               display: 'grid',
@@ -369,6 +369,7 @@ export function TaxPanel() {
               textTransform: 'uppercase',
               letterSpacing: '0.05em',
               color: 'var(--text-dim)',
+              minWidth: 760,
             }}
           >
             <span>Date</span>
@@ -393,6 +394,7 @@ export function TaxPanel() {
                 padding: '0.5rem 0.9rem',
                 borderTop: '1px solid var(--border)',
                 fontSize: '0.78rem',
+                minWidth: 760,
               }}
             >
               <span style={{ color: 'var(--text-dim)' }}>{fmtDate(d.disposedAt)}</span>

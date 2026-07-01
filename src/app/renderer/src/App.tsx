@@ -224,6 +224,7 @@ export function App() {
     >
       {/* ── Titlebar / Nav ── */}
       <header
+        className="app-header"
         style={{
           WebkitAppRegion: 'drag' as never,
           display: 'flex',
@@ -242,6 +243,7 @@ export function App() {
         <span style={{ width: 60 }} />
 
         <div
+          className="app-brand"
           style={{ display: 'flex', alignItems: 'center', gap: '0.625rem', marginRight: '0.5rem' }}
         >
           <Logo />
@@ -270,6 +272,8 @@ export function App() {
             border: '1px solid var(--border)',
             boxShadow: '0 1px 0 rgb(255 255 255 / 0.05) inset',
             backdropFilter: 'blur(18px) saturate(135%)',
+            flex: '1 1 auto',
+            minWidth: 0,
             WebkitAppRegion: 'no-drag' as never,
           }}
         >
@@ -278,6 +282,7 @@ export function App() {
             return (
               <button
                 key={t.id}
+                className="nav-tab"
                 data-tour-tab={t.id}
                 title={t.label}
                 onClick={() => {
@@ -326,6 +331,7 @@ export function App() {
 
         {/* right side — settings */}
         <div
+          className="header-actions"
           style={{
             marginLeft: 'auto',
             display: 'flex',
@@ -383,13 +389,14 @@ export function App() {
       <main style={{ flex: 1, overflow: 'hidden', position: 'relative' }}>
         <AnimatePresence mode="wait" custom={direction}>
           <motion.div
+            className="app-content"
             key={tab}
             custom={direction}
             variants={tabVariants}
             initial="enter"
             animate="center"
             exit="exit"
-            style={{ height: '100%', overflow: 'auto', padding: '2rem 1.5rem' }}
+            style={{ height: '100%', overflow: 'auto', padding: 'var(--app-content-padding)' }}
           >
             {tab === 'dashboard' && (
               <DashboardPanel

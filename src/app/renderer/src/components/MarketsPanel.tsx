@@ -195,7 +195,7 @@ export function MarketsPanel({ onOpenChart }: { onOpenChart: (coinId: string) =>
       )}
 
       {/* Table */}
-      <div className="glass-card" style={{ padding: '0.5rem 0.25rem' }}>
+      <div className="glass-card" style={{ padding: '0.5rem 0.25rem', overflowX: 'auto' }}>
         {!loaded ? (
           <p
             style={{
@@ -221,7 +221,7 @@ export function MarketsPanel({ onOpenChart }: { onOpenChart: (coinId: string) =>
             Market data is rate-limited right now — it&apos;ll fill in shortly.
           </p>
         ) : (
-          <div style={{ display: 'flex', flexDirection: 'column' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', minWidth: 640 }}>
             {/* header row */}
             <div
               style={{

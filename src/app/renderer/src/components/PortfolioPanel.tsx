@@ -335,6 +335,7 @@ function Row({
           padding: '0.6rem 0.9rem',
           fontSize: '0.8rem',
           cursor: 'pointer',
+          minWidth: 620,
         }}
       >
         <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
@@ -506,7 +507,7 @@ export function PortfolioPanel() {
             : 'No lots yet — search a coin above and add what you bought (quantity + cost).'}
         </div>
       ) : (
-        <div className="glass-card" style={{ padding: '0.5rem 0.25rem' }}>
+        <div className="glass-card" style={{ padding: '0.5rem 0.25rem', overflowX: 'auto' }}>
           <div
             style={{
               display: 'grid',
@@ -517,6 +518,7 @@ export function PortfolioPanel() {
               textTransform: 'uppercase',
               letterSpacing: '0.05em',
               color: 'var(--text-dim)',
+              minWidth: 620,
             }}
           >
             <span>Coin</span>

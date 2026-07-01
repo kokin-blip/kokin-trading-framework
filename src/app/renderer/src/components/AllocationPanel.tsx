@@ -80,7 +80,7 @@ function TargetsEditor({
   }
 
   return (
-    <div className="glass-card" style={{ padding: '0.5rem 0.25rem' }}>
+    <div className="glass-card" style={{ padding: '0.5rem 0.25rem', overflowX: 'auto' }}>
       <div
         style={{
           display: 'grid',
@@ -91,6 +91,7 @@ function TargetsEditor({
           textTransform: 'uppercase',
           letterSpacing: '0.05em',
           color: 'var(--text-dim)',
+          minWidth: 620,
         }}
       >
         <span>Asset</span>
@@ -118,6 +119,7 @@ function TargetsEditor({
               padding: '0.5rem 0.9rem',
               borderTop: '1px solid var(--border)',
               fontSize: '0.8rem',
+              minWidth: 620,
             }}
           >
             <strong>{s.asset.symbol}</strong>
@@ -158,12 +160,14 @@ function TargetsEditor({
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
+          flexWrap: 'wrap',
           gap: '1rem',
           padding: '0.7rem 0.9rem 0.4rem',
           borderTop: '1px solid var(--border)',
+          minWidth: 620,
         }}
       >
-        <span style={{ fontSize: '0.72rem', color: 'var(--text-dim)', maxWidth: '50%' }}>
+        <span style={{ fontSize: '0.72rem', color: 'var(--text-dim)', flex: '1 1 260px' }}>
           Targets sum to{' '}
           <strong style={{ color: canSave ? 'var(--tier-low)' : 'var(--tier-high)' }}>
             {sum.toFixed(1)}%
@@ -175,7 +179,7 @@ function TargetsEditor({
             </span>
           )}
         </span>
-        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
           <InfoHint id="suggestMix" align="right" />
           <button
             onClick={() => void suggest()}

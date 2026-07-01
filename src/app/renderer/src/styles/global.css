@@ -42,6 +42,7 @@
   --radius-card:   0.875rem;
   --radius-inner:  0.625rem;
   --radius-pill:   9999px;
+  --app-content-padding: 2rem 1.5rem;
 
   --ease-spring:   cubic-bezier(0.32, 0.72, 0, 1);
 
@@ -286,14 +287,69 @@ input[type="text"]:focus {
 .fade-up { animation: fade-up 420ms var(--ease-spring) both; }
 
 /* ─── Responsive top nav ───
-   9 tabs + labels need ~1080px just for the bar; below that, drop the labels to
-   icon-only (title attr gives a hover tooltip) and tighten padding so the nav
-   never overflows the 56px header. The wordmark hides on the narrowest windows. */
-@media (max-width: 1180px) {
+   10 tabs plus the right-side controls need a wide desktop lane. In windowed
+   mode, collapse tabs to icons and let the nav scroll inside its own area
+   instead of crowding the automation/settings controls. */
+.app-header,
+.app-brand,
+.header-actions,
+.nav-tab {
+  min-width: 0;
+}
+
+.app-brand,
+.header-actions,
+.nav-tab {
+  flex-shrink: 0;
+}
+
+.header-actions {
+  flex: 0 0 auto;
+}
+
+.nav-bar {
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.nav-bar::-webkit-scrollbar {
+  display: none;
+}
+
+@media (max-width: 1360px) {
   .nav-bar .nav-tab-label { display: none; }
   .nav-bar button { padding: 0.4rem 0.55rem; }
 }
+
+@media (max-width: 1180px) {
+  .nav-bar button { padding: 0.4rem 0.45rem; }
+}
+
 @media (max-width: 1000px) {
   .app-wordmark { display: none; }
-  .nav-bar button { padding: 0.4rem 0.45rem; }
+}
+
+@media (max-width: 860px) {
+  :root { --app-content-padding: 1.25rem 1rem; }
+  .app-header {
+    gap: 0.55rem !important;
+    padding: 0 0.8rem !important;
+  }
+  .app-brand {
+    margin-right: 0 !important;
+  }
+  .header-actions {
+    gap: 0.4rem !important;
+  }
+  .auto-trade-label {
+    display: none;
+  }
+}
+
+@media (max-width: 720px) {
+  :root { --app-content-padding: 1rem 0.75rem; }
+  .app-header > span:first-child {
+    width: 48px !important;
+  }
 }

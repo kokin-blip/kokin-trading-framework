@@ -127,7 +127,7 @@ export function AutoTradeControl() {
             animation: armed ? 'pulse-soft 2s ease-in-out infinite' : 'none',
           }}
         />
-        {label}
+        <span className="auto-trade-label">{label}</span>
       </button>
 
       {open &&
