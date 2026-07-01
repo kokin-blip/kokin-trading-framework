@@ -168,11 +168,12 @@ function Logo() {
         position: 'relative',
         width: 26,
         height: 26,
-        borderRadius: 8,
+        borderRadius: 7,
         display: 'grid',
         placeItems: 'center',
-        background: 'linear-gradient(155deg, var(--accent) 0%, var(--accent-dim) 100%)',
-        boxShadow: '0 0 0 1px rgba(255,255,255,0.12) inset, 0 6px 16px -6px var(--accent-glow)',
+        background: 'linear-gradient(155deg, rgba(255,255,255,0.16), rgba(255,255,255,0.04)), linear-gradient(155deg, var(--accent) 0%, var(--accent-dim) 100%)',
+        border: '1px solid rgba(255,255,255,0.18)',
+        boxShadow: '0 1px 0 rgba(255,255,255,0.25) inset, 0 10px 22px -14px var(--accent-glow)',
         flexShrink: 0,
       }}
     >
@@ -231,8 +232,9 @@ export function App() {
           padding: '0 1.25rem',
           height: '56px',
           borderBottom: '1px solid var(--border)',
-          background: 'linear-gradient(180deg, rgba(10,19,16,0.92), rgba(10,19,16,0.7))',
-          backdropFilter: 'blur(24px) saturate(140%)',
+          background: 'linear-gradient(180deg, rgb(12 17 24 / 0.9), rgb(10 14 20 / 0.72))',
+          backdropFilter: 'blur(28px) saturate(150%)',
+          boxShadow: '0 1px 0 rgb(255 255 255 / 0.055) inset, 0 14px 36px -30px rgb(0 0 0 / 0.9)',
           flexShrink: 0,
         }}
       >
@@ -263,9 +265,11 @@ export function App() {
             display: 'flex',
             gap: '0.125rem',
             padding: '0.25rem',
-            borderRadius: '0.875rem',
-            background: 'var(--surface-2)',
+            borderRadius: '0.75rem',
+            background: 'rgb(255 255 255 / 0.045)',
             border: '1px solid var(--border)',
+            boxShadow: '0 1px 0 rgb(255 255 255 / 0.05) inset',
+            backdropFilter: 'blur(18px) saturate(135%)',
             WebkitAppRegion: 'no-drag' as never,
           }}
         >
@@ -304,9 +308,9 @@ export function App() {
                       position: 'absolute',
                       inset: 0,
                       borderRadius: '0.625rem',
-                      background: 'var(--accent-soft)',
+                      background: 'linear-gradient(180deg, rgb(255 255 255 / 0.1), rgb(var(--accent-rgb) / 0.12))',
                       border: '1px solid var(--border-bright)',
-                      boxShadow: '0 4px 14px -6px var(--accent-glow)',
+                      boxShadow: '0 1px 0 rgb(255 255 255 / 0.12) inset, 0 10px 24px -18px var(--accent-glow)',
                       zIndex: 0,
                     }}
                   />
@@ -344,10 +348,11 @@ export function App() {
               display: 'grid',
               placeItems: 'center',
               borderRadius: '0.625rem',
-              background: tab === 'settings' ? 'var(--accent-soft)' : 'var(--surface-2)',
+              background: tab === 'settings' ? 'var(--accent-soft)' : 'rgb(255 255 255 / 0.045)',
               border: `1px solid ${tab === 'settings' ? 'var(--border-bright)' : 'var(--border)'}`,
               color: tab === 'settings' ? 'var(--accent)' : 'var(--text-muted)',
               cursor: 'pointer',
+              boxShadow: '0 1px 0 rgb(255 255 255 / 0.05) inset',
               transition: 'all 200ms var(--ease-spring)',
             }}
           >

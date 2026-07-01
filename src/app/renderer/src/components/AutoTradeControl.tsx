@@ -203,26 +203,31 @@ export function AutoTradeControl() {
             </div>
           </button>
 
-          <button
-            onClick={toggleKill}
+          <div
             style={{
-              ...optionBtn,
-              marginTop: '0.1rem',
-              borderColor: killed ? 'var(--tier-high)' : 'var(--border)',
-              color: killed ? 'var(--tier-high)' : 'var(--text)',
               display: 'flex',
               alignItems: 'center',
-              justifyContent: 'space-between',
+              gap: '0.35rem',
+              marginTop: '0.1rem',
             }}
           >
-            <span>
+            <button
+              onClick={toggleKill}
+              style={{
+                ...optionBtn,
+                flex: 1,
+                borderColor: killed ? 'var(--tier-high)' : 'var(--border)',
+                color: killed ? 'var(--tier-high)' : 'var(--text)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+              }}
+            >
               <strong>Kill switch</strong>
-              <span style={{ marginLeft: '0.35rem' }}>
-                <InfoHint id="killSwitch" align="right" />
-              </span>
-            </span>
-            <span style={{ fontWeight: 700 }}>{killed ? 'ON — halted' : 'off'}</span>
-          </button>
+              <span style={{ fontWeight: 700 }}>{killed ? 'ON — halted' : 'off'}</span>
+            </button>
+            <InfoHint id="killSwitch" align="right" />
+          </div>
         </div>,
         document.body,
       )}
