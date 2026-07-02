@@ -2,9 +2,9 @@
 
 > **Provenance / license posture.** These notes are a *clean-room* study. They were
 > written from reading the **design documentation and architecture** of three open
-> projects, then re-deriving how the *ideas* apply to PumpDeck's own (Solana / pump.fun)
+> projects, then re-deriving how the *ideas* apply to Kokin Trading Framework's own (Solana / pump.fun)
 > domain. **No source code was copied or ported.** This matters most for **OpenAlgo,
-> which is AGPL-3.0** — a viral, network-copyleft license incompatible with PumpDeck's
+> which is AGPL-3.0** — a viral, network-copyleft license incompatible with Kokin Trading Framework's
 > proprietary (`UNLICENSED`) status. We take *concepts* (not copyrightable); we never take
 > its code. Trady is Apache-2.0 and AI-Trader is MIT (both permissive), but they're C#
 > and Python respectively, so there's nothing to port anyway — also patterns-only.
@@ -22,7 +22,7 @@ on-chain DEX — calling those out is as valuable as the parts we adopt.
 
 ---
 
-## Pattern → PumpDeck mapping
+## Pattern → Kokin Trading Framework mapping
 
 ### 1. Single mode router → our `TradeAdapter` (5.1)
 OpenAlgo routes *every* order through `is_sandbox_mode()`: same API call site, dispatched

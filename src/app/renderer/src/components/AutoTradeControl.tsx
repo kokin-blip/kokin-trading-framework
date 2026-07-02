@@ -11,7 +11,7 @@ function sameAutoTradeState(a: AutoTradeState | null, b: AutoTradeState): boolea
 
 /**
  * Header control that makes the app's automation state unmistakable and lets the
- * user arm/disarm it. Default is "Tracking only" — kokintrader never trades
+ * user arm/disarm it. Default is "Tracking only" — kokincrypto never trades
  * unless armed in Paper (a simulation). Live is shown but disabled (reserved).
  */
 export function AutoTradeControl() {
@@ -32,7 +32,7 @@ export function AutoTradeControl() {
   useEffect(() => {
     let alive = true;
     const load = () => {
-      void window.kokintrader.getAutoTrade().then((s) => {
+      void window.kokincrypto.getAutoTrade().then((s) => {
         if (alive) setState((prev) => (sameAutoTradeState(prev, s) ? prev : s));
       });
     };
@@ -80,10 +80,10 @@ export function AutoTradeControl() {
   const label = killed ? 'Halted' : armed ? 'Auto · Paper' : 'Tracking only';
 
   function setMode(m: 'off' | 'paper') {
-    void window.kokintrader.setAutoTradeMode(m).then(setState);
+    void window.kokincrypto.setAutoTradeMode(m).then(setState);
   }
   function toggleKill() {
-    void window.kokintrader.setKillSwitch(!killed).then(setState);
+    void window.kokincrypto.setKillSwitch(!killed).then(setState);
   }
 
   const optionBtn: CSSProperties = {

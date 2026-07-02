@@ -1,5 +1,5 @@
 /**
- * kokintrader — v1 portfolio data model (THE single source of truth).
+ * kokincrypto — v1 portfolio data model (THE single source of truth).
  *
  * A long-term, Coinbase-centric portfolio & allocation tool. Slow cadence
  * (minutes → daily), USD-denominated, no edge/timing claims in the default path.

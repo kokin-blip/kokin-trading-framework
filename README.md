@@ -1,12 +1,14 @@
-# PumpDeck
+# Kokin Trading Framework
 
-Decision-support tool with _protected execution_ for analyzing — and eventually
-trading — pump.fun memecoins on Solana. macOS first, Windows later.
+Shared TypeScript framework for crypto/market apps, with **kokincrypto** as the
+current desktop app: portfolio tracking, allocation, paper trading, strategy
+backtests, and guarded automation research. Future apps can reuse the same core
+for memecoin-specific workflows, stocks, or other markets.
 
-The edge here is **defensive and informational** (don't get rugged, don't buy
-honeypots, size sanely, react to real signals fast), not out-racing professional
-snipers on raw speed. See [`CLAUDE.md`](./CLAUDE.md) for the architecture and the
-hard rules, and [`BUILD_PLAN.md`](./BUILD_PLAN.md) for the ordered task list.
+The edge here is **defensive and informational**: preserve capital, size sanely,
+understand risk, and test strategies before trusting them. See
+[`CLAUDE.md`](./CLAUDE.md) for the architecture and hard rules, and
+[`BUILD_PLAN.md`](./BUILD_PLAN.md) for the ordered task list.
 
 ## Status
 
@@ -22,11 +24,11 @@ pnpm typecheck   # tsc --noEmit
 pnpm lint        # eslint
 ```
 
-Copy `.env.example` to `.env` and set `PUMPDECK_RPC_URL` to a low-latency RPC
-provider (a free public RPC is insufficient — see CLAUDE.md §3).
+Copy `.env.example` to `.env` and set the relevant `KOKINCRYPTO_*` overrides
+when needed.
 
 ## Architecture in one line
 
-Everything the app shows is a typed object in `src/core`; the CLI and (later) the
-Electron UI are thin renderers of those same structures. `core` never imports
-from `cli`, `app`, Electron, or React.
+Everything an app shows is a typed object in `src/core`; app shells are thin
+renderers of those same structures. `core` never imports from app UI code,
+Electron, or React.

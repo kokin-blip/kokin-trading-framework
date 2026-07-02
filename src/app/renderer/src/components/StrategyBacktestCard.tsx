@@ -155,7 +155,7 @@ export function StrategyBacktestCard() {
   useEffect(() => {
     let alive = true;
     setLoading(true);
-    void window.kokintrader.getStrategyBacktest(cadence).then((v) => {
+    void window.kokincrypto.getStrategyBacktest(cadence).then((v) => {
       if (alive) {
         setView(v);
         setLoading(false);

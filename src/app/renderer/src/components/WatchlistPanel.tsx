@@ -33,7 +33,7 @@ export function WatchlistPanel() {
   const [adding, setAdding] = useState(false);
 
   const load = useCallback(() => {
-    void window.kokintrader.getWatchlist().then(setView);
+    void window.kokincrypto.getWatchlist().then(setView);
   }, []);
   useEffect(() => {
     load();
@@ -45,7 +45,7 @@ export function WatchlistPanel() {
     if (!address.trim()) return;
     setAdding(true);
     try {
-      const v = await window.kokintrader.addWatchEntry({
+      const v = await window.kokincrypto.addWatchEntry({
         label: label.trim(),
         address: address.trim(),
         category,
@@ -61,7 +61,7 @@ export function WatchlistPanel() {
   }
 
   async function remove(id: string) {
-    setView(await window.kokintrader.removeWatchEntry(id));
+    setView(await window.kokincrypto.removeWatchEntry(id));
   }
 
   const entries = view?.entries ?? [];

@@ -56,7 +56,7 @@ function TargetsEditor({
   }
 
   async function suggest() {
-    const s = await window.kokintrader.getSuggestedTargets();
+    const s = await window.kokincrypto.getSuggestedTargets();
     const byId = new Map(s.targets.map((t) => [t.assetId, t.weight]));
     setDraft(
       Object.fromEntries(
@@ -75,7 +75,7 @@ function TargetsEditor({
     const targets = Object.entries(draft)
       .map(([assetId, v]) => ({ assetId, weight: (Number(v) || 0) / 100 }))
       .filter((t) => t.weight > 0);
-    const v = await window.kokintrader.saveAllocationTargets(targets);
+    const v = await window.kokincrypto.saveAllocationTargets(targets);
     setSaving(false);
     onSaved(v);
   }
@@ -335,7 +335,7 @@ export function AllocationPanel({ onGoToPortfolio }: { onGoToPortfolio: () => vo
   useEffect(() => {
     let alive = true;
     const load = () => {
-      void window.kokintrader.getAllocationView().then((v) => {
+      void window.kokincrypto.getAllocationView().then((v) => {
         if (alive) setView(v);
       });
     };
@@ -414,7 +414,7 @@ export function AllocationPanel({ onGoToPortfolio }: { onGoToPortfolio: () => vo
           />
           <RebalancePlanCard view={view} />
           <p style={{ margin: 0, fontSize: '0.66rem', color: 'var(--text-dim)' }}>
-            Estimate-only: kokintrader never executes trades in v1. The rebalance band is set in
+            Estimate-only: kokincrypto never executes trades in v1. The rebalance band is set in
             Settings.
           </p>
         </>

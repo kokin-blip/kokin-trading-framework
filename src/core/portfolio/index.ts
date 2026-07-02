@@ -1,5 +1,5 @@
 /**
- * Portfolio math — the kokintrader v1 lot-accurate engines. Pure (CLAUDE.md §2):
+ * Portfolio math — the kokincrypto v1 lot-accurate engines. Pure (CLAUDE.md §2):
  * functions of the {@link TaxLot} ledger + a price lookup, so the UI never
  * recomputes money and it's all trivially testable. (The old aggregate
  * `computePortfolio` book was retired once the app moved to the lot ledger.)

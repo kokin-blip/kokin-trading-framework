@@ -7,13 +7,13 @@ describe('loadConfig', () => {
     expect(config).toEqual(defaultConfig);
   });
 
-  it('applies KOKINTRADER_* env overrides', () => {
+  it('applies KOKINCRYPTO_* env overrides', () => {
     const { config } = loadConfig({
       env: {
-        KOKINTRADER_BASE_CURRENCY: 'EUR',
-        KOKINTRADER_COST_BASIS_METHOD: 'hifo',
-        KOKINTRADER_REBALANCE_BAND_PCT: '8',
-        KOKINTRADER_COINBASE_PRIMARY: 'false',
+        KOKINCRYPTO_BASE_CURRENCY: 'EUR',
+        KOKINCRYPTO_COST_BASIS_METHOD: 'hifo',
+        KOKINCRYPTO_REBALANCE_BAND_PCT: '8',
+        KOKINCRYPTO_COINBASE_PRIMARY: 'false',
       },
     });
     expect(config.baseCurrency).toBe('EUR');
@@ -24,10 +24,10 @@ describe('loadConfig', () => {
   });
 
   it('rejects an invalid cost-basis method', () => {
-    expect(() => loadConfig({ env: { KOKINTRADER_COST_BASIS_METHOD: 'wma' } })).toThrow();
+    expect(() => loadConfig({ env: { KOKINCRYPTO_COST_BASIS_METHOD: 'wma' } })).toThrow();
   });
 
   it('rejects a non-positive rebalance band', () => {
-    expect(() => loadConfig({ env: { KOKINTRADER_REBALANCE_BAND_PCT: '0' } })).toThrow();
+    expect(() => loadConfig({ env: { KOKINCRYPTO_REBALANCE_BAND_PCT: '0' } })).toThrow();
   });
 });

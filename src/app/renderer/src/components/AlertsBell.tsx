@@ -96,7 +96,7 @@ export function AlertsBell() {
   useEffect(() => {
     let alive = true;
     const load = () =>
-      void window.kokintrader.getAlerts().then((v) => {
+      void window.kokincrypto.getAlerts().then((v) => {
         if (alive) setView((prev) => (sameAlertsView(prev, v) ? prev : v));
       });
     load();
@@ -118,7 +118,7 @@ export function AlertsBell() {
       place();
       setOpen(true);
       // Opening marks everything read.
-      void window.kokintrader.markAlertsRead().then(setView);
+      void window.kokincrypto.markAlertsRead().then(setView);
     } else {
       setOpen(false);
     }
@@ -150,7 +150,7 @@ export function AlertsBell() {
   const cfg = view?.config;
 
   function setRule(patch: Partial<NonNullable<AlertsView['config']>>) {
-    void window.kokintrader.setAlertRules(patch).then(setView);
+    void window.kokincrypto.setAlertRules(patch).then(setView);
   }
 
   const panelStyle: CSSProperties = {
@@ -235,7 +235,7 @@ export function AlertsBell() {
               {alerts.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => void window.kokintrader.clearAlerts().then(setView)}
+                  onClick={() => void window.kokincrypto.clearAlerts().then(setView)}
                   style={{ background: 'transparent', border: 'none', color: 'var(--text-dim)', cursor: 'pointer', fontSize: '0.7rem', fontFamily: 'inherit' }}
                 >
                   Clear

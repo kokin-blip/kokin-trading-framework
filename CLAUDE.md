@@ -1,7 +1,10 @@
 # CLAUDE.md — Project Context
 
-> Codename: **PumpDeck** (rename freely). A cross-platform desktop app for analyzing
-> and (eventually) trading pump.fun memecoins on Solana. macOS first, Windows later.
+> Project: **Kokin Trading Framework**. A shared TypeScript trading/portfolio
+> framework for multiple future apps. The current desktop app is **kokincrypto**:
+> crypto portfolio tracking, allocation, paper trading, guarded automation, and
+> strategy research. Future apps may specialize into memecoin workflows, stocks,
+> or other markets.
 >
 > Claude Code: read this file in full before writing any code. It defines the
 > architecture, the data model, and the hard rules. Then follow `BUILD_PLAN.md`.
@@ -10,10 +13,10 @@
 
 ## 1. What this is (and what it is not)
 
-A **decision-support tool with protected execution** — not a guaranteed money-maker.
-The realistic edge for a solo builder on pump.fun is *defensive and informational*
-(don't get rugged, don't buy honeypots, size sanely, react to real signals fast),
-**not** out-racing professional sniper/bundler operations on raw execution speed.
+A **decision-support framework with protected execution** — not a guaranteed
+money-maker. The realistic edge for a solo builder is *defensive and
+informational*: preserve capital, understand risk, size sanely, react to real
+signals, and prove strategies in paper/backtests before trusting them.
 
 Design every feature to make the user a sharper, faster, better-protected trader.
 The auto-trade capability is the **last** thing built and the **most constrained**.
@@ -22,7 +25,7 @@ Build conservatively. Surface risk; never promise returns.
 
 ## 1A. Cost constraint — free / open-source only
 
-PumpDeck runs on **free APIs and open-source tooling only**. No feature in the
+Kokin Trading Framework runs on **free APIs and open-source tooling only**. No feature in the
 default path may require a paid subscription or metered service.
 
 - Prefer free, keyless providers (DexScreener, RugCheck, the PumpPortal *data*
@@ -322,7 +325,7 @@ liability; flag this to the user rather than implementing around it.
 - **All secrets go through `src/core/secrets/`** (keytar wrapper). This is the only file
   that imports `keytar`. Everywhere else uses the `SecretStore` interface.
 - `SecretKey` values: `'rpc-url'`, `'pumpportal-key'`, `'birdeye-key'`, `'wallet-private-key'`.
-- Config loads the RPC URL from the keychain first; `PUMPDECK_RPC_URL` env var is a CI-only
+- Config loads the RPC URL from the keychain first; `KOKINCRYPTO_RPC_URL` env var is a CI-only
   fallback. Run `pnpm cli setup` to store secrets interactively.
 - Secret values must never appear in: `warnings[]`, `console.*`, thrown error messages,
   `RiskCheck.detail`, or any SQLite column.

@@ -50,7 +50,7 @@ const SUGGESTIONS: Record<string, string[]> = {
   watch: ['Whose wallets can I track?', 'Why are attributions unverified?', 'Does this count in my portfolio?'],
   settings: ['Is my data private?', 'How do I connect a wallet?', 'What is the cost-basis method?'],
 };
-const DEFAULT_SUGGESTIONS = ['How do I get started?', 'What is drift?', 'Does kokintrader trade for me?'];
+const DEFAULT_SUGGESTIONS = ['How do I get started?', 'What is drift?', 'Does kokincrypto trade for me?'];
 const FALLBACK =
   "I can explain things like drift, cost basis, rebalancing, the tax ledger, imports, and more — try a suggested question. For free-form answers, connect a free Gemini key in Settings → Advisor.";
 
@@ -140,7 +140,7 @@ export function Advisor({ tab, onNavigate }: { tab: string; onNavigate: (tab: Ta
     // Warm the TTS cache for the tour lines so Iznob narrates without the
     // first-call network delay.
     void prefetchSpeech(TOUR_STEPS.map((s) => s.text));
-    void window.kokintrader.getAdvisorStatus().then((s) => {
+    void window.kokincrypto.getAdvisorStatus().then((s) => {
       if (!s.seenWelcome) {
         setLanguageOnly(false);
         setAskingName(true);
@@ -204,7 +204,7 @@ export function Advisor({ tab, onNavigate }: { tab: string; onNavigate: (tab: Ta
   }, [askingLanguage, askingName, askingStyle, open, tab, tourStep]);
 
   function finishOnboarding() {
-    void window.kokintrader.markAdvisorWelcomeSeen();
+    void window.kokincrypto.markAdvisorWelcomeSeen();
   }
   function endTour() {
     cancel();
@@ -267,12 +267,12 @@ export function Advisor({ tab, onNavigate }: { tab: string; onNavigate: (tab: Ta
     setBriefing((b) => ({ ...b, loading: true, error: null }));
     try {
       const [portfolioR, allocationR, harvestR, backtestR, moversR, autoR] = await Promise.allSettled([
-        window.kokintrader.getPortfolioView(),
-        window.kokintrader.getAllocationView(),
-        window.kokintrader.getHarvestView(),
-        window.kokintrader.getStrategyBacktest(14),
-        window.kokintrader.getDashboardMovers(),
-        window.kokintrader.getAutoTrade(),
+        window.kokincrypto.getPortfolioView(),
+        window.kokincrypto.getAllocationView(),
+        window.kokincrypto.getHarvestView(),
+        window.kokincrypto.getStrategyBacktest(14),
+        window.kokincrypto.getDashboardMovers(),
+        window.kokincrypto.getAutoTrade(),
       ]);
       const portfolio = settled(portfolioR);
       const allocation = settled(allocationR);
@@ -411,7 +411,7 @@ export function Advisor({ tab, onNavigate }: { tab: string; onNavigate: (tab: Ta
     setBusy(true);
     let answer: string | null;
     try {
-      answer = await window.kokintrader.askAdvisor({
+      answer = await window.kokincrypto.askAdvisor({
         question: q,
         history,
         userName: localStorage.getItem(NAME_KEY) ?? '',

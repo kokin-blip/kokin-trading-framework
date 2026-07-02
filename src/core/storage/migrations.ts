@@ -332,10 +332,11 @@ export const migrations: Migration[] = [
   {
     version: 12,
     name: 'drop_memecoin_tables',
-    // Housekeeping: the pivot to kokintrader retired the memecoin engine, but its
+    // Housekeeping: the pivot to kokincrypto retired the memecoin engine, but its
     // tables (migrations 1–6) lingered as empty/inert schema. Drop them now. The
-    // kokintrader DB is a fresh file (the rebrand changed the filename), so these
-    // never held data here; anyone's old memecoin data lives on `archive/memecoin`.
+    // app DB keeps its original filename for local-data continuity. These legacy
+    // tables never held kokincrypto portfolio data; old memecoin data lives on
+    // `archive/memecoin`.
     // We KEEP `holdings` (migration 8) as append-only history and the lot ledger.
     up: (db) => {
       db.exec(`

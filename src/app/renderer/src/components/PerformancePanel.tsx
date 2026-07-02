@@ -107,7 +107,7 @@ export function PerformancePanel() {
   useEffect(() => {
     let alive = true;
     const load = () => {
-      void window.kokintrader.getPerformanceView().then((p) => {
+      void window.kokincrypto.getPerformanceView().then((p) => {
         if (alive) setPerf(p);
       });
     };
@@ -148,7 +148,7 @@ export function PerformancePanel() {
         >
           <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: '0.9rem' }}>
             {perf.since === null
-              ? 'No history yet. kokintrader records your portfolio value each day you open it.'
+              ? 'No history yet. kokincrypto records your portfolio value each day you open it.'
               : `Tracking since ${fmtDate(perf.since)} — come back tomorrow to see your first trend.`}
           </p>
           <p style={{ margin: 0, fontSize: '0.72rem', color: 'var(--text-dim)', maxWidth: 420 }}>

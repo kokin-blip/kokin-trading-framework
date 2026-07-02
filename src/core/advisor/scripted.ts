@@ -14,7 +14,7 @@ export interface HelpEntryLite {
 const STOP = new Set([
   'what', 'whats', 'is', 'the', 'a', 'an', 'how', 'do', 'does', 'i', 'to', 'of', 'my', 'me',
   'are', 'can', 'in', 'on', 'for', 'and', 'or', 'with', 'this', 'that', 'it', 'you', 'tell',
-  'about', 'explain', 'mean', 'means', 'work', 'works', 'use', 'used', 'app', 'kokintrader',
+  'about', 'explain', 'mean', 'means', 'work', 'works', 'use', 'used', 'app', 'kokincrypto',
 ]);
 
 function tokens(s: string): string[] {

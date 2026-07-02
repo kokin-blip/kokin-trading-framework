@@ -1,4 +1,4 @@
-/** Named secrets kokintrader stores in the OS keychain. */
+/** Named secrets kokincrypto stores in the OS keychain. */
 export type SecretKey =
   | 'rpc-url'
   | 'pumpportal-key'
@@ -18,6 +18,7 @@ export interface SecretStore {
 /** Result type for secret reads — never throws across layer boundaries. */
 export type SecretResult = { found: true; value: string } | { found: false; reason: string };
 
+// Keep the original keychain service so the app rename preserves existing keys.
 const SERVICE = 'kokintrader';
 
 /** Production SecretStore backed by the OS keychain via keytar. */

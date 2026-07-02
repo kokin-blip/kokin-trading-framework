@@ -96,14 +96,14 @@ export function PlaybackPanel() {
   const [showSignal, setShowSignal] = useState(true);
 
   useEffect(() => {
-    void window.kokintrader.getCoins().then((c) => setCoins(c.tracked));
+    void window.kokincrypto.getCoins().then((c) => setCoins(c.tracked));
   }, []);
 
   useEffect(() => {
     let alive = true;
     setLoading(true);
     setPlaying(false);
-    void window.kokintrader.getPlaybackData(coinId || undefined, dca).then((d) => {
+    void window.kokincrypto.getPlaybackData(coinId || undefined, dca).then((d) => {
       if (!alive) return;
       setData(d);
       setCursor(0);

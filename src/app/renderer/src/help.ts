@@ -2,7 +2,7 @@
  * Centralized in-app help copy. Each entry is shown in a clickable {@link InfoHint}
  * popover so users can learn what a term or button means without leaving the app.
  * Plain language, no jargon-explaining-jargon. Keep these honest about what
- * kokintrader does (tracks + estimates) and does NOT do (place real trades in v1).
+ * kokincrypto does (tracks + estimates) and does NOT do (place real trades in v1).
  */
 
 export interface HelpEntry {
@@ -34,7 +34,7 @@ export const HELP: Record<string, HelpEntry> = {
   },
   estimateOnly: {
     title: 'Estimate only',
-    body: 'This plan is a suggestion. kokintrader does NOT place any trades or move your money. It just shows what rebalancing back to your targets would look like.',
+    body: 'This plan is a suggestion. kokincrypto does NOT place any trades or move your money. It just shows what rebalancing back to your targets would look like.',
   },
   suggestMix: {
     title: '✦ Suggest mix',
@@ -100,7 +100,7 @@ export const HELP: Record<string, HelpEntry> = {
   },
   regime: {
     title: 'Long-term regime',
-    body: 'A trend read on the majors: Accumulate (in an uptrend / on a dip), Hold, Trim (overextended), or Exit (below its long-term trend). It’s decision support — kokintrader does not act on it for you unless you arm auto-trade.',
+    body: 'A trend read on the majors: Accumulate (in an uptrend / on a dip), Hold, Trim (overextended), or Exit (below its long-term trend). It’s decision support — kokincrypto does not act on it for you unless you arm auto-trade.',
   },
   rsi: {
     title: 'RSI (14)',
@@ -142,7 +142,7 @@ export const HELP: Record<string, HelpEntry> = {
   // ── Performance ──
   perfHistory: {
     title: 'Value history',
-    body: 'A record of what your portfolio was worth over time. It starts the first day you open kokintrader and grows from there — it can’t show value from before it was tracking (no fabricated history).',
+    body: 'A record of what your portfolio was worth over time. It starts the first day you open kokincrypto and grows from there — it can’t show value from before it was tracking (no fabricated history).',
   },
   growthVsFlows: {
     title: 'Growth vs contributions',
@@ -194,7 +194,7 @@ export const HELP: Record<string, HelpEntry> = {
   },
   coinbaseKey: {
     title: 'Coinbase connection',
-    body: 'A read-only API key lets kokintrader import your real balances as holdings. It’s stored encrypted in your macOS keychain and never leaves this machine. Read-only means it can never trade or move funds.',
+    body: 'A read-only API key lets kokincrypto import your real balances as holdings. It’s stored encrypted in your macOS keychain and never leaves this machine. Read-only means it can never trade or move funds.',
   },
   wallet: {
     title: 'On-chain wallets',
@@ -214,7 +214,7 @@ export const HELP: Record<string, HelpEntry> = {
   // ── Auto-trade (Phase 2) ──
   autoTrade: {
     title: 'Auto-trade',
-    body: 'kokintrader is a tracker — by default it never trades. You can arm Paper mode to SIMULATE automated rebalancing (no real funds, no real orders) and see what it would do. Live trading is not available yet — it’s reserved for a future, proven version.',
+    body: 'kokincrypto is a tracker — by default it never trades. You can arm Paper mode to SIMULATE automated rebalancing (no real funds, no real orders) and see what it would do. Live trading is not available yet — it’s reserved for a future, proven version.',
   },
   killSwitch: {
     title: 'Kill switch',

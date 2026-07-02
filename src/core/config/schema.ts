@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 /**
- * kokintrader configuration schema. Operational settings only — NEVER secrets
+ * kokincrypto configuration schema. Operational settings only — NEVER secrets
  * (any exchange API keys live in the OS keychain, never in config). This holds
  * the startup config plus the seed defaults for the user-editable settings.
  */

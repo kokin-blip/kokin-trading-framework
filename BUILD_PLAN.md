@@ -235,7 +235,7 @@ model (5.2) is the piece to get right.
   SOL caps (buys only — sells reduce risk), a global kill switch (halts everything, incl. exits),
   and an **approval mode** (`auto` / `semi_auto` = gate entries, auto exits / `manual` = gate all)
   with `pending()`/`approve(id)` (re-checks caps)/`reject(id)`. `approvalMode` added to config schema
-  (default `semi_auto`) + env `PUMPDECK_APPROVAL_MODE`. Refusals → `failed` Trade + `onReject`.
+  (default `semi_auto`) + env `KOKINCRYPTO_APPROVAL_MODE`. Refusals → `failed` Trade + `onReject`.
   A layer wrapping ALL execution enforces per-trade,
   per-day, and total-at-risk caps + the global kill switch. Applies to paper and live.
   **AC:** a trade over any limit is rejected by the layer; kill switch halts everything.

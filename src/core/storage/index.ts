@@ -85,7 +85,7 @@ export function setSetting(key: string, value: string, db: Db): void {
 }
 
 // ---------------------------------------------------------------------------
-// kokintrader lot ledger — tax_lots / disposals / allocation_targets (migration 9)
+// kokincrypto lot ledger — tax_lots / disposals / allocation_targets (migration 9)
 //
 // (The old aggregate "holdings" book — migration 8's table + its CRUD — was
 // retired when the app moved to the lot-accurate ledger below. Migration 8 stays

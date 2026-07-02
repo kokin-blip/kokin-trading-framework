@@ -316,19 +316,19 @@ export function DashboardPanel({ onGoToPortfolio }: { onGoToPortfolio: () => voi
   useEffect(() => {
     let alive = true;
     const load = () => {
-      void window.kokintrader.getPortfolioView().then((v) => {
+      void window.kokincrypto.getPortfolioView().then((v) => {
         if (alive) setP(v);
       });
-      void window.kokintrader.getDashboardMovers().then((m) => {
+      void window.kokincrypto.getDashboardMovers().then((m) => {
         if (alive) setMovers(m);
       });
-      void window.kokintrader.getAllocationView().then((a) => {
+      void window.kokincrypto.getAllocationView().then((a) => {
         if (alive) setAlloc(a.allocation);
       });
     };
     load();
     // Regime reuses the (cached, heavier) long-term engine — load once, lazily.
-    void window.kokintrader.getLongTermSignals().then((s) => {
+    void window.kokincrypto.getLongTermSignals().then((s) => {
       if (alive) setRegime(s);
     });
     const t = setInterval(load, 30_000);

@@ -112,10 +112,10 @@ export function PaperAutoCard() {
   useEffect(() => {
     let alive = true;
     const tick = () => {
-      void window.kokintrader.getAutoTrade().then((s) => {
+      void window.kokincrypto.getAutoTrade().then((s) => {
         if (alive) setState(s);
       });
-      void window.kokintrader.getStrategyComparison().then((c) => {
+      void window.kokincrypto.getStrategyComparison().then((c) => {
         if (alive) setCmp(c);
       });
     };
@@ -131,7 +131,7 @@ export function PaperAutoCard() {
   const strategy: AutoStrategy = state?.strategy ?? 'passive';
 
   function pick(s: AutoStrategy) {
-    void window.kokintrader.setAutoStrategy(s).then(setState);
+    void window.kokincrypto.setAutoStrategy(s).then(setState);
   }
 
   return (

@@ -861,7 +861,7 @@ async function exportTaxCsv(year?: number): Promise<ExportResult> {
   if (rows.length === 0) return { ok: false, count: 0, error: 'No disposals to export' };
 
   const csv = disposalsToCsv(all, yr);
-  const suggested = `kokintrader-disposals-${yr ?? 'all'}.csv`;
+  const suggested = `kokincrypto-disposals-${yr ?? 'all'}.csv`;
   try {
     const result = await dialog.showSaveDialog({
       title: 'Export disposals',
@@ -2756,7 +2756,7 @@ function createWindow(): void {
 
   if (process.env['ELECTRON_RENDERER_URL']) {
     void mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL']);
-    if (process.env['KOKINTRADER_OPEN_DEVTOOLS'] === '1') {
+    if (process.env['KOKINCRYPTO_OPEN_DEVTOOLS'] === '1') {
       mainWindow.webContents.openDevTools({ mode: 'detach' });
     }
   } else {
@@ -2911,9 +2911,9 @@ function registerIpc(): void {
 // ---------------------------------------------------------------------------
 
 // Opt-in remote debugging for the CDP verify loop (scripts/cdp.mjs). Inert
-// unless KOKINTRADER_DEBUG_PORT is set; lets us screenshot the renderer without
+// unless KOKINCRYPTO_DEBUG_PORT is set; lets us screenshot the renderer without
 // macOS Screen Recording permission. Must be set before the app is ready.
-const debugPort = process.env['KOKINTRADER_DEBUG_PORT'];
+const debugPort = process.env['KOKINCRYPTO_DEBUG_PORT'];
 if (debugPort) app.commandLine.appendSwitch('remote-debugging-port', debugPort);
 
 void app.whenReady().then(async () => {

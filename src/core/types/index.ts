@@ -1,7 +1,7 @@
 /**
  * The core data model — THE single source of truth (CLAUDE.md §2, §5).
  *
- * kokintrader v1: a long-term, Coinbase-centric portfolio & allocation tool.
+ * kokincrypto v1: a long-term, Coinbase-centric portfolio & allocation tool.
  * Everything the app shows is a field on one of these types; the engines
  * read/write these same structures. See src/core/types/portfolio.ts.
  */

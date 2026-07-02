@@ -9,7 +9,7 @@ function tableNames(db: Db): Set<string> {
 }
 
 describe('schema migrations', () => {
-  it('drops the inert memecoin tables but keeps the kokintrader ledger', () => {
+  it('drops the inert memecoin tables but keeps the kokincrypto ledger', () => {
     const db = openDatabase(':memory:');
     const tables = tableNames(db);
 

@@ -15,7 +15,7 @@ type DeepPartial<T> = {
 export interface LoadConfigOptions {
   /** Environment map to read overrides from. Defaults to `process.env`. */
   env?: NodeJS.ProcessEnv;
-  /** Path to a JSON config file. Falls back to `env.KOKINTRADER_CONFIG`. */
+  /** Path to a JSON config file. Falls back to `env.KOKINCRYPTO_CONFIG`. */
   configFilePath?: string;
 }
 
@@ -51,7 +51,7 @@ function parseBoolean(value: string | undefined): boolean | undefined {
  * Resolve configuration by overlaying, in increasing priority:
  *   1. built-in defaults,
  *   2. an optional JSON config file,
- *   3. environment variables (`KOKINTRADER_*`).
+ *   3. environment variables (`KOKINCRYPTO_*`).
  *
  * The merged result is validated against {@link configSchema}, so an invalid
  * value throws rather than silently misconfiguring the app.
@@ -60,27 +60,27 @@ export function loadConfig(options: LoadConfigOptions = {}): LoadedConfig {
   const env = options.env ?? process.env;
   const warnings: string[] = [];
 
-  const filePath = options.configFilePath ?? env.KOKINTRADER_CONFIG;
+  const filePath = options.configFilePath ?? env.KOKINCRYPTO_CONFIG;
   const file: DeepPartial<Config> = filePath ? readJsonFile(filePath) : {};
 
   const merged: Config = {
-    databasePath: env.KOKINTRADER_DB_PATH ?? file.databasePath ?? defaultConfig.databasePath,
-    baseCurrency: env.KOKINTRADER_BASE_CURRENCY ?? file.baseCurrency ?? defaultConfig.baseCurrency,
+    databasePath: env.KOKINCRYPTO_DB_PATH ?? file.databasePath ?? defaultConfig.databasePath,
+    baseCurrency: env.KOKINCRYPTO_BASE_CURRENCY ?? file.baseCurrency ?? defaultConfig.baseCurrency,
     // Validated against the enum by configSchema.parse below; cast the raw env string.
-    costBasisMethod: (env.KOKINTRADER_COST_BASIS_METHOD ??
+    costBasisMethod: (env.KOKINCRYPTO_COST_BASIS_METHOD ??
       file.costBasisMethod ??
       defaultConfig.costBasisMethod) as Config['costBasisMethod'],
     rebalanceBandPct:
-      parseNumber(env.KOKINTRADER_REBALANCE_BAND_PCT) ??
+      parseNumber(env.KOKINCRYPTO_REBALANCE_BAND_PCT) ??
       file.rebalanceBandPct ??
       defaultConfig.rebalanceBandPct,
     dataSource: {
       coinbasePrimary:
-        parseBoolean(env.KOKINTRADER_COINBASE_PRIMARY) ??
+        parseBoolean(env.KOKINCRYPTO_COINBASE_PRIMARY) ??
         file.dataSource?.coinbasePrimary ??
         defaultConfig.dataSource.coinbasePrimary,
       coinGeckoFallback:
-        parseBoolean(env.KOKINTRADER_COINGECKO_FALLBACK) ??
+        parseBoolean(env.KOKINCRYPTO_COINGECKO_FALLBACK) ??
         file.dataSource?.coinGeckoFallback ??
         defaultConfig.dataSource.coinGeckoFallback,
     },

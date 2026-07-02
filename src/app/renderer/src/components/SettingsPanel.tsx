@@ -200,11 +200,11 @@ export function SettingsPanel() {
   }
 
   useEffect(() => {
-    void window.kokintrader.getSettings().then(setSettings);
-    void window.kokintrader.getCoinbaseStatus().then(setCb);
-    void window.kokintrader.listWallets().then(setWallets);
-    void window.kokintrader.getStrategyConfig().then(setStrat);
-    void window.kokintrader.getAdvisorStatus().then(setAdv);
+    void window.kokincrypto.getSettings().then(setSettings);
+    void window.kokincrypto.getCoinbaseStatus().then(setCb);
+    void window.kokincrypto.listWallets().then(setWallets);
+    void window.kokincrypto.getStrategyConfig().then(setStrat);
+    void window.kokincrypto.getAdvisorStatus().then(setAdv);
     void listVoices().then((all) => {
       ensureDefaultVoice(all);
       setVPrefs(getVoicePrefs());
@@ -219,7 +219,7 @@ export function SettingsPanel() {
     if (!advKey.trim()) return;
     setAdvBusy(true);
     setAdvMsg(null);
-    const s = await window.kokintrader.connectAdvisor(advKey);
+    const s = await window.kokincrypto.connectAdvisor(advKey);
     setAdv(s);
     setAdvKey('');
     setAdvMsg(s.aiConnected ? 'AI connected — ask the advisor anything.' : 'Could not save the key.');
@@ -227,7 +227,7 @@ export function SettingsPanel() {
   }
   async function disconnectAdvisor() {
     setAdvBusy(true);
-    setAdv(await window.kokintrader.disconnectAdvisor());
+    setAdv(await window.kokincrypto.disconnectAdvisor());
     setAdvMsg('Disconnected — the advisor still works with scripted help.');
     setAdvBusy(false);
   }
@@ -241,18 +241,18 @@ export function SettingsPanel() {
     if (!wAddr.trim()) return;
     setWBusy(true);
     setWMsg(null);
-    const list = await window.kokintrader.addWallet({ chain: wChain, address: wAddr.trim() });
+    const list = await window.kokincrypto.addWallet({ chain: wChain, address: wAddr.trim() });
     setWallets(list);
     setWAddr('');
     setWBusy(false);
   }
   async function removeWallet(id: string) {
-    setWallets(await window.kokintrader.removeWallet(id));
+    setWallets(await window.kokincrypto.removeWallet(id));
   }
   async function syncWallets() {
     setWBusy(true);
     setWMsg('Syncing…');
-    const r = await window.kokintrader.syncWallets();
+    const r = await window.kokincrypto.syncWallets();
     setWMsg(
       `Imported ${r.imported} holding${r.imported === 1 ? '' : 's'}` +
         (r.errors.length ? ` · ${r.errors.length} error${r.errors.length === 1 ? '' : 's'}: ${r.errors.join('; ')}` : ' from your wallets.'),
@@ -261,18 +261,18 @@ export function SettingsPanel() {
   }
 
   function update(patch: Partial<UserSettings>) {
-    void window.kokintrader.setSettings(patch).then(setSettings);
+    void window.kokincrypto.setSettings(patch).then(setSettings);
   }
 
   function updateStrategy(patch: Partial<TiltConfig> & { preset?: TiltPreset }) {
-    void window.kokintrader.setStrategyConfig(patch).then(setStrat);
+    void window.kokincrypto.setStrategyConfig(patch).then(setStrat);
   }
 
   async function connectCb() {
     if (!cbKey.trim() || !cbSecret.trim()) return;
     setCbBusy(true);
     setCbMsg(null);
-    const s = await window.kokintrader.connectCoinbase({ key: cbKey, secret: cbSecret });
+    const s = await window.kokincrypto.connectCoinbase({ key: cbKey, secret: cbSecret });
     setCb(s);
     setCbKey('');
     setCbSecret('');
@@ -283,7 +283,7 @@ export function SettingsPanel() {
   async function syncCb() {
     setCbBusy(true);
     setCbMsg('Syncing…');
-    const r = await window.kokintrader.syncCoinbase();
+    const r = await window.kokincrypto.syncCoinbase();
     setCbMsg(
       r.error
         ? `Sync failed: ${r.error}`
@@ -294,7 +294,7 @@ export function SettingsPanel() {
 
   async function disconnectCb() {
     setCbBusy(true);
-    const r = await window.kokintrader.disconnectCoinbase();
+    const r = await window.kokincrypto.disconnectCoinbase();
     setCb(r.status);
     setCbMsg('Disconnected — Coinbase-synced holdings removed (manual lots kept).');
     setCbBusy(false);
@@ -557,7 +557,7 @@ export function SettingsPanel() {
               <input
                 defaultValue={adv.model}
                 onBlur={(e) => {
-                  void window.kokintrader.setAdvisorModel(e.target.value).then(setAdv);
+                  void window.kokincrypto.setAdvisorModel(e.target.value).then(setAdv);
                 }}
                 style={{ ...controlStyle, width: 170 }}
               />

@@ -1,5 +1,5 @@
 /**
- * Auto-trade activation — the v1→v2 seam. kokintrader is a tracker by default
+ * Auto-trade activation — the v1→v2 seam. kokincrypto is a tracker by default
  * (mode 'off', never trades). 'paper' SIMULATES automated rebalancing so the
  * user can see what it would do, risk-free. 'live' is reserved and HARD-DISABLED
  * in this build — {@link canExecute} never returns true for it. Real execution

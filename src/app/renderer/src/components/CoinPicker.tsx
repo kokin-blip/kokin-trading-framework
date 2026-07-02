@@ -3,7 +3,7 @@ import { motion } from 'framer-motion';
 import type { CoinMeta, CoinSearchResult } from '../../../ipc-types';
 
 // ---------------------------------------------------------------------------
-// Coin picker — choose which coins PumpDeck tracks. Shared by the Dashboard and
+// Coin picker — choose which coins kokincrypto tracks. Shared by the Dashboard and
 // the Long-term tab. One persisted set drives the ticker, the Long-term signals,
 // and the Simulation, so the user only manages their coins in one place.
 // ---------------------------------------------------------------------------
@@ -113,7 +113,7 @@ export function CoinPicker({ onChange }: { onChange?: (tracked: CoinMeta[]) => v
   const searchSeq = useRef(0);
 
   useEffect(() => {
-    void window.kokintrader.getCoins().then(({ catalog: cat, tracked: tr }) => {
+    void window.kokincrypto.getCoins().then(({ catalog: cat, tracked: tr }) => {
       setCatalog(cat);
       setTracked(tr);
       setLoaded(true);
@@ -127,7 +127,7 @@ export function CoinPicker({ onChange }: { onChange?: (tracked: CoinMeta[]) => v
   const commit = useCallback(
     (next: CoinMeta[]) => {
       setTracked(next);
-      void window.kokintrader.setTrackedCoins(next).then((saved) => {
+      void window.kokincrypto.setTrackedCoins(next).then((saved) => {
         setTracked(saved);
         onChange?.(saved);
       });
@@ -152,7 +152,7 @@ export function CoinPicker({ onChange }: { onChange?: (tracked: CoinMeta[]) => v
     setSearching(true);
     const seq = ++searchSeq.current;
     const t = setTimeout(() => {
-      void window.kokintrader.searchCoins(q).then((r) => {
+      void window.kokincrypto.searchCoins(q).then((r) => {
         if (seq !== searchSeq.current) return;
         setResults(r);
         setSearching(false);
@@ -184,7 +184,7 @@ export function CoinPicker({ onChange }: { onChange?: (tracked: CoinMeta[]) => v
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
       <p style={{ margin: 0, fontSize: '0.78rem', color: 'var(--text-muted)', lineHeight: 1.5 }}>
-        Pick which coins PumpDeck follows. Your choice drives the dashboard <strong>ticker</strong>,
+        Pick which coins kokincrypto follows. Your choice drives the dashboard <strong>ticker</strong>,
         the <strong>Long-term</strong> signals, and the <strong>Simulation</strong> — all from one
         list.
       </p>

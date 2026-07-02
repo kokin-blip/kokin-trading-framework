@@ -1,5 +1,5 @@
 {
-  "name": "kokintrader",
+  "name": "kokincrypto",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -18,7 +18,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "app:rebuild": "electron-rebuild -f -w better-sqlite3,keytar",
-    "kokintrader": "pnpm app:dev",
+    "kokincrypto": "pnpm app:dev",
     "app:dev": "pnpm app:rebuild && electron-vite dev",
     "app:build": "pnpm app:rebuild && electron-vite build",
     "app:preview": "electron-vite preview"

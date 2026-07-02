@@ -76,7 +76,7 @@ function AddCoin({ onAdded }: { onAdded: (v: PaperWalletView) => void }) {
     }
     const id = ++seq.current;
     const t = setTimeout(() => {
-      void window.kokintrader.searchCatalog(q).then((r) => {
+      void window.kokincrypto.searchCatalog(q).then((r) => {
         if (id === seq.current) setResults(r);
       });
     }, 300);
@@ -87,7 +87,7 @@ function AddCoin({ onAdded }: { onAdded: (v: PaperWalletView) => void }) {
 
   async function submit() {
     if (!picked || !(Number(quantity) > 0)) return;
-    const v = await window.kokintrader.setPaperPosition({ asset: picked, quantity: Number(quantity) });
+    const v = await window.kokincrypto.setPaperPosition({ asset: picked, quantity: Number(quantity) });
     onAdded(v);
     setQuery('');
     setPicked(null);
@@ -360,12 +360,12 @@ export function PaperWalletPanel() {
   const [ranEmpty, setRanEmpty] = useState(false);
 
   const load = useCallback(() => {
-    void window.kokintrader.getPaperWallet().then(setWallet);
-    void window.kokintrader.getPortfolioView().then(setPortfolio);
-    void window.kokintrader.getPaperMonitor().then(setMonitor);
-    void window.kokintrader.getPaperActivity().then(setActivity);
-    void window.kokintrader.getAlerts().then(setAlerts);
-    void window.kokintrader.getAutoTrade().then(setAutoTrade);
+    void window.kokincrypto.getPaperWallet().then(setWallet);
+    void window.kokincrypto.getPortfolioView().then(setPortfolio);
+    void window.kokincrypto.getPaperMonitor().then(setMonitor);
+    void window.kokincrypto.getPaperActivity().then(setActivity);
+    void window.kokincrypto.getAlerts().then(setAlerts);
+    void window.kokincrypto.getAutoTrade().then(setAutoTrade);
   }, []);
   useEffect(() => {
     load();
@@ -377,49 +377,49 @@ export function PaperWalletPanel() {
     // setPaperPosition with quantity 0 removes it; we need the AssetRef shape.
     const pos = wallet?.positions.find((p) => p.asset.id === assetId);
     if (!pos) return;
-    const v = await window.kokintrader.setPaperPosition({ asset: pos.asset, quantity: 0 });
+    const v = await window.kokincrypto.setPaperPosition({ asset: pos.asset, quantity: 0 });
     setWallet(v);
-    setMonitor(await window.kokintrader.getPaperMonitor());
-    setActivity(await window.kokintrader.getPaperActivity());
+    setMonitor(await window.kokincrypto.getPaperMonitor());
+    setActivity(await window.kokincrypto.getPaperActivity());
     setBt(null);
     void symbol;
   }
 
   async function clearAll() {
-    setWallet(await window.kokintrader.clearPaperWallet());
-    setMonitor(await window.kokintrader.getPaperMonitor());
-    setActivity(await window.kokintrader.getPaperActivity());
+    setWallet(await window.kokincrypto.clearPaperWallet());
+    setMonitor(await window.kokincrypto.getPaperMonitor());
+    setActivity(await window.kokincrypto.getPaperActivity());
     setBt(null);
   }
 
   async function seedFromPortfolio() {
-    const v = await window.kokintrader.seedPaperWalletFromPortfolio();
+    const v = await window.kokincrypto.seedPaperWalletFromPortfolio();
     setWallet(v);
-    setPortfolio(await window.kokintrader.getPortfolioView());
-    setMonitor(await window.kokintrader.getPaperMonitor());
-    setActivity(await window.kokintrader.getPaperActivity());
+    setPortfolio(await window.kokincrypto.getPortfolioView());
+    setMonitor(await window.kokincrypto.getPaperMonitor());
+    setActivity(await window.kokincrypto.getPaperActivity());
     setBt(null);
   }
 
   async function clearActivity() {
-    setActivity(await window.kokintrader.clearPaperActivity());
+    setActivity(await window.kokincrypto.clearPaperActivity());
   }
 
   async function startRun() {
-    setActivity(await window.kokintrader.startPaperRun());
-    setMonitor(await window.kokintrader.getPaperMonitor());
-    setWallet(await window.kokintrader.getPaperWallet());
-    setPortfolio(await window.kokintrader.getPortfolioView());
+    setActivity(await window.kokincrypto.startPaperRun());
+    setMonitor(await window.kokincrypto.getPaperMonitor());
+    setWallet(await window.kokincrypto.getPaperWallet());
+    setPortfolio(await window.kokincrypto.getPortfolioView());
   }
 
   async function endRun() {
-    setActivity(await window.kokintrader.endPaperRun());
-    setMonitor(await window.kokintrader.getPaperMonitor());
-    setWallet(await window.kokintrader.getPaperWallet());
+    setActivity(await window.kokincrypto.endPaperRun());
+    setMonitor(await window.kokincrypto.getPaperMonitor());
+    setWallet(await window.kokincrypto.getPaperWallet());
   }
 
   async function setAlertPatch(patch: Partial<NonNullable<AlertsView['config']>>) {
-    setAlerts(await window.kokintrader.setAlertRules(patch));
+    setAlerts(await window.kokincrypto.setAlertRules(patch));
   }
 
   async function run() {
@@ -427,7 +427,7 @@ export function PaperWalletPanel() {
     setRanEmpty(false);
     setBt(null);
     try {
-      const r = await window.kokintrader.runPaperBacktest({ days, rebalanceEveryDays: cadence, useAllocationTargets: useTargets });
+      const r = await window.kokincrypto.runPaperBacktest({ days, rebalanceEveryDays: cadence, useAllocationTargets: useTargets });
       setBt(r);
       setRanEmpty(r === null);
     } finally {
@@ -463,7 +463,7 @@ export function PaperWalletPanel() {
         </p>
       </div>
 
-      <AddCoin onAdded={(v) => { setWallet(v); void window.kokintrader.getPaperMonitor().then(setMonitor); void window.kokintrader.getPaperActivity().then(setActivity); setBt(null); }} />
+      <AddCoin onAdded={(v) => { setWallet(v); void window.kokincrypto.getPaperMonitor().then(setMonitor); void window.kokincrypto.getPaperActivity().then(setActivity); setBt(null); }} />
 
       <div className="glass-card" style={{ padding: '1rem 1.25rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
         <div style={{ minWidth: 240, flex: '1 1 360px' }}>

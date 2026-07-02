@@ -26,7 +26,7 @@ export function FearGreedGauge() {
   useEffect(() => {
     let alive = true;
     const load = () => {
-      void window.kokintrader.getFearGreedIndex().then((v) => {
+      void window.kokincrypto.getFearGreedIndex().then((v) => {
         if (!alive) return;
         setFg(v);
         setLoaded(true);

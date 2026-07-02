@@ -60,7 +60,7 @@ function RecordSale({
   async function submit() {
     if (!assetId || !(Number(quantity) > 0)) return;
     const disposedAt = date ? new Date(date).getTime() : undefined;
-    const res = await window.kokintrader.recordSale({
+    const res = await window.kokincrypto.recordSale({
       assetId,
       quantity: Number(quantity),
       proceedsUsd: Number(proceeds) || 0,
@@ -250,7 +250,7 @@ function ExportRow({ disposals }: { disposals: TaxView['disposals'] }) {
 
   async function run() {
     setMsg(null);
-    const res = await window.kokintrader.exportTaxCsv(year === 'all' ? undefined : Number(year));
+    const res = await window.kokincrypto.exportTaxCsv(year === 'all' ? undefined : Number(year));
     setMsg(res.ok ? `Exported ${res.count} disposal${res.count === 1 ? '' : 's'}.` : res.error ?? 'Export failed');
   }
 
@@ -294,16 +294,16 @@ export function TaxPanel() {
 
   useEffect(() => {
     let alive = true;
-    void window.kokintrader.getTaxView().then((v) => {
+    void window.kokincrypto.getTaxView().then((v) => {
       if (alive) setView(v);
     });
-    void window.kokintrader.getPortfolioView().then((p) => {
+    void window.kokincrypto.getPortfolioView().then((p) => {
       if (alive) setHoldings(p.holdings);
     });
-    void window.kokintrader.getSettings().then((s) => {
+    void window.kokincrypto.getSettings().then((s) => {
       if (alive) setMethod(s.costBasisMethod);
     });
-    void window.kokintrader.getHarvestView().then((h) => {
+    void window.kokincrypto.getHarvestView().then((h) => {
       if (alive) setHarvest(h);
     });
     return () => {

@@ -6,6 +6,7 @@ import type { Config } from './schema';
  * user-editable settings on first run.
  */
 export const defaultConfig: Config = {
+  // Keep the original DB path so the app rename does not strand local data.
   databasePath: './data/kokintrader.db',
   baseCurrency: 'USD',
   costBasisMethod: 'fifo',

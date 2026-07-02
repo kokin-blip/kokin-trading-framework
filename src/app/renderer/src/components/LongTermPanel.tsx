@@ -334,7 +334,7 @@ export function LongTermPanel() {
   const [showCoins, setShowCoins] = useState(false);
 
   const load = useCallback(() => {
-    void window.kokintrader.getLongTermSignals().then(setSignals);
+    void window.kokincrypto.getLongTermSignals().then(setSignals);
   }, []);
 
   useEffect(() => {

@@ -15,13 +15,18 @@ export const COLORWAYS: Colorway[] = [
   { id: 'amber', label: 'Amber', rgb: '251 191 36' },
 ];
 
-const KEY = 'pumpdeck-theme';
+const KEY = 'kokincrypto-theme';
+const LEGACY_KEYS = ['pumpdeck-theme'];
 const DEFAULT = 'emerald';
 
 export function loadTheme(): string {
   try {
     const saved = localStorage.getItem(KEY);
     if (saved && COLORWAYS.some((c) => c.id === saved)) return saved;
+    for (const legacyKey of LEGACY_KEYS) {
+      const legacy = localStorage.getItem(legacyKey);
+      if (legacy && COLORWAYS.some((c) => c.id === legacy)) return legacy;
+    }
   } catch {
     /* localStorage unavailable */
   }

@@ -150,7 +150,7 @@ async function fetchTts(text: string, voice: string): Promise<TtsAudio | null> {
   if (hit) return hit;
   const pending = ttsInflight.get(key);
   if (pending) return pending;
-  const p = window.kokintrader
+  const p = window.kokincrypto
     .synthesizeSpeech({ text, voice })
     .then((audio) => {
       if (audio) ttsCache.set(key, audio);
