@@ -188,6 +188,51 @@ export interface PaperMonitorView {
   asOf: number;
 }
 
+export interface PaperTradeJournalEntry {
+  id: string;
+  at: number;
+  strategy: AutoStrategy;
+  assetId: string;
+  symbol: string;
+  side: 'buy' | 'sell';
+  amountUsd: number;
+  quantity: number;
+  estimatedCostUsd: number;
+  realTrade: false;
+  note: string;
+}
+
+export interface PaperEquityPoint {
+  at: number;
+  totalUsd: number;
+  baselineUsd: number | null;
+  returnPct: number | null;
+}
+
+export interface PaperActivityEvent {
+  id: string;
+  at: number;
+  kind: 'paper_trade' | 'paper_guardrail' | 'paper_profit';
+  title: string;
+  body: string;
+  realTrade: false;
+}
+
+export interface PaperActivityView {
+  trades: PaperTradeJournalEntry[];
+  equity: PaperEquityPoint[];
+  events: PaperActivityEvent[];
+  summary: {
+    baselineUsd: number | null;
+    currentValueUsd: number;
+    returnPct: number | null;
+    maxDrawdownPct: number | null;
+    tradeCount: number;
+    lastEventAt: number | null;
+  };
+  asOf: number;
+}
+
 /** Add/update a pretend-wallet position; `quantity <= 0` removes it. */
 export interface PaperPositionInput {
   asset: AssetRef;
@@ -511,6 +556,8 @@ export const IPC = {
   PAPER_WALLET_SEED_PORTFOLIO: 'kokintrader:paper:seed-portfolio',
   PAPER_MONITOR_GET: 'kokintrader:paper:monitor:get',
   PAPER_MONITOR_SET: 'kokintrader:paper:monitor:set',
+  PAPER_ACTIVITY_GET: 'kokintrader:paper:activity:get',
+  PAPER_ACTIVITY_CLEAR: 'kokintrader:paper:activity:clear',
   PAPER_WALLET_BACKTEST: 'kokintrader:paper:backtest',
   WALLET_LIST: 'kokintrader:wallet:list',
   WALLET_ADD: 'kokintrader:wallet:add',
@@ -620,6 +667,10 @@ export interface PumpDeckAPI {
   getPaperMonitor(): Promise<PaperMonitorView>;
   /** Enable/disable paper-wallet notifications. */
   setPaperMonitor(enabled: boolean): Promise<PaperMonitorView>;
+  /** Paper-only trade journal, equity snapshots, and recent simulated events. */
+  getPaperActivity(): Promise<PaperActivityView>;
+  /** Clear paper-only journal/activity history; does not touch the paper wallet. */
+  clearPaperActivity(): Promise<PaperActivityView>;
   /** Backtest the pretend wallet (rebalanced vs hold) over real history; null if too little. */
   runPaperBacktest(input: PaperBacktestInput): Promise<PaperBacktest | null>;
   /** The tracked read-only on-chain wallets. */

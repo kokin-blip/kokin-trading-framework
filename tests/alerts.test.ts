@@ -23,6 +23,14 @@ function input(over: Partial<AlertInput> = {}): AlertInput {
 }
 
 describe('evaluateAlerts — allocation drift', () => {
+  it('defaults paper notification controls on with a 5% profit step', () => {
+    expect(DEFAULT_ALERT_RULES.paperEnabled).toBe(true);
+    expect(DEFAULT_ALERT_RULES.paperTradeEnabled).toBe(true);
+    expect(DEFAULT_ALERT_RULES.paperProfitEnabled).toBe(true);
+    expect(DEFAULT_ALERT_RULES.paperProfitStepPct).toBe(5);
+    expect(DEFAULT_ALERT_RULES.soundEnabled).toBe(true);
+  });
+
   it('fires when |drift| ≥ band', () => {
     const { alerts } = evaluateAlerts(
       input({ drifts: [{ symbol: 'BTC', driftPct: 7, bandPct: 5 }] }),

@@ -36,6 +36,14 @@ export interface AlertRulesConfig {
   bigMovePct: number;
   /** Paper-wallet / paper-auto-trade simulation notifications. */
   paperEnabled: boolean;
+  /** Notify when paper-auto simulates a trade or stands down by guardrail. */
+  paperTradeEnabled: boolean;
+  /** Notify when the paper wallet crosses a profit milestone. */
+  paperProfitEnabled: boolean;
+  /** Profit milestone size for paper alerts, in percent. */
+  paperProfitStepPct: number;
+  /** Play an audible OS beep when a fresh notification batch fires. */
+  soundEnabled: boolean;
 }
 
 export const DEFAULT_ALERT_RULES: AlertRulesConfig = {
@@ -44,6 +52,10 @@ export const DEFAULT_ALERT_RULES: AlertRulesConfig = {
   bigMoveEnabled: true,
   bigMovePct: 10,
   paperEnabled: true,
+  paperTradeEnabled: true,
+  paperProfitEnabled: true,
+  paperProfitStepPct: 5,
+  soundEnabled: true,
 };
 
 /** Current-state inputs the rules read (all derived from existing app views). */

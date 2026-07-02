@@ -135,6 +135,12 @@ const api: PumpDeckAPI = {
       PumpDeckAPI['setPaperMonitor']
     >,
 
+  getPaperActivity: () =>
+    ipcRenderer.invoke(IPC.PAPER_ACTIVITY_GET) as ReturnType<PumpDeckAPI['getPaperActivity']>,
+
+  clearPaperActivity: () =>
+    ipcRenderer.invoke(IPC.PAPER_ACTIVITY_CLEAR) as ReturnType<PumpDeckAPI['clearPaperActivity']>,
+
   runPaperBacktest: (input) =>
     ipcRenderer.invoke(IPC.PAPER_WALLET_BACKTEST, input) as ReturnType<
       PumpDeckAPI['runPaperBacktest']

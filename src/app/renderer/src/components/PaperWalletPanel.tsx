@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback, type CSSProperties } from 'react';
-import type { PaperWalletView, PaperMonitorView, AssetRef, PaperBacktest } from '../../../ipc-types';
+import type { AlertsView, AutoTradeState, PaperActivityView, PaperWalletView, PaperMonitorView, AssetRef, PaperBacktest } from '../../../ipc-types';
 import { InfoHint } from './InfoHint';
 import { PaperAutoCard } from './PaperAutoCard';
 import { StrategyBacktestCard } from './StrategyBacktestCard';
@@ -15,6 +15,10 @@ function fmtQty(n: number): string {
 }
 function fmtPct(n: number): string {
   return `${n >= 0 ? '+' : '−'}${Math.abs(n).toFixed(1)}%`;
+}
+function fmtTime(ms: number | null): string {
+  if (ms === null) return '—';
+  return new Date(ms).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 }
 
 /** Search the Coinbase universe, pick a coin, enter a quantity → add to the sim wallet. */
@@ -124,6 +128,9 @@ const CADENCE_OPTS: { label: string; days: number }[] = [
 export function PaperWalletPanel() {
   const [wallet, setWallet] = useState<PaperWalletView | null>(null);
   const [monitor, setMonitor] = useState<PaperMonitorView | null>(null);
+  const [activity, setActivity] = useState<PaperActivityView | null>(null);
+  const [alerts, setAlerts] = useState<AlertsView | null>(null);
+  const [autoTrade, setAutoTrade] = useState<AutoTradeState | null>(null);
   const [days, setDays] = useState(90);
   const [cadence, setCadence] = useState(7);
   const [useTargets, setUseTargets] = useState(false);
@@ -134,6 +141,9 @@ export function PaperWalletPanel() {
   const load = useCallback(() => {
     void window.kokintrader.getPaperWallet().then(setWallet);
     void window.kokintrader.getPaperMonitor().then(setMonitor);
+    void window.kokintrader.getPaperActivity().then(setActivity);
+    void window.kokintrader.getAlerts().then(setAlerts);
+    void window.kokintrader.getAutoTrade().then(setAutoTrade);
   }, []);
   useEffect(() => {
     load();
@@ -148,6 +158,7 @@ export function PaperWalletPanel() {
     const v = await window.kokintrader.setPaperPosition({ asset: pos.asset, quantity: 0 });
     setWallet(v);
     setMonitor(await window.kokintrader.getPaperMonitor());
+    setActivity(await window.kokintrader.getPaperActivity());
     setBt(null);
     void symbol;
   }
@@ -155,6 +166,7 @@ export function PaperWalletPanel() {
   async function clearAll() {
     setWallet(await window.kokintrader.clearPaperWallet());
     setMonitor(await window.kokintrader.getPaperMonitor());
+    setActivity(await window.kokintrader.getPaperActivity());
     setBt(null);
   }
 
@@ -162,11 +174,21 @@ export function PaperWalletPanel() {
     const v = await window.kokintrader.seedPaperWalletFromPortfolio();
     setWallet(v);
     setMonitor(await window.kokintrader.getPaperMonitor());
+    setActivity(await window.kokintrader.getPaperActivity());
     setBt(null);
   }
 
   async function toggleMonitor() {
     setMonitor(await window.kokintrader.setPaperMonitor(!(monitor?.enabled ?? false)));
+    setActivity(await window.kokintrader.getPaperActivity());
+  }
+
+  async function clearActivity() {
+    setActivity(await window.kokintrader.clearPaperActivity());
+  }
+
+  async function setAlertPatch(patch: Partial<NonNullable<AlertsView['config']>>) {
+    setAlerts(await window.kokintrader.setAlertRules(patch));
   }
 
   async function run() {
@@ -200,7 +222,7 @@ export function PaperWalletPanel() {
         </p>
       </div>
 
-      <AddCoin onAdded={(v) => { setWallet(v); void window.kokintrader.getPaperMonitor().then(setMonitor); setBt(null); }} />
+      <AddCoin onAdded={(v) => { setWallet(v); void window.kokintrader.getPaperMonitor().then(setMonitor); void window.kokintrader.getPaperActivity().then(setActivity); setBt(null); }} />
 
       <div className="glass-card" style={{ padding: '1rem 1.25rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
         <div style={{ minWidth: 240, flex: '1 1 360px' }}>
@@ -225,6 +247,84 @@ export function PaperWalletPanel() {
             {monitor?.enabled ? 'Paper notifications on' : 'Enable paper notifications'}
           </button>
         </div>
+      </div>
+
+      <div className="glass-card" style={{ padding: '1rem 1.25rem', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
+          <div>
+            <span className="eyebrow">Trading activity</span>
+            <p style={{ margin: '0.35rem 0 0', fontSize: '0.76rem', color: 'var(--text-muted)', lineHeight: 1.45 }}>
+              {autoTrade?.mode === 'paper' && !autoTrade.killed
+                ? 'Paper mode is armed. Rows are simulated and never real Coinbase orders.'
+                : autoTrade?.killed
+                  ? 'Halted. Paper/live notices are paused until the kill switch is off.'
+                  : 'Tracking only. Paper/live notices appear here once Auto · Paper is armed.'}
+            </p>
+          </div>
+          {(activity?.events.length || activity?.trades.length || activity?.equity.length) ? (
+            <button className="btn-ghost" style={{ padding: '0.25rem 0.6rem', fontSize: '0.7rem' }} onClick={() => void clearActivity()}>
+              Clear paper history
+            </button>
+          ) : null}
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '0.6rem' }}>
+          <Stat label="Paper value" value={fmtUsd(activity?.summary.currentValueUsd ?? monitor?.currentValueUsd ?? 0, 0)} sub={activity?.summary.returnPct !== null && activity?.summary.returnPct !== undefined ? fmtPct(activity.summary.returnPct) : 'No baseline'} pos={(activity?.summary.returnPct ?? 0) >= 0} />
+          <Stat label="Paper max drawdown" value={activity?.summary.maxDrawdownPct !== null && activity?.summary.maxDrawdownPct !== undefined ? fmtPct(activity.summary.maxDrawdownPct) : '—'} sub={`${activity?.equity.length ?? 0} snapshots`} pos={(activity?.summary.maxDrawdownPct ?? 0) >= 0} />
+          <Stat label="Paper fills" value={`${activity?.summary.tradeCount ?? 0}`} sub="simulated only" pos />
+          <Stat label="Mode" value={autoTrade?.killed ? 'Halted' : autoTrade?.mode === 'paper' ? 'Paper' : 'Tracking'} sub="live disabled" pos={autoTrade?.mode === 'paper' && !autoTrade?.killed} />
+        </div>
+
+        {alerts?.config && (
+          <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap', alignItems: 'center' }}>
+            <button style={alerts.config.paperEnabled ? chipOn : chip} onClick={() => void setAlertPatch({ paperEnabled: !alerts.config.paperEnabled })}>
+              Trading notices {alerts.config.paperEnabled ? 'on' : 'off'}
+            </button>
+            <button style={alerts.config.paperTradeEnabled ? chipOn : chip} onClick={() => void setAlertPatch({ paperTradeEnabled: !alerts.config.paperTradeEnabled })}>
+              Sim trades {alerts.config.paperTradeEnabled ? 'on' : 'off'}
+            </button>
+            <button style={alerts.config.paperProfitEnabled ? chipOn : chip} onClick={() => void setAlertPatch({ paperProfitEnabled: !alerts.config.paperProfitEnabled })}>
+              Profit {alerts.config.paperProfitStepPct}% {alerts.config.paperProfitEnabled ? 'on' : 'off'}
+            </button>
+            <button style={alerts.config.soundEnabled ? chipOn : chip} onClick={() => void setAlertPatch({ soundEnabled: !alerts.config.soundEnabled })}>
+              Sound {alerts.config.soundEnabled ? 'on' : 'off'}
+            </button>
+            {[2.5, 5, 10].map((step) => (
+              <button key={step} style={alerts.config.paperProfitStepPct === step ? chipOn : chip} onClick={() => void setAlertPatch({ paperProfitStepPct: step })}>
+                {step}% step
+              </button>
+            ))}
+          </div>
+        )}
+
+        {(activity?.events.length ?? 0) === 0 && (activity?.trades.length ?? 0) === 0 ? (
+          <p style={{ margin: 0, color: 'var(--text-dim)', fontSize: '0.8rem' }}>
+            No paper activity yet. Copy the portfolio or enable paper monitoring to start a simulated record.
+          </p>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+            {activity!.events.slice(0, 6).map((e) => (
+              <div key={e.id} style={{ display: 'grid', gridTemplateColumns: '4.5rem 1fr auto', gap: '0.65rem', alignItems: 'start', padding: '0.45rem 0', borderTop: '1px solid var(--border)' }}>
+                <strong style={{ fontSize: '0.66rem', color: 'var(--tier-medium)' }}>PAPER</strong>
+                <span style={{ minWidth: 0 }}>
+                  <strong style={{ display: 'block', fontSize: '0.78rem' }}>{e.title}</strong>
+                  <span style={{ color: 'var(--text-dim)', fontSize: '0.7rem', lineHeight: 1.4 }}>{e.body}</span>
+                </span>
+                <span style={{ color: 'var(--text-dim)', fontSize: '0.66rem', textAlign: 'right' }}>{fmtTime(e.at)}</span>
+              </div>
+            ))}
+            {activity!.trades.slice(0, 5).map((t) => (
+              <div key={t.id} style={{ display: 'grid', gridTemplateColumns: '4.5rem 1fr auto', gap: '0.65rem', alignItems: 'start', padding: '0.45rem 0', borderTop: '1px solid var(--border)' }}>
+                <strong style={{ fontSize: '0.66rem', color: t.side === 'buy' ? 'var(--tier-low)' : 'var(--tier-high)' }}>PAPER {t.side.toUpperCase()}</strong>
+                <span style={{ minWidth: 0 }}>
+                  <strong style={{ display: 'block', fontSize: '0.78rem' }}>{t.symbol} · {fmtUsd(t.amountUsd, 0)}</strong>
+                  <span style={{ color: 'var(--text-dim)', fontSize: '0.7rem' }}>{t.strategy} strategy · est. cost {fmtUsd(t.estimatedCostUsd, 2)} · no real order placed</span>
+                </span>
+                <span style={{ color: 'var(--text-dim)', fontSize: '0.66rem', textAlign: 'right' }}>{fmtTime(t.at)}</span>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Holdings */}

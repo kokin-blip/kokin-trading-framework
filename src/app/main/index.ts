@@ -143,6 +143,10 @@ import {
   type PaperResult,
   type PaperWalletView,
   type PaperMonitorView,
+  type PaperActivityView,
+  type PaperActivityEvent,
+  type PaperEquityPoint,
+  type PaperTradeJournalEntry,
   type PaperPositionInput,
   type PaperBacktestInput,
   type PaperBacktest,
@@ -1198,7 +1202,9 @@ async function getPlaybackData(coinId?: string, dcaEveryDays = 30): Promise<Play
 
 const PAPER_WALLET_KEY = 'paper_wallet';
 const PAPER_MONITOR_KEY = 'paper_monitor';
-const PAPER_PROFIT_STEP_PCT = 5;
+const PAPER_ACTIVITY_KEY = 'paper_activity';
+const PAPER_ACTIVITY_CAP = 100;
+const PAPER_EQUITY_CAP = 500;
 
 interface StoredPaperPosition {
   asset: AssetRef;
@@ -1210,6 +1216,12 @@ interface StoredPaperMonitor {
   baselineUsd: number | null;
   baselineAt: number | null;
   source: 'manual' | 'portfolio';
+}
+
+interface StoredPaperActivity {
+  trades: PaperTradeJournalEntry[];
+  equity: PaperEquityPoint[];
+  events: PaperActivityEvent[];
 }
 
 function readPaperMonitor(): StoredPaperMonitor {
@@ -1224,6 +1236,28 @@ function readPaperMonitor(): StoredPaperMonitor {
 
 function savePaperMonitor(state: StoredPaperMonitor): void {
   if (db) setSetting(PAPER_MONITOR_KEY, JSON.stringify(state), db);
+}
+
+function readPaperActivity(): StoredPaperActivity {
+  const raw = readJsonSetting<Partial<StoredPaperActivity>>(PAPER_ACTIVITY_KEY, {});
+  return {
+    trades: Array.isArray(raw.trades) ? raw.trades.slice(0, PAPER_ACTIVITY_CAP) : [],
+    equity: Array.isArray(raw.equity) ? raw.equity.slice(0, PAPER_EQUITY_CAP) : [],
+    events: Array.isArray(raw.events) ? raw.events.slice(0, PAPER_ACTIVITY_CAP) : [],
+  };
+}
+
+function savePaperActivity(activity: StoredPaperActivity): void {
+  if (!db) return;
+  setSetting(
+    PAPER_ACTIVITY_KEY,
+    JSON.stringify({
+      trades: activity.trades.slice(0, PAPER_ACTIVITY_CAP),
+      equity: activity.equity.slice(0, PAPER_EQUITY_CAP),
+      events: activity.events.slice(0, PAPER_ACTIVITY_CAP),
+    }),
+    db,
+  );
 }
 
 function listPaperPositions(): StoredPaperPosition[] {
@@ -1294,6 +1328,79 @@ async function getPaperMonitor(): Promise<PaperMonitorView> {
   };
 }
 
+function paperMaxDrawdownPct(points: PaperEquityPoint[]): number | null {
+  let peak = 0;
+  let maxDd = 0;
+  let seen = false;
+  for (const p of [...points].reverse()) {
+    if (p.totalUsd <= 0) continue;
+    seen = true;
+    peak = Math.max(peak, p.totalUsd);
+    if (peak > 0) maxDd = Math.min(maxDd, (p.totalUsd / peak - 1) * 100);
+  }
+  return seen ? maxDd : null;
+}
+
+async function getPaperActivity(): Promise<PaperActivityView> {
+  const monitor = await getPaperMonitor();
+  const activity = readPaperActivity();
+  return {
+    trades: activity.trades,
+    equity: activity.equity,
+    events: activity.events,
+    summary: {
+      baselineUsd: monitor.baselineUsd,
+      currentValueUsd: monitor.currentValueUsd,
+      returnPct: monitor.returnPct,
+      maxDrawdownPct: paperMaxDrawdownPct(activity.equity),
+      tradeCount: activity.trades.length,
+      lastEventAt: activity.events[0]?.at ?? activity.trades[0]?.at ?? activity.equity[0]?.at ?? null,
+    },
+    asOf: Date.now(),
+  };
+}
+
+async function clearPaperActivity(): Promise<PaperActivityView> {
+  savePaperActivity({ trades: [], equity: [], events: [] });
+  return getPaperActivity();
+}
+
+function appendPaperEquityPoint(point: PaperEquityPoint): void {
+  const activity = readPaperActivity();
+  if (activity.equity[0] && Math.abs(activity.equity[0].at - point.at) < ALERT_TICK_MS / 2) return;
+  savePaperActivity({ ...activity, equity: [point, ...activity.equity] });
+}
+
+function appendPaperEvent(event: Omit<PaperActivityEvent, 'id' | 'realTrade'>): void {
+  const activity = readPaperActivity();
+  savePaperActivity({
+    ...activity,
+    events: [{ id: randomUUID(), realTrade: false, ...event }, ...activity.events],
+  });
+}
+
+function appendPaperTrades(strategy: AutoStrategy, result: PaperResult): void {
+  if (result.trades.length === 0) return;
+  const costByKey = new Map(
+    result.costEstimate.trades.map((t) => [`${t.assetId}:${t.side}`, t.totalCostUsd]),
+  );
+  const rows: PaperTradeJournalEntry[] = result.trades.map((t) => ({
+    id: randomUUID(),
+    at: t.at,
+    strategy,
+    assetId: t.assetId,
+    symbol: t.symbol,
+    side: t.side,
+    amountUsd: t.amountUsd,
+    quantity: t.quantity,
+    estimatedCostUsd: costByKey.get(`${t.assetId}:${t.side}`) ?? 0,
+    realTrade: false,
+    note: 'PAPER SIM ONLY - no real order placed',
+  }));
+  const activity = readPaperActivity();
+  savePaperActivity({ ...activity, trades: rows.concat(activity.trades) });
+}
+
 async function setPaperMonitor(enabled: boolean): Promise<PaperMonitorView> {
   const wallet = await getPaperWallet();
   const prev = readPaperMonitor();
@@ -1304,6 +1411,14 @@ async function setPaperMonitor(enabled: boolean): Promise<PaperMonitorView> {
     source: prev.source,
   };
   savePaperMonitor(next);
+  if (enabled && next.baselineUsd !== null && wallet.totalUsd > 0) {
+    appendPaperEquityPoint({
+      at: Date.now(),
+      totalUsd: wallet.totalUsd,
+      baselineUsd: next.baselineUsd,
+      returnPct: next.baselineUsd > 0 ? (wallet.totalUsd / next.baselineUsd - 1) * 100 : null,
+    });
+  }
   return getPaperMonitor();
 }
 
@@ -1321,6 +1436,13 @@ async function seedPaperWalletFromPortfolio(): Promise<PaperWalletView> {
     baselineAt: canMonitor ? Date.now() : null,
     source: 'portfolio',
   });
+  savePaperActivity({
+    trades: [],
+    events: [],
+    equity: canMonitor
+      ? [{ at: Date.now(), totalUsd: wallet.totalUsd, baselineUsd: wallet.totalUsd, returnPct: 0 }]
+      : [],
+  });
   return wallet;
 }
 
@@ -1334,6 +1456,7 @@ async function setPaperPosition(input: PaperPositionInput): Promise<PaperWalletV
     savePaperPositions(rest);
     const monitor = readPaperMonitor();
     savePaperMonitor({ ...monitor, baselineUsd: null, baselineAt: null, source: 'manual' });
+    savePaperActivity({ trades: [], equity: [], events: [] });
   }
   return getPaperWallet();
 }
@@ -1341,6 +1464,7 @@ async function setPaperPosition(input: PaperPositionInput): Promise<PaperWalletV
 async function clearPaperWallet(): Promise<PaperWalletView> {
   savePaperPositions([]);
   savePaperMonitor({ enabled: false, baselineUsd: null, baselineAt: null, source: 'manual' });
+  savePaperActivity({ trades: [], equity: [], events: [] });
   return getPaperWallet();
 }
 
@@ -1988,20 +2112,35 @@ function alertsView(): AlertsView {
   };
 }
 
-async function paperAlertCandidates(config: AlertRulesConfig, now: number): Promise<Alert[]> {
-  if (!db || !config.paperEnabled) return [];
+interface PaperAlertBatch {
+  alerts: Alert[];
+  wallet: PaperWalletView | null;
+  monitor: StoredPaperMonitor | null;
+  autoResult: PaperResult | null;
+  strategy: AutoStrategy | null;
+}
+
+async function paperAlertCandidates(config: AlertRulesConfig, now: number): Promise<PaperAlertBatch> {
+  const empty: PaperAlertBatch = { alerts: [], wallet: null, monitor: null, autoResult: null, strategy: null };
+  if (!db || !config.paperEnabled) return empty;
   const alerts: Alert[] = [];
   const monitor = readPaperMonitor();
+  let wallet: PaperWalletView | null = null;
+  let autoResult: PaperResult | null = null;
+  let strategy: AutoStrategy | null = null;
+  const auto = getAutoTrade();
+  const paperArmed = canExecute(auto.mode, auto.killed);
 
-  if (monitor.enabled) {
-    const wallet = await getPaperWallet();
+  if (monitor.enabled && paperArmed) {
+    wallet = await getPaperWallet();
     if (wallet.positions.length > 0 && wallet.totalUsd > 0) {
       if (monitor.baselineUsd === null || monitor.baselineUsd <= 0) {
         savePaperMonitor({ ...monitor, baselineUsd: wallet.totalUsd, baselineAt: now });
-      } else {
+      } else if (config.paperProfitEnabled) {
         const returnPct = (wallet.totalUsd / monitor.baselineUsd - 1) * 100;
-        const milestone = Math.floor(returnPct / PAPER_PROFIT_STEP_PCT) * PAPER_PROFIT_STEP_PCT;
-        if (milestone >= PAPER_PROFIT_STEP_PCT) {
+        const step = Math.max(1, Math.min(50, config.paperProfitStepPct));
+        const milestone = Math.floor(returnPct / step) * step;
+        if (milestone >= step) {
           alerts.push({
             key: `paper:profit:${milestone}`,
             kind: 'paper_profit',
@@ -2015,9 +2154,10 @@ async function paperAlertCandidates(config: AlertRulesConfig, now: number): Prom
     }
   }
 
-  const auto = getAutoTrade();
-  if (canExecute(auto.mode, auto.killed)) {
+  if (config.paperTradeEnabled && paperArmed) {
     const result = await runAutoTrade();
+    autoResult = result;
+    strategy = auto.strategy;
     if (result && result.trades.length > 0) {
       const symbols = result.trades.map((t) => `${t.side}:${t.symbol}`).sort().join(',');
       alerts.push({
@@ -2040,7 +2180,39 @@ async function paperAlertCandidates(config: AlertRulesConfig, now: number): Prom
     }
   }
 
-  return alerts;
+  return { alerts, wallet, monitor, autoResult, strategy };
+}
+
+function recordPaperActivityFromFresh(batch: PaperAlertBatch, fresh: Alert[], now: number): void {
+  if (batch.monitor?.enabled && batch.wallet && batch.monitor.baselineUsd !== null && batch.monitor.baselineUsd > 0) {
+    appendPaperEquityPoint({
+      at: now,
+      totalUsd: batch.wallet.totalUsd,
+      baselineUsd: batch.monitor.baselineUsd,
+      returnPct: (batch.wallet.totalUsd / batch.monitor.baselineUsd - 1) * 100,
+    });
+  }
+
+  const paperFresh = fresh.filter((a) => a.kind === 'paper_profit' || a.kind === 'paper_trade');
+  if (paperFresh.length === 0) return;
+
+  if (batch.autoResult && batch.strategy && batch.autoResult.trades.length > 0) {
+    appendPaperTrades(batch.strategy, batch.autoResult);
+  }
+  for (const alert of paperFresh) {
+    const body = /no real order/i.test(alert.body) ? alert.body : `${alert.body} No real order placed.`;
+    const kind: PaperActivityEvent['kind'] = alert.key.startsWith('paper:trade:guarded')
+      ? 'paper_guardrail'
+      : alert.kind === 'paper_profit'
+        ? 'paper_profit'
+        : 'paper_trade';
+    appendPaperEvent({
+      at: alert.at,
+      kind,
+      title: `PAPER - ${alert.title}`,
+      body,
+    });
+  }
 }
 
 /** Gather current state, evaluate the rules, fire fresh alerts, persist. */
@@ -2071,7 +2243,8 @@ async function alertsTick(): Promise<void> {
       prevActions: readJsonSetting<Record<string, string>>(ALERTS_ACTIONS_KEY, {}),
       now,
     });
-    candidates.push(...(await paperAlertCandidates(config, now)));
+    const paperBatch = await paperAlertCandidates(config, now);
+    candidates.push(...paperBatch.alerts);
     setSetting(ALERTS_ACTIONS_KEY, JSON.stringify(actions), db);
 
     const { fresh, fired } = applyCooldown(
@@ -2080,6 +2253,7 @@ async function alertsTick(): Promise<void> {
       now,
       ALERT_COOLDOWN_MS,
     );
+    recordPaperActivityFromFresh(paperBatch, fresh, now);
     if (fresh.length === 0) return;
     setSetting(ALERTS_FIRED_KEY, JSON.stringify(fired), db);
 
@@ -2088,8 +2262,8 @@ async function alertsTick(): Promise<void> {
     setSetting(ALERTS_LOG_KEY, JSON.stringify(log), db);
 
     // Fire native notifications (one per fresh alert; OS coalesces if many).
+    if (config.soundEnabled) shell.beep();
     if (Notification.isSupported()) {
-      shell.beep();
       for (const a of fresh) {
         new Notification({ title: a.title, body: a.body, silent: false }).show();
       }
@@ -2110,6 +2284,11 @@ function setAlertRules(patch: Partial<AlertRulesConfig>): AlertsView {
     if (typeof patch?.regimeEnabled === 'boolean') next.regimeEnabled = patch.regimeEnabled;
     if (typeof patch?.bigMoveEnabled === 'boolean') next.bigMoveEnabled = patch.bigMoveEnabled;
     if (typeof patch?.paperEnabled === 'boolean') next.paperEnabled = patch.paperEnabled;
+    if (typeof patch?.paperTradeEnabled === 'boolean') next.paperTradeEnabled = patch.paperTradeEnabled;
+    if (typeof patch?.paperProfitEnabled === 'boolean') next.paperProfitEnabled = patch.paperProfitEnabled;
+    if (typeof patch?.soundEnabled === 'boolean') next.soundEnabled = patch.soundEnabled;
+    if (typeof patch?.paperProfitStepPct === 'number' && patch.paperProfitStepPct > 0)
+      next.paperProfitStepPct = Math.min(50, Math.max(1, patch.paperProfitStepPct));
     if (typeof patch?.bigMovePct === 'number' && patch.bigMovePct > 0)
       next.bigMovePct = Math.min(100, patch.bigMovePct);
     setSetting(ALERTS_CONFIG_KEY, JSON.stringify(next), db);
@@ -2250,6 +2429,8 @@ function registerIpc(): void {
   ipcMain.handle(IPC.PAPER_WALLET_SEED_PORTFOLIO, () => seedPaperWalletFromPortfolio());
   ipcMain.handle(IPC.PAPER_MONITOR_GET, () => getPaperMonitor());
   ipcMain.handle(IPC.PAPER_MONITOR_SET, (_event, enabled: boolean) => setPaperMonitor(enabled));
+  ipcMain.handle(IPC.PAPER_ACTIVITY_GET, () => getPaperActivity());
+  ipcMain.handle(IPC.PAPER_ACTIVITY_CLEAR, () => clearPaperActivity());
   ipcMain.handle(IPC.PAPER_WALLET_BACKTEST, (_event, input: PaperBacktestInput) => runPaperBacktest(input));
   ipcMain.handle(IPC.WALLET_LIST, (): TrackedWallet[] => listWallets());
   ipcMain.handle(IPC.WALLET_ADD, (_event, input: WalletAddInput) => addWallet(input));
