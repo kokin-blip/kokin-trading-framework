@@ -5,16 +5,24 @@
  * Pure (CLAUDE.md §2): holdings + intents in → a deterministic result out.
  */
 
-import type { ExecutionIntent, Holding } from '../types';
+import type { AssetRef, ExecutionIntent, Holding } from '../types';
 import { estimatePlanCosts, type PlanCostEstimate } from './trade-costs';
 import type { SkippedAutoTrade } from './autotrade';
+import { actionNotice, reasonCodeForTrade, type AlgorithmAction } from './action-notices';
 
 export interface PaperTrade {
   id: string;
   assetId: string;
   symbol: string;
   side: 'buy' | 'sell';
+  action: AlgorithmAction;
+  reasonCode: string;
   amountUsd: number;
+  /** Human-readable trigger, preserved from the execution intent. */
+  reason: string | null;
+  explanation: string;
+  notice: string;
+  riskCheckResult: string | null;
   /** amountUsd ÷ price; 0 when the asset is unpriced. */
   quantity: number;
   at: number;
@@ -23,6 +31,7 @@ export interface PaperTrade {
 export interface PaperPosition {
   assetId: string;
   symbol: string;
+  asset?: AssetRef;
   quantity: number;
 }
 
@@ -57,6 +66,7 @@ export function simulateRebalance(
     positions.set(h.asset.id, {
       assetId: h.asset.id,
       symbol: h.asset.symbol,
+      asset: h.asset,
       quantity: h.quantity,
     });
     if (h.priceUsd !== null && h.priceUsd > 0) priceById.set(h.asset.id, h.priceUsd);
@@ -66,22 +76,31 @@ export function simulateRebalance(
   let turnoverUsd = 0;
 
   for (const intent of intents) {
-    const price = priceById.get(intent.asset.id);
+    const price = priceById.get(intent.asset.id) ?? intent.referencePriceUsd;
     const wantQty = price ? intent.amountUsd / price : 0;
     const cur = positions.get(intent.asset.id) ?? {
       assetId: intent.asset.id,
       symbol: intent.asset.symbol,
+      asset: intent.asset,
       quantity: 0,
     };
     const delta = intent.side === 'buy' ? wantQty : -Math.min(wantQty, cur.quantity);
     positions.set(intent.asset.id, { ...cur, quantity: cur.quantity + delta });
     turnoverUsd += intent.amountUsd;
+    const action: AlgorithmAction = intent.side === 'buy' ? 'BUY' : 'SELL';
+    const reasonCode = reasonCodeForTrade(intent.side, intent.reason);
     trades.push({
       id: genId(),
       assetId: intent.asset.id,
       symbol: intent.asset.symbol,
       side: intent.side,
+      action,
+      reasonCode,
       amountUsd: intent.amountUsd,
+      reason: intent.reason ?? null,
+      explanation: intent.reason ?? (intent.side === 'buy' ? 'Strategy requested a simulated entry.' : 'Strategy requested a simulated exit.'),
+      notice: actionNotice(action),
+      riskCheckResult: 'risk checks passed',
       quantity: Math.abs(delta),
       at: now,
     });

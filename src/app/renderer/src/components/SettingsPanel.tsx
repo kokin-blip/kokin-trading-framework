@@ -31,6 +31,11 @@ import {
 
 /** A small curated set (Daniel first); we show whichever exist on this Mac. */
 const PREFERRED_VOICES = ['Daniel', 'Samantha', 'Karen', 'Moira', 'Tessa', 'Arthur', 'Rishi'];
+type IznobLanguage = 'en' | 'es';
+
+function getIznobLanguage(): IznobLanguage {
+  return localStorage.getItem('iznob_language') === 'es' ? 'es' : 'en';
+}
 
 const WALLET_CHAINS: { id: WalletChain; label: string }[] = [
   { id: 'bitcoin', label: 'Bitcoin' },
@@ -164,12 +169,18 @@ export function SettingsPanel() {
   const [engine, setEngineState] = useState<VoiceEngine>(() => getEngine());
   const [aiVoice, setAiVoiceState] = useState(() => getAiVoice());
   const [iznobName, setIznobName] = useState(() => localStorage.getItem('iznob_user_name') ?? '');
+  const [iznobLanguage, setIznobLanguage] = useState<IznobLanguage>(() => getIznobLanguage());
   const [iznobMode, setIznobMode] = useState(() => (localStorage.getItem('iznob_mode') === 'chat' ? 'chat' : 'buddy'));
   const [guideStyle, setGuideStyleState] = useState<GuideStyle>(() => getGuideStyle());
 
   function saveIznobName(v: string) {
     setIznobName(v);
     localStorage.setItem('iznob_user_name', v);
+    window.dispatchEvent(new Event('iznob:prefs'));
+  }
+  function saveIznobLanguage(v: IznobLanguage) {
+    setIznobLanguage(v);
+    localStorage.setItem('iznob_language', v);
     window.dispatchEvent(new Event('iznob:prefs'));
   }
   function saveIznobMode(v: string) {
@@ -701,6 +712,22 @@ export function SettingsPanel() {
           }}
           style={{ ...controlStyle, maxWidth: 180 }}
         />
+      </Row>
+      <Row>
+        <div>
+          <div style={labelStyle}>Language</div>
+          <div style={hintStyle}>Iznob asks this during setup and uses it for AI answers.</div>
+        </div>
+        <select
+          value={iznobLanguage}
+          onChange={(e) => {
+            saveIznobLanguage(e.target.value as IznobLanguage);
+          }}
+          style={controlStyle}
+        >
+          <option value="en">English</option>
+          <option value="es">Spanish</option>
+        </select>
       </Row>
       <Row>
         <div>

@@ -5,6 +5,10 @@ import { InfoHint } from './InfoHint';
 
 const PANEL_WIDTH = 280;
 
+function sameAutoTradeState(a: AutoTradeState | null, b: AutoTradeState): boolean {
+  return a?.mode === b.mode && a.killed === b.killed && a.strategy === b.strategy;
+}
+
 /**
  * Header control that makes the app's automation state unmistakable and lets the
  * user arm/disarm it. Default is "Tracking only" — kokintrader never trades
@@ -29,7 +33,7 @@ export function AutoTradeControl() {
     let alive = true;
     const load = () => {
       void window.kokintrader.getAutoTrade().then((s) => {
-        if (alive) setState(s);
+        if (alive) setState((prev) => (sameAutoTradeState(prev, s) ? prev : s));
       });
     };
     load();

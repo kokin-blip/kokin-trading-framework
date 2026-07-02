@@ -353,4 +353,27 @@ export const migrations: Migration[] = [
       `);
     },
   },
+  {
+    version: 13,
+    name: 'user_disclaimer_acceptances',
+    // Local audit record for safety/compliance acknowledgements. Desktop builds
+    // do not always have a server user, IP, or browser UA, so those fields are
+    // nullable while preserving the web-ready shape.
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS user_disclaimer_acceptances (
+          id                 TEXT PRIMARY KEY,
+          user_id            TEXT,
+          disclaimer_version TEXT NOT NULL,
+          accepted_at        INTEGER NOT NULL,
+          ip_address         TEXT,
+          user_agent         TEXT
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_disclaimer_acceptances_user ON user_disclaimer_acceptances (user_id);
+        CREATE INDEX IF NOT EXISTS idx_disclaimer_acceptances_version ON user_disclaimer_acceptances (disclaimer_version);
+        CREATE INDEX IF NOT EXISTS idx_disclaimer_acceptances_accepted_at ON user_disclaimer_acceptances (accepted_at);
+      `);
+    },
+  },
 ];

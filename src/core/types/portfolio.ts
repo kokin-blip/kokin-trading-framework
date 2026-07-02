@@ -212,6 +212,10 @@ export interface ExecutionIntent {
   side: 'buy' | 'sell';
   amountUsd: number;
   origin: 'manual' | 'rule' | 'rebalance';
+  /** Optional reference spot for assets that are not already in holdings. */
+  referencePriceUsd?: number;
+  /** Human-readable trigger carried into audit logs, e.g. allocation drift. */
+  reason?: string;
   /**
    * Execution cadence the ALGORITHM chose (v2). `passive` = limit/maker;
    * `fast` = market/taker reaction on a major. v1 only ever emits `passive`;

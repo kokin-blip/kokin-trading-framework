@@ -114,6 +114,10 @@
 - **3.3 Charts.** Price/market-cap charts via `lightweight-charts`, bound to
   `TokenSnapshot` history.
   **AC:** charts update from stored snapshots; no separate data path.
+- **3.4 Iznob Buddy advisor.** ✅ AI answers default to short, plain-English explanations:
+  bottom line first, jargon translated, and no long technical lectures unless the user
+  explicitly asks for technical/deep/detailed internals or math. Profanity mirroring
+  remains opt-in and limited to cases where the user swears first.
 
 ## Phase 4 — Decision engine + sentiment
 
@@ -196,6 +200,19 @@ model (5.2) is the piece to get right.
   persists after every change. No real funds touched. Runs the full decision pipeline
   against real-time data and executes simulated trades through the `FillModel` into a
   `SimAccount`: "what the bot would be doing on live markets, right now." Runs continuously.
+  Electron paper mode now also applies an hourly paper-only auto-rebalance loop to the
+  persisted `paper_wallet` snapshot, records simulated fills/activity, and compares the
+  evolving paper wallet against a frozen buy-and-hold baseline copied from the starting bag.
+  Starting a new paper run uses the existing paper wallet when populated, or snapshots
+  imported read-only portfolio holdings into the paper wallet when it is empty.
+  The Paper tab has explicit start/end run controls, a compact run summary, a paper-vs-hold
+  equity chart, and a daily paper P/L calendar so forward tests remain visibly paper-only. Simulated fills preserve their
+  rebalance trigger reason so every paper buy/sell is auditable from the activity log.
+  The signal strategy now includes a paper-only buy-candidate layer: it scores a small
+  Coinbase-vetted market shortlist using trend, momentum, RSI, 24h volume/liquidity,
+  market-cap/rank, and volatility filters; qualifying candidates get a small target
+  sleeve funded by scaling existing targets, so simulated buys rotate the paper wallet
+  instead of injecting fake cash. Passive strategy remains plain rebalance-only.
   **AC:** with live data flowing, the bot opens and closes paper positions per its signals
   and the `SimAccount` reflects realistic P&L; no real funds are ever touched.
 - **5.5 Backtest replay.** ✅ `runBacktest(ticks, opts)` (`src/core/execution/backtest.ts`)

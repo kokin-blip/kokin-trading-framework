@@ -11,6 +11,13 @@ import type { StrategyBacktestView, StrategyMetrics } from '../../../ipc-types';
 const HELP_ENTRIES: HelpEntryLite[] = Object.entries(HELP).map(([id, e]) => ({ id, title: e.title, body: e.body }));
 const NAME_KEY = 'iznob_user_name';
 const MODE_KEY = 'iznob_mode';
+const LANGUAGE_KEY = 'iznob_language';
+
+type IznobLanguage = 'en' | 'es';
+
+function getIznobLanguage(): IznobLanguage {
+  return localStorage.getItem(LANGUAGE_KEY) === 'es' ? 'es' : 'en';
+}
 
 interface Msg {
   role: 'user' | 'advisor';
@@ -103,12 +110,15 @@ export function Advisor({ tab, onNavigate }: { tab: string; onNavigate: (tab: Ta
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<'buddy' | 'chat'>(() => (localStorage.getItem(MODE_KEY) === 'chat' ? 'chat' : 'buddy'));
   const [userName, setUserName] = useState(() => localStorage.getItem(NAME_KEY) ?? '');
+  const [language, setLanguage] = useState<IznobLanguage>(getIznobLanguage);
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [greeting, setGreeting] = useState(false);
   const [muted, setMutedState] = useState(isMuted());
   const [askingName, setAskingName] = useState(false);
+  const [askingLanguage, setAskingLanguage] = useState(false);
+  const [languageOnly, setLanguageOnly] = useState(false);
   const [askingStyle, setAskingStyle] = useState(false);
   const [guideStyle, setStyleState] = useState<GuideStyle>(getGuideStyle);
   const [nameInput, setNameInput] = useState('');
@@ -132,18 +142,26 @@ export function Advisor({ tab, onNavigate }: { tab: string; onNavigate: (tab: Ta
     void prefetchSpeech(TOUR_STEPS.map((s) => s.text));
     void window.kokintrader.getAdvisorStatus().then((s) => {
       if (!s.seenWelcome) {
+        setLanguageOnly(false);
         setAskingName(true);
+        setOpen(true);
+      } else if (!localStorage.getItem(LANGUAGE_KEY)) {
+        setLanguageOnly(true);
+        setAskingLanguage(true);
         setOpen(true);
       }
     });
     const replay = () => {
       setAskingName(false);
+      setAskingLanguage(false);
+      setLanguageOnly(false);
       setOpen(true);
       goRef.current(0);
     };
     const syncPrefs = () => {
       setMode(localStorage.getItem(MODE_KEY) === 'chat' ? 'chat' : 'buddy');
       setUserName(localStorage.getItem(NAME_KEY) ?? '');
+      setLanguage(getIznobLanguage());
       setStyleState(getGuideStyle());
     };
     const say = (e: Event) => {
@@ -181,9 +199,9 @@ export function Advisor({ tab, onNavigate }: { tab: string; onNavigate: (tab: Ta
   }, [msgs, busy]);
 
   useEffect(() => {
-    if (!open || askingName || askingStyle || tourStep !== null) return;
+    if (!open || askingName || askingLanguage || askingStyle || tourStep !== null) return;
     void loadBriefing();
-  }, [open, tab]);
+  }, [askingLanguage, askingName, askingStyle, open, tab, tourStep]);
 
   function finishOnboarding() {
     void window.kokintrader.markAdvisorWelcomeSeen();
@@ -201,6 +219,19 @@ export function Advisor({ tab, onNavigate }: { tab: string; onNavigate: (tab: Ta
       setUserName(name);
     }
     setAskingName(false);
+    setLanguageOnly(false);
+    setAskingLanguage(true); // ask language, then style, then tour
+  }
+  function chooseLanguage(next: IznobLanguage) {
+    localStorage.setItem(LANGUAGE_KEY, next);
+    setLanguage(next);
+    setAskingLanguage(false);
+    window.dispatchEvent(new Event('iznob:prefs'));
+    if (languageOnly) {
+      setLanguageOnly(false);
+      setOpen(false);
+      return;
+    }
     setAskingStyle(true); // ask how he should present himself, then tour
   }
   function chooseStyle(style: GuideStyle) {
@@ -380,7 +411,12 @@ export function Advisor({ tab, onNavigate }: { tab: string; onNavigate: (tab: Ta
     setBusy(true);
     let answer: string | null;
     try {
-      answer = await window.kokintrader.askAdvisor({ question: q, history, userName: localStorage.getItem(NAME_KEY) ?? '' });
+      answer = await window.kokintrader.askAdvisor({
+        question: q,
+        history,
+        userName: localStorage.getItem(NAME_KEY) ?? '',
+        language: getIznobLanguage(),
+      });
     } catch {
       answer = null;
     }
@@ -542,7 +578,33 @@ export function Advisor({ tab, onNavigate }: { tab: string; onNavigate: (tab: Ta
       );
     }
 
-    // 2) Style choice — how should Iznob present himself?
+    // 2) Language choice — saved locally and sent with AI questions.
+    if (askingLanguage) {
+      return (
+        <div className="glass-card" style={card}>
+          {header()}
+          <div style={{ padding: '1rem', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.7rem' }}>
+            <SpriteAnim anim="talk" height={120} />
+            <div style={{ fontSize: '0.85rem', color: 'var(--text)', textAlign: 'center' }}>
+              Should I answer in English or Spanish{userName ? `, ${userName}` : ''}?
+            </div>
+            <div style={{ display: 'flex', gap: '0.5rem', alignSelf: 'stretch' }}>
+              <button className="btn-primary" style={{ flex: 1 }} onClick={() => chooseLanguage('en')}>
+                English
+              </button>
+              <button style={{ flex: 1, background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: '0.5rem', color: 'var(--text-muted)', cursor: 'pointer', fontSize: '0.8rem', padding: '0.45rem' }} onClick={() => chooseLanguage('es')}>
+                Spanish
+              </button>
+            </div>
+            <div style={{ fontSize: '0.68rem', color: 'var(--text-dim)', textAlign: 'center' }}>
+              You can change this later in Settings.
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // 3) Style choice — how should Iznob present himself?
     if (askingStyle) {
       return (
         <div className="glass-card" style={card}>
@@ -569,7 +631,7 @@ export function Advisor({ tab, onNavigate }: { tab: string; onNavigate: (tab: Ta
       );
     }
 
-    // 3) Guided tour — modal card (bubble style only; walk style narrates from
+    // 4) Guided tour — modal card (bubble style only; walk style narrates from
     //    Iznob's roaming speech bubble instead, so this branch isn't reached).
     if (tourStep !== null) {
       const step = TOUR_STEPS[tourStep];
@@ -596,7 +658,7 @@ export function Advisor({ tab, onNavigate }: { tab: string; onNavigate: (tab: Ta
       );
     }
 
-    // 2) Buddy mode — free-standing character + caption
+    // 5) Buddy mode — free-standing character + caption
     if (mode === 'buddy') {
       return (
         <div className="glass-card" style={card}>
@@ -608,7 +670,7 @@ export function Advisor({ tab, onNavigate }: { tab: string; onNavigate: (tab: Ta
           <div style={{ padding: '0.9rem', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.6rem', overflowY: 'auto' }}>
             {bigIznob(busy ? 'talk' : greeting ? 'greet' : 'idle')}
             <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)', lineHeight: 1.5, textAlign: 'center', minHeight: '1.2rem' }}>
-              {busy ? 'thinking…' : (lastReply ?? `Hey${userName ? ' ' + userName : ''}! Ask me anything about the app.`)}
+              {busy ? 'thinking…' : (lastReply ?? (language === 'es' ? `Hola${userName ? ' ' + userName : ''}. Pregúntame sobre la app.` : `Hey${userName ? ' ' + userName : ''}! Ask me anything about the app.`))}
             </div>
             {renderBriefing()}
             {noUserYet && (
@@ -629,7 +691,7 @@ export function Advisor({ tab, onNavigate }: { tab: string; onNavigate: (tab: Ta
       );
     }
 
-    // 4) Chat mode — compact bubble with history
+    // 6) Chat mode — compact bubble with history
     return (
       <div className="glass-card" style={card}>
         {header(

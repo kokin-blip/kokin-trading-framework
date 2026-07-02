@@ -348,6 +348,15 @@ export function AllocationPanel({ onGoToPortfolio }: { onGoToPortfolio: () => vo
   }, []);
 
   const slices = view?.allocation.slices ?? [];
+  const targetEditorKey = useMemo(() => {
+    if (!view) return 'loading';
+    const targets = view.policy.targets
+      .map((t) => `${t.assetId}:${t.weight}`)
+      .sort()
+      .join('|');
+    const assets = slices.map((s) => s.asset.id).sort().join('|');
+    return `${view.policy.rebalanceBandPct}:${targets}:${assets}`;
+  }, [slices, view]);
 
   return (
     <div
@@ -398,7 +407,7 @@ export function AllocationPanel({ onGoToPortfolio }: { onGoToPortfolio: () => vo
         <>
           {/* re-mount the editor when the saved policy changes so drafts re-seed */}
           <TargetsEditor
-            key={view.allocation.asOf}
+            key={targetEditorKey}
             slices={slices}
             band={view.policy.rebalanceBandPct}
             onSaved={setView}

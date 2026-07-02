@@ -38,6 +38,24 @@ describe('askGemini', () => {
     expect(body.contents).toHaveLength(1);
   });
 
+  it('appends per-question response style guidance when provided', async () => {
+    let sentBody: unknown;
+    const client = http(
+      { ok: true, status: 200, data: { candidates: [{ content: { parts: [{ text: 'Got it.' }] } }] } },
+      (_u, b) => {
+        sentBody = b;
+      },
+    );
+    await askGemini(client, {
+      apiKey: 'k',
+      history: [{ role: 'user', text: 'explain drift' }],
+      extraSystem: 'Response depth: default to simple mode.',
+    });
+    const body = sentBody as { systemInstruction: { parts: { text: string }[] } };
+    expect(body.systemInstruction.parts[0]!.text).toContain(ADVISOR_SYSTEM_PROMPT);
+    expect(body.systemInstruction.parts[0]!.text).toContain('default to simple mode');
+  });
+
   it('returns null with no key or on a failed request', async () => {
     expect(await askGemini(http({ ok: true, status: 200, data: {} }), { apiKey: '', history: [{ role: 'user', text: 'hi' }] })).toBeNull();
     expect(
@@ -68,5 +86,12 @@ describe('system prompt', () => {
   it('grounds the advisor and keeps the not-a-licensed-advisor disclaimer', () => {
     expect(ADVISOR_SYSTEM_PROMPT.length).toBeGreaterThan(100);
     expect(ADVISOR_SYSTEM_PROMPT.toLowerCase()).toContain('not a licensed financial advisor');
+  });
+
+  it('defaults to brief plain-English answers but allows technical opt-in', () => {
+    const prompt = ADVISOR_SYSTEM_PROMPT.toLowerCase();
+    expect(prompt).toContain('plain english');
+    expect(prompt).toContain('bottom line');
+    expect(prompt).toContain('technical/deep/detailed');
   });
 });

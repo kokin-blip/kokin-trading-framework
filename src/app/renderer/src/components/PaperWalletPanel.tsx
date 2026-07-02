@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback, type CSSProperties } from 'react';
-import type { AlertsView, AutoTradeState, PaperActivityView, PaperWalletView, PaperMonitorView, AssetRef, PaperBacktest } from '../../../ipc-types';
+import type { AlertsView, AutoTradeState, PaperActivityView, PaperWalletView, PaperMonitorView, AssetRef, PaperBacktest, PortfolioView } from '../../../ipc-types';
+import { actionNotice, reasonLabel, type AlgorithmAction } from '../../../../core/execution';
 import { InfoHint } from './InfoHint';
 import { PaperAutoCard } from './PaperAutoCard';
 import { StrategyBacktestCard } from './StrategyBacktestCard';
@@ -19,6 +20,44 @@ function fmtPct(n: number): string {
 function fmtTime(ms: number | null): string {
   if (ms === null) return '—';
   return new Date(ms).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+}
+function fmtDuration(ms: number | null): string {
+  if (ms === null || ms < 0) return '—';
+  const minutes = Math.max(1, Math.floor(ms / 60_000));
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  const rem = minutes % 60;
+  if (hours < 24) return rem > 0 ? `${hours}h ${rem}m` : `${hours}h`;
+  const days = Math.floor(hours / 24);
+  const remHours = hours % 24;
+  return remHours > 0 ? `${days}d ${remHours}h` : `${days}d`;
+}
+function paperEventLabel(kind: PaperActivityView['events'][number]['kind']): string {
+  if (kind === 'paper_run') return 'RUN';
+  if (kind === 'paper_guardrail') return 'GUARD';
+  if (kind === 'paper_profit') return 'P/L';
+  return 'PAPER';
+}
+function dayKey(ms: number): string {
+  const d = new Date(ms);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+function monthLabel(d: Date): string {
+  return d.toLocaleString('en-US', { month: 'long', year: 'numeric' });
+}
+function actionColor(action: AlgorithmAction): string {
+  if (action === 'BUY') return 'var(--tier-low)';
+  if (action === 'SELL') return 'var(--tier-high)';
+  return 'var(--tier-medium)';
+}
+function actionFromSide(side: 'buy' | 'sell'): AlgorithmAction {
+  return side === 'buy' ? 'BUY' : 'SELL';
+}
+function actionSummary(action: AlgorithmAction, reasonCode?: string | null): string {
+  return `${action} — ${reasonLabel(reasonCode)}`;
 }
 
 /** Search the Coinbase universe, pick a coin, enter a quantity → add to the sim wallet. */
@@ -118,6 +157,187 @@ function BacktestChart({ bt }: { bt: PaperBacktest }) {
   );
 }
 
+function PaperEquityChart({ points }: { points: PaperActivityView['equity'] }) {
+  const series = [...points]
+    .filter((p) => p.totalUsd > 0)
+    .reverse();
+  if (series.length === 0) return null;
+
+  const W = 640;
+  const H = 180;
+  const padX = 10;
+  const padY = 14;
+  const vals = series.flatMap((p) => [
+    p.totalUsd,
+    ...(p.holdValueUsd !== null && p.holdValueUsd > 0 ? [p.holdValueUsd] : []),
+  ]);
+  const min = Math.min(...vals);
+  const max = Math.max(...vals);
+  const span = max - min || Math.max(max, 1);
+  const xy = (value: number, i: number) => {
+    const x = series.length === 1
+      ? W / 2
+      : padX + (i / (series.length - 1)) * (W - padX * 2);
+    const y = H - padY - ((value - min) / span) * (H - padY * 2);
+    return { x, y };
+  };
+  const path = (key: 'totalUsd' | 'holdValueUsd') =>
+    series
+      .flatMap((p, i) => {
+        const v = p[key];
+        if (v === null || v <= 0) return [];
+        const pt = xy(v, i);
+        return [`${pt.x.toFixed(1)},${pt.y.toFixed(1)}`];
+      })
+      .join(' ');
+  const latest = series[series.length - 1]!;
+  return (
+    <div style={{ borderTop: '1px solid var(--border)', paddingTop: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'baseline' }}>
+        <strong style={{ fontSize: '0.8rem' }}>Equity curve</strong>
+        <span style={{ fontSize: '0.68rem', color: 'var(--text-dim)' }}>
+          Latest {fmtUsd(latest.totalUsd, 0)}
+          {latest.holdValueUsd !== null ? ` · hold ${fmtUsd(latest.holdValueUsd, 0)}` : ''}
+        </span>
+      </div>
+      <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" style={{ display: 'block', width: '100%', height: 180 }}>
+        {[0.25, 0.5, 0.75].map((t) => (
+          <line key={t} x1={padX} x2={W - padX} y1={padY + t * (H - padY * 2)} y2={padY + t * (H - padY * 2)} stroke="var(--border)" strokeWidth="1" />
+        ))}
+        {path('holdValueUsd') && (
+          <polyline points={path('holdValueUsd')} fill="none" stroke="var(--text-dim)" strokeWidth="1.5" strokeDasharray="5 4" strokeLinejoin="round" strokeLinecap="round" />
+        )}
+        <polyline points={path('totalUsd')} fill="none" stroke="var(--accent)" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
+        {series.length === 1 && (
+          <circle cx={W / 2} cy={xy(series[0]!.totalUsd, 0).y} r="3" fill="var(--accent)" />
+        )}
+      </svg>
+      <div style={{ display: 'flex', gap: '1rem', fontSize: '0.68rem', color: 'var(--text-dim)', flexWrap: 'wrap' }}>
+        <span><span style={{ color: 'var(--accent)' }}>━</span> paper algorithm</span>
+        <span><span style={{ color: 'var(--text-dim)' }}>┄</span> hold baseline</span>
+        <span>{series.length} snapshot{series.length === 1 ? '' : 's'}</span>
+      </div>
+    </div>
+  );
+}
+
+function PaperWinCalendar({ activity }: { activity: PaperActivityView | null }) {
+  const [monthCursor, setMonthCursor] = useState(() => new Date());
+  if (!activity || (activity.equity.length === 0 && activity.trades.length === 0)) return null;
+
+  const monthStart = new Date(monthCursor.getFullYear(), monthCursor.getMonth(), 1);
+  const monthEnd = new Date(monthCursor.getFullYear(), monthCursor.getMonth() + 1, 0);
+  const latestByDay = new Map<string, PaperActivityView['equity'][number]>();
+  for (const p of [...activity.equity].sort((a, b) => a.at - b.at)) latestByDay.set(dayKey(p.at), p);
+
+  const pnlByDay = new Map<string, number | null>();
+  let prevTotal: number | null = null;
+  for (const key of [...latestByDay.keys()].sort()) {
+    const p = latestByDay.get(key)!;
+    if (prevTotal !== null) pnlByDay.set(key, p.totalUsd - prevTotal);
+    else pnlByDay.set(key, p.baselineUsd !== null ? p.totalUsd - p.baselineUsd : null);
+    prevTotal = p.totalUsd;
+  }
+
+  const tradesByDay = new Map<string, number>();
+  for (const t of activity.trades) {
+    const key = dayKey(t.at);
+    tradesByDay.set(key, (tradesByDay.get(key) ?? 0) + 1);
+  }
+
+  const cells: Array<{ key: string; day: number | null; pnl: number | null; trades: number }> = [];
+  for (let i = 0; i < monthStart.getDay(); i++) cells.push({ key: `blank-${i}`, day: null, pnl: null, trades: 0 });
+  for (let day = 1; day <= monthEnd.getDate(); day++) {
+    const d = new Date(monthCursor.getFullYear(), monthCursor.getMonth(), day);
+    const key = dayKey(d.getTime());
+    cells.push({ key, day, pnl: pnlByDay.get(key) ?? null, trades: tradesByDay.get(key) ?? 0 });
+  }
+  while (cells.length % 7 !== 0) cells.push({ key: `blank-end-${cells.length}`, day: null, pnl: null, trades: 0 });
+
+  const monthKeys = cells.filter((c) => c.day !== null).map((c) => c.key);
+  const monthPnls = monthKeys.flatMap((key) => {
+    const pnl = pnlByDay.get(key);
+    return typeof pnl === 'number' ? [pnl] : [];
+  });
+  const wins = monthPnls.filter((v) => v > 0).length;
+  const losses = monthPnls.filter((v) => v < 0).length;
+  const net = monthPnls.reduce((sum, v) => sum + v, 0);
+  const monthTrades = monthKeys.reduce((sum, key) => sum + (tradesByDay.get(key) ?? 0), 0);
+
+  function moveMonth(delta: number) {
+    setMonthCursor((d) => new Date(d.getFullYear(), d.getMonth() + delta, 1));
+  }
+
+  return (
+    <div style={{ borderTop: '1px solid var(--border)', paddingTop: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'center' }}>
+        <div>
+          <strong style={{ display: 'block', fontSize: '0.8rem' }}>Daily paper P/L</strong>
+          <span style={{ display: 'block', marginTop: '0.18rem', color: 'var(--text-dim)', fontSize: '0.68rem' }}>
+            {monthTrades} simulated fill{monthTrades === 1 ? '' : 's'} · {wins} up day{wins === 1 ? '' : 's'} · {losses} down day{losses === 1 ? '' : 's'}
+          </span>
+        </div>
+        <div style={{ display: 'flex', gap: '0.45rem', alignItems: 'center', flexWrap: 'wrap' }}>
+          <strong style={{ fontSize: '0.76rem', color: net >= 0 ? 'var(--tier-low)' : 'var(--tier-high)' }}>{fmtUsd(net, 0)}</strong>
+          <button className="btn-ghost" style={{ padding: '0.22rem 0.5rem', fontSize: '0.68rem' }} onClick={() => moveMonth(-1)} aria-label="Previous month">
+            ‹
+          </button>
+          <span style={{ minWidth: 118, textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.72rem' }}>{monthLabel(monthStart)}</span>
+          <button className="btn-ghost" style={{ padding: '0.22rem 0.5rem', fontSize: '0.68rem' }} onClick={() => moveMonth(1)} aria-label="Next month">
+            ›
+          </button>
+        </div>
+      </div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: '0.35rem' }}>
+        {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d, i) => (
+          <div key={`${d}-${i}`} style={{ color: 'var(--text-dim)', fontSize: '0.65rem', textAlign: 'center', paddingBottom: '0.1rem' }}>{d}</div>
+        ))}
+        {cells.map((c) => {
+          const active = c.day !== null && (c.pnl !== null || c.trades > 0);
+          const positive = (c.pnl ?? 0) > 0;
+          const negative = (c.pnl ?? 0) < 0;
+          const border = active
+            ? positive ? 'rgba(95, 214, 126, 0.42)' : negative ? 'rgba(255, 107, 107, 0.36)' : 'var(--border-bright)'
+            : 'var(--border)';
+          const bg = active
+            ? positive ? 'rgba(95, 214, 126, 0.08)' : negative ? 'rgba(255, 107, 107, 0.07)' : 'var(--surface-2)'
+            : 'var(--surface-2)';
+          return (
+            <div
+              key={c.key}
+              style={{
+                minHeight: 76,
+                border: `1px solid ${border}`,
+                borderRadius: '0.45rem',
+                background: c.day === null ? 'transparent' : bg,
+                padding: '0.45rem',
+                display: 'flex',
+                flexDirection: 'column',
+                justifyContent: 'space-between',
+                opacity: c.day === null ? 0 : 1,
+              }}
+            >
+              <span style={{ color: 'var(--text-dim)', fontSize: '0.68rem' }}>{c.day}</span>
+              {active ? (
+                <span>
+                  <strong style={{ display: 'block', color: positive ? 'var(--tier-low)' : negative ? 'var(--tier-high)' : 'var(--text-muted)', fontSize: '0.82rem' }}>
+                    {c.pnl !== null ? fmtUsd(c.pnl, 0) : '—'}
+                  </strong>
+                  <span style={{ color: 'var(--text-dim)', fontSize: '0.64rem' }}>
+                    {c.trades} fill{c.trades === 1 ? '' : 's'}
+                  </span>
+                </span>
+              ) : (
+                <span style={{ color: 'var(--text-dim)', fontSize: '0.64rem' }}>—</span>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 const DAY_OPTS = [30, 90, 180, 365];
 const CADENCE_OPTS: { label: string; days: number }[] = [
   { label: 'Daily', days: 1 },
@@ -127,6 +347,7 @@ const CADENCE_OPTS: { label: string; days: number }[] = [
 
 export function PaperWalletPanel() {
   const [wallet, setWallet] = useState<PaperWalletView | null>(null);
+  const [portfolio, setPortfolio] = useState<PortfolioView | null>(null);
   const [monitor, setMonitor] = useState<PaperMonitorView | null>(null);
   const [activity, setActivity] = useState<PaperActivityView | null>(null);
   const [alerts, setAlerts] = useState<AlertsView | null>(null);
@@ -140,6 +361,7 @@ export function PaperWalletPanel() {
 
   const load = useCallback(() => {
     void window.kokintrader.getPaperWallet().then(setWallet);
+    void window.kokintrader.getPortfolioView().then(setPortfolio);
     void window.kokintrader.getPaperMonitor().then(setMonitor);
     void window.kokintrader.getPaperActivity().then(setActivity);
     void window.kokintrader.getAlerts().then(setAlerts);
@@ -173,18 +395,27 @@ export function PaperWalletPanel() {
   async function seedFromPortfolio() {
     const v = await window.kokintrader.seedPaperWalletFromPortfolio();
     setWallet(v);
+    setPortfolio(await window.kokintrader.getPortfolioView());
     setMonitor(await window.kokintrader.getPaperMonitor());
     setActivity(await window.kokintrader.getPaperActivity());
     setBt(null);
   }
 
-  async function toggleMonitor() {
-    setMonitor(await window.kokintrader.setPaperMonitor(!(monitor?.enabled ?? false)));
-    setActivity(await window.kokintrader.getPaperActivity());
-  }
-
   async function clearActivity() {
     setActivity(await window.kokintrader.clearPaperActivity());
+  }
+
+  async function startRun() {
+    setActivity(await window.kokintrader.startPaperRun());
+    setMonitor(await window.kokintrader.getPaperMonitor());
+    setWallet(await window.kokintrader.getPaperWallet());
+    setPortfolio(await window.kokintrader.getPortfolioView());
+  }
+
+  async function endRun() {
+    setActivity(await window.kokintrader.endPaperRun());
+    setMonitor(await window.kokintrader.getPaperMonitor());
+    setWallet(await window.kokintrader.getPaperWallet());
   }
 
   async function setAlertPatch(patch: Partial<NonNullable<AlertsView['config']>>) {
@@ -205,6 +436,16 @@ export function PaperWalletPanel() {
   }
 
   const hasPositions = (wallet?.positions.length ?? 0) > 0;
+  const hasImportedHoldings = (portfolio?.holdings.length ?? 0) > 0 && (portfolio?.totalValueUsd ?? 0) > 0;
+  const canStartRun = hasPositions || hasImportedHoldings;
+  const runSourceLabel = hasPositions ? 'paper wallet' : hasImportedHoldings ? 'imported portfolio snapshot' : 'paper wallet or imported holdings';
+  const runActive = monitor?.enabled ?? false;
+  const runStartedAt = monitor?.baselineAt ?? null;
+  const runMs = runStartedAt !== null
+    ? (runActive ? Date.now() : (activity?.summary.lastEventAt ?? Date.now())) - runStartedAt
+    : null;
+  const algoVsHold = activity?.summary.algoVsHoldPct ?? monitor?.algoVsHoldPct ?? null;
+  const verdict = algoVsHold === null ? 'Waiting for hold baseline' : Math.abs(algoVsHold) < 0.05 ? 'Matched hold' : algoVsHold > 0 ? 'Beating hold' : 'Behind hold';
   const chip: CSSProperties = { padding: '0.3rem 0.6rem', borderRadius: '0.5rem', border: '1px solid var(--border)', background: 'var(--surface-2)', color: 'var(--text-muted)', cursor: 'pointer', fontSize: '0.74rem' };
   const chipOn: CSSProperties = { ...chip, border: '1px solid var(--accent)', color: 'var(--accent)' };
 
@@ -228,11 +469,11 @@ export function PaperWalletPanel() {
         <div style={{ minWidth: 240, flex: '1 1 360px' }}>
           <span className="eyebrow">Paper from real holdings</span>
           <p style={{ margin: '0.35rem 0 0', fontSize: '0.78rem', color: 'var(--text-muted)', lineHeight: 1.45 }}>
-            Copy the current portfolio into paper mode as a snapshot. It includes Coinbase-imported lots when synced, but it never sends orders.
+            Copy the current portfolio into paper mode as a snapshot. Starting a new run also uses imported holdings automatically when the paper wallet is empty.
           </p>
           {monitor && (
             <p style={{ margin: '0.35rem 0 0', fontSize: '0.72rem', color: 'var(--text-dim)' }}>
-              Monitor {monitor.enabled ? 'on' : 'off'}
+              Paper run {monitor.enabled ? 'active' : 'inactive'}
               {monitor.baselineUsd !== null
                 ? ` · baseline ${fmtUsd(monitor.baselineUsd, 0)} · ${monitor.returnPct !== null ? fmtPct(monitor.returnPct) : '+0.0%'}`
                 : ' · no baseline yet'}
@@ -243,9 +484,6 @@ export function PaperWalletPanel() {
           <button className="btn-ghost" onClick={() => void seedFromPortfolio()}>
             Copy current portfolio
           </button>
-          <button className={monitor?.enabled ? 'btn-primary' : 'btn-ghost'} onClick={() => void toggleMonitor()}>
-            {monitor?.enabled ? 'Paper notifications on' : 'Enable paper notifications'}
-          </button>
         </div>
       </div>
 
@@ -255,25 +493,53 @@ export function PaperWalletPanel() {
             <span className="eyebrow">Trading activity</span>
             <p style={{ margin: '0.35rem 0 0', fontSize: '0.76rem', color: 'var(--text-muted)', lineHeight: 1.45 }}>
               {autoTrade?.mode === 'paper' && !autoTrade.killed
-                ? 'Paper mode is armed. Rows are simulated and never real Coinbase orders.'
+                ? 'Paper mode is armed. The hourly paper loop can apply simulated fills to this wallet; no real Coinbase orders.'
                 : autoTrade?.killed
                   ? 'Halted. Paper/live notices are paused until the kill switch is off.'
                   : 'Tracking only. Paper/live notices appear here once Auto · Paper is armed.'}
             </p>
           </div>
           {(activity?.events.length || activity?.trades.length || activity?.equity.length) ? (
-            <button className="btn-ghost" style={{ padding: '0.25rem 0.6rem', fontSize: '0.7rem' }} onClick={() => void clearActivity()}>
-              Clear paper history
-            </button>
+            <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+              <button className="btn-ghost" style={{ padding: '0.25rem 0.6rem', fontSize: '0.7rem' }} onClick={() => void clearActivity()}>
+                Clear paper history
+              </button>
+            </div>
           ) : null}
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '0.6rem' }}>
+        <div style={{ borderTop: '1px solid var(--border)', borderBottom: '1px solid var(--border)', padding: '0.75rem 0', display: 'flex', justifyContent: 'space-between', gap: '0.8rem', alignItems: 'center', flexWrap: 'wrap' }}>
+          <div style={{ minWidth: 220, flex: '1 1 320px' }}>
+            <strong style={{ display: 'block', fontSize: '0.92rem' }}>
+              {runActive ? 'Paper run active' : runStartedAt !== null ? 'Paper run ended' : 'No paper run'}
+            </strong>
+            <span style={{ display: 'block', marginTop: '0.18rem', color: 'var(--text-dim)', fontSize: '0.72rem', lineHeight: 1.45 }}>
+              {runStartedAt !== null ? `${fmtDuration(runMs)} · started ${fmtTime(runStartedAt)}` : 'Start a run to compare paper fills against the hold baseline.'}
+              {autoTrade?.killed ? ' · kill switch on' : autoTrade?.mode === 'paper' ? ' · Auto Paper ready' : ' · Auto is tracking only'}
+              {` · source: ${runSourceLabel}`}
+            </span>
+          </div>
+          <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap', alignItems: 'center' }}>
+            <button className="btn-primary" disabled={!canStartRun} onClick={() => void startRun()}>
+              Start new paper run
+            </button>
+            <button className="btn-ghost" disabled={!runActive} onClick={() => void endRun()}>
+              End run
+            </button>
+          </div>
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '0.6rem' }}>
           <Stat label="Paper value" value={fmtUsd(activity?.summary.currentValueUsd ?? monitor?.currentValueUsd ?? 0, 0)} sub={activity?.summary.returnPct !== null && activity?.summary.returnPct !== undefined ? fmtPct(activity.summary.returnPct) : 'No baseline'} pos={(activity?.summary.returnPct ?? 0) >= 0} />
+          <Stat label="Hold value" value={fmtUsd(activity?.summary.holdValueUsd ?? monitor?.holdValueUsd ?? null, 0)} sub={activity?.summary.holdReturnPct !== null && activity?.summary.holdReturnPct !== undefined ? fmtPct(activity.summary.holdReturnPct) : 'Copied baseline'} pos={(activity?.summary.holdReturnPct ?? 0) >= 0} />
+          <Stat label="Algo vs hold" value={algoVsHold !== null ? fmtPct(algoVsHold) : '—'} sub={verdict} pos={(algoVsHold ?? 0) >= 0} accent={(algoVsHold ?? 0) > 0} />
           <Stat label="Paper max drawdown" value={activity?.summary.maxDrawdownPct !== null && activity?.summary.maxDrawdownPct !== undefined ? fmtPct(activity.summary.maxDrawdownPct) : '—'} sub={`${activity?.equity.length ?? 0} snapshots`} pos={(activity?.summary.maxDrawdownPct ?? 0) >= 0} />
           <Stat label="Paper fills" value={`${activity?.summary.tradeCount ?? 0}`} sub="simulated only" pos />
-          <Stat label="Mode" value={autoTrade?.killed ? 'Halted' : autoTrade?.mode === 'paper' ? 'Paper' : 'Tracking'} sub="live disabled" pos={autoTrade?.mode === 'paper' && !autoTrade?.killed} />
+          <Stat label="Est. costs" value={fmtUsd(activity?.summary.estimatedCostUsd ?? 0)} sub="fees + spread model" pos />
         </div>
+
+        <PaperEquityChart points={activity?.equity ?? []} />
+        <PaperWinCalendar activity={activity} />
 
         {alerts?.config && (
           <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap', alignItems: 'center' }}>
@@ -299,26 +565,63 @@ export function PaperWalletPanel() {
 
         {(activity?.events.length ?? 0) === 0 && (activity?.trades.length ?? 0) === 0 ? (
           <p style={{ margin: 0, color: 'var(--text-dim)', fontSize: '0.8rem' }}>
-            No paper activity yet. Copy the portfolio or enable paper monitoring to start a simulated record.
+            No paper activity yet. Start a paper run from the sim wallet or the imported portfolio to begin the simulated record.
           </p>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+            {(activity?.events.length ?? 0) > 0 && (
+              <strong style={{ color: 'var(--text-dim)', fontSize: '0.68rem', fontWeight: 700, marginTop: '0.1rem' }}>Events</strong>
+            )}
             {activity!.events.slice(0, 6).map((e) => (
               <div key={e.id} style={{ display: 'grid', gridTemplateColumns: '4.5rem 1fr auto', gap: '0.65rem', alignItems: 'start', padding: '0.45rem 0', borderTop: '1px solid var(--border)' }}>
-                <strong style={{ fontSize: '0.66rem', color: 'var(--tier-medium)' }}>PAPER</strong>
+                <strong style={{ fontSize: '0.66rem', color: e.action ? actionColor(e.action) : e.kind === 'paper_guardrail' ? 'var(--tier-high)' : 'var(--tier-medium)' }}>{e.action ?? paperEventLabel(e.kind)}</strong>
                 <span style={{ minWidth: 0 }}>
                   <strong style={{ display: 'block', fontSize: '0.78rem' }}>{e.title}</strong>
+                  {e.action && (
+                    <span style={{ display: 'block', color: actionColor(e.action), fontSize: '0.7rem', lineHeight: 1.35, fontWeight: 700 }}>
+                      {actionSummary(e.action, e.reasonCode)}
+                    </span>
+                  )}
                   <span style={{ color: 'var(--text-dim)', fontSize: '0.7rem', lineHeight: 1.4 }}>{e.body}</span>
+                  {e.explanation && (
+                    <span style={{ display: 'block', color: 'var(--text-muted)', fontSize: '0.68rem', lineHeight: 1.35, marginTop: '0.14rem' }}>
+                      {e.explanation}
+                    </span>
+                  )}
+                  {(e.symbol || e.strategy || e.riskCheckResult) && (
+                    <span style={{ display: 'block', color: 'var(--text-dim)', fontSize: '0.66rem', marginTop: '0.14rem' }}>
+                      {[e.symbol ? `asset ${e.symbol}` : null, e.strategy ? `${e.strategy} strategy` : null, e.riskCheckResult].filter(Boolean).join(' · ')}
+                    </span>
+                  )}
+                  {e.notice && (
+                    <span style={{ display: 'block', color: 'var(--text-dim)', fontSize: '0.65rem', lineHeight: 1.35, marginTop: '0.22rem' }}>
+                      {e.notice}
+                    </span>
+                  )}
                 </span>
                 <span style={{ color: 'var(--text-dim)', fontSize: '0.66rem', textAlign: 'right' }}>{fmtTime(e.at)}</span>
               </div>
             ))}
+            {(activity?.trades.length ?? 0) > 0 && (
+              <strong style={{ color: 'var(--text-dim)', fontSize: '0.68rem', fontWeight: 700, marginTop: '0.25rem' }}>Simulated fills</strong>
+            )}
             {activity!.trades.slice(0, 5).map((t) => (
               <div key={t.id} style={{ display: 'grid', gridTemplateColumns: '4.5rem 1fr auto', gap: '0.65rem', alignItems: 'start', padding: '0.45rem 0', borderTop: '1px solid var(--border)' }}>
-                <strong style={{ fontSize: '0.66rem', color: t.side === 'buy' ? 'var(--tier-low)' : 'var(--tier-high)' }}>PAPER {t.side.toUpperCase()}</strong>
+                <strong style={{ fontSize: '0.66rem', color: actionColor(t.action ?? actionFromSide(t.side)) }}>PAPER {t.action ?? t.side.toUpperCase()}</strong>
                 <span style={{ minWidth: 0 }}>
                   <strong style={{ display: 'block', fontSize: '0.78rem' }}>{t.symbol} · {fmtUsd(t.amountUsd, 0)}</strong>
-                  <span style={{ color: 'var(--text-dim)', fontSize: '0.7rem' }}>{t.strategy} strategy · est. cost {fmtUsd(t.estimatedCostUsd, 2)} · no real order placed</span>
+                  <span style={{ display: 'block', color: actionColor(t.action ?? actionFromSide(t.side)), fontSize: '0.7rem', lineHeight: 1.35, fontWeight: 700 }}>
+                    {actionSummary(t.action ?? actionFromSide(t.side), t.reasonCode)}
+                  </span>
+                  <span style={{ display: 'block', color: 'var(--text-muted)', fontSize: '0.7rem', lineHeight: 1.35 }}>
+                    {t.explanation || t.reason || 'Rebalance intent'}
+                  </span>
+                  <span style={{ color: 'var(--text-dim)', fontSize: '0.68rem' }}>
+                    {t.strategy} strategy · {t.riskCheckResult ?? 'risk result unavailable'} · est. cost {fmtUsd(t.estimatedCostUsd, 2)} · no real order placed
+                  </span>
+                  <span style={{ display: 'block', color: 'var(--text-dim)', fontSize: '0.65rem', lineHeight: 1.35, marginTop: '0.22rem' }}>
+                    {t.notice || actionNotice(t.action ?? actionFromSide(t.side))}
+                  </span>
                 </span>
                 <span style={{ color: 'var(--text-dim)', fontSize: '0.66rem', textAlign: 'right' }}>{fmtTime(t.at)}</span>
               </div>

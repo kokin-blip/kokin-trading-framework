@@ -95,8 +95,8 @@ describe('simulateRebalance', () => {
     const genId = () => `t${++n}`;
     const holdings = [holding('BTC', 9, 1000), holding('ETH', 1, 1000)];
     const intents = [
-      { asset: asset('BTC'), side: 'sell' as const, amountUsd: 4000, origin: 'rebalance' as const, urgency: 'passive' as const },
-      { asset: asset('ETH'), side: 'buy' as const, amountUsd: 4000, origin: 'rebalance' as const, urgency: 'passive' as const },
+      { asset: asset('BTC'), side: 'sell' as const, amountUsd: 4000, origin: 'rebalance' as const, urgency: 'passive' as const, reason: 'overweight +40.0pp vs 50% target' },
+      { asset: asset('ETH'), side: 'buy' as const, amountUsd: 4000, origin: 'rebalance' as const, urgency: 'passive' as const, reason: 'underweight -40.0pp vs 50% target' },
     ];
     const res = simulateRebalance(holdings, intents, NOW, genId);
 
@@ -106,6 +106,10 @@ describe('simulateRebalance', () => {
     expect(res.costEstimate.totalCostUsd).toBeCloseTo(68, 6);
     expect(res.skippedTrades).toEqual([]);
     expect(res.warnings).toEqual([]);
+    expect(res.trades.map((t) => t.reason)).toEqual([
+      'overweight +40.0pp vs 50% target',
+      'underweight -40.0pp vs 50% target',
+    ]);
     const btc = res.positions.find((p) => p.assetId === 'BTC')!;
     const eth = res.positions.find((p) => p.assetId === 'ETH')!;
     expect(btc.quantity).toBeCloseTo(5, 6); // 9 - 4000/1000

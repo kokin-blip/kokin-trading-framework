@@ -12,6 +12,16 @@ const KIND_COLOR: Record<AlertKind, string> = {
 
 const PANEL_WIDTH = 340;
 
+function sameAlertsView(a: AlertsView | null, b: AlertsView): boolean {
+  return (
+    a?.unread === b.unread &&
+    a.notificationsSupported === b.notificationsSupported &&
+    a.alerts.length === b.alerts.length &&
+    a.alerts[0]?.id === b.alerts[0]?.id &&
+    JSON.stringify(a.config) === JSON.stringify(b.config)
+  );
+}
+
 function timeAgo(ms: number): string {
   const s = Math.max(0, Math.floor((Date.now() - ms) / 1000));
   if (s < 60) return 'just now';
@@ -87,7 +97,7 @@ export function AlertsBell() {
     let alive = true;
     const load = () =>
       void window.kokintrader.getAlerts().then((v) => {
-        if (alive) setView(v);
+        if (alive) setView((prev) => (sameAlertsView(prev, v) ? prev : v));
       });
     load();
     const t = setInterval(load, 20_000);

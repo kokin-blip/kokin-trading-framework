@@ -35,6 +35,7 @@ describe('schema migrations', () => {
       'disposals',
       'allocation_targets',
       'portfolio_snapshots',
+      'user_disclaimer_acceptances',
     ]) {
       expect(tables.has(kept), `${kept} should exist`).toBe(true);
     }

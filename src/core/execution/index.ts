@@ -29,6 +29,16 @@ export {
   type MomentumTargetResult,
 } from './momentum';
 export {
+  annotateCandidateBuyIntent,
+  buildBuyCandidateOverlay,
+  scoreBuyCandidate,
+  DEFAULT_BUY_CANDIDATE_CONFIG,
+  type BuyCandidateConfig,
+  type BuyCandidateMarket,
+  type BuyCandidateOverlay,
+  type BuyCandidateScore,
+} from './buy-candidates';
+export {
   simulateRebalance,
   type PaperTrade,
   type PaperPosition,
@@ -70,3 +80,12 @@ export {
   type PaperBacktestPoint,
   type PaperBacktestOpts,
 } from './paper-wallet';
+export {
+  ALGORITHM_ACTION_NOTICES,
+  ACTION_REASON_TEXT,
+  actionNotice,
+  reasonCodeForSkippedTrade,
+  reasonCodeForTrade,
+  reasonLabel,
+  type AlgorithmAction,
+} from './action-notices';

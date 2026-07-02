@@ -72,6 +72,7 @@ export function planAutoRebalance(
     side: t.side,
     amountUsd: t.amountUsd,
     origin: 'rebalance',
+    reason: t.reason,
     urgency: 'passive',
   }));
 }

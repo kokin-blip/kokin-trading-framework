@@ -34,6 +34,7 @@ import type {
 } from '../core/portfolio';
 import type {
   AutoTradeMode,
+  AlgorithmAction,
   PaperResult,
   PaperTrade,
   PaperPosition,
@@ -89,6 +90,7 @@ export type {
 };
 
 export type { TiltDetail, StrategyBacktestResult, StrategyMetrics, StrategyCostSummary, TrackResult, EquityPoint, TiltConfig };
+export type { AlgorithmAction };
 
 /** Named risk-appetite presets for the signal strategy. */
 export type TiltPreset = 'cautious' | 'balanced' | 'bold';
@@ -185,6 +187,9 @@ export interface PaperMonitorView {
   source: 'manual' | 'portfolio';
   currentValueUsd: number;
   returnPct: number | null;
+  holdValueUsd: number | null;
+  holdReturnPct: number | null;
+  algoVsHoldPct: number | null;
   asOf: number;
 }
 
@@ -195,9 +200,15 @@ export interface PaperTradeJournalEntry {
   assetId: string;
   symbol: string;
   side: 'buy' | 'sell';
+  action: AlgorithmAction;
+  reasonCode: string;
   amountUsd: number;
   quantity: number;
+  reason: string | null;
+  explanation: string;
+  notice: string;
   estimatedCostUsd: number;
+  riskCheckResult: string | null;
   realTrade: false;
   note: string;
 }
@@ -207,14 +218,24 @@ export interface PaperEquityPoint {
   totalUsd: number;
   baselineUsd: number | null;
   returnPct: number | null;
+  holdValueUsd: number | null;
+  holdReturnPct: number | null;
 }
 
 export interface PaperActivityEvent {
   id: string;
   at: number;
-  kind: 'paper_trade' | 'paper_guardrail' | 'paper_profit';
+  kind: 'paper_trade' | 'paper_guardrail' | 'paper_profit' | 'paper_run';
   title: string;
   body: string;
+  action?: AlgorithmAction;
+  reasonCode?: string;
+  explanation?: string;
+  assetId?: string;
+  symbol?: string;
+  strategy?: AutoStrategy;
+  riskCheckResult?: string | null;
+  notice?: string;
   realTrade: false;
 }
 
@@ -226,8 +247,12 @@ export interface PaperActivityView {
     baselineUsd: number | null;
     currentValueUsd: number;
     returnPct: number | null;
+    holdValueUsd: number | null;
+    holdReturnPct: number | null;
+    algoVsHoldPct: number | null;
     maxDrawdownPct: number | null;
     tradeCount: number;
+    estimatedCostUsd: number;
     lastEventAt: number | null;
   };
   asOf: number;
@@ -296,6 +321,8 @@ export interface AdvisorAskInput {
   history: AdvisorTurn[];
   /** Optional user name to personalize AI answers (never persisted server-side). */
   userName?: string;
+  /** Preferred answer language; the advisor may still follow the user's current message. */
+  language?: 'en' | 'es';
 }
 
 /** Fields to add a read-only on-chain wallet to track. */
@@ -556,6 +583,8 @@ export const IPC = {
   PAPER_WALLET_SEED_PORTFOLIO: 'kokintrader:paper:seed-portfolio',
   PAPER_MONITOR_GET: 'kokintrader:paper:monitor:get',
   PAPER_MONITOR_SET: 'kokintrader:paper:monitor:set',
+  PAPER_RUN_START: 'kokintrader:paper:run:start',
+  PAPER_RUN_END: 'kokintrader:paper:run:end',
   PAPER_ACTIVITY_GET: 'kokintrader:paper:activity:get',
   PAPER_ACTIVITY_CLEAR: 'kokintrader:paper:activity:clear',
   PAPER_WALLET_BACKTEST: 'kokintrader:paper:backtest',
@@ -667,6 +696,10 @@ export interface PumpDeckAPI {
   getPaperMonitor(): Promise<PaperMonitorView>;
   /** Enable/disable paper-wallet notifications. */
   setPaperMonitor(enabled: boolean): Promise<PaperMonitorView>;
+  /** Start a fresh forward paper run from the paper wallet, or imported holdings when empty. */
+  startPaperRun(): Promise<PaperActivityView>;
+  /** End the active forward paper run without touching the paper wallet. */
+  endPaperRun(): Promise<PaperActivityView>;
   /** Paper-only trade journal, equity snapshots, and recent simulated events. */
   getPaperActivity(): Promise<PaperActivityView>;
   /** Clear paper-only journal/activity history; does not touch the paper wallet. */
