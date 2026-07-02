@@ -8,7 +8,7 @@
  */
 
 /** What an alert is about. */
-export type AlertKind = 'allocation_drift' | 'regime_change' | 'big_move';
+export type AlertKind = 'allocation_drift' | 'regime_change' | 'big_move' | 'paper_trade' | 'paper_profit';
 
 /** How loud an alert is. `warn` = needs attention; `info` = FYI. */
 export type AlertSeverity = 'info' | 'warn';
@@ -34,6 +34,8 @@ export interface AlertRulesConfig {
   bigMoveEnabled: boolean;
   /** Absolute 24h percent move on a held coin that fires a big-move alert. */
   bigMovePct: number;
+  /** Paper-wallet / paper-auto-trade simulation notifications. */
+  paperEnabled: boolean;
 }
 
 export const DEFAULT_ALERT_RULES: AlertRulesConfig = {
@@ -41,6 +43,7 @@ export const DEFAULT_ALERT_RULES: AlertRulesConfig = {
   regimeEnabled: true,
   bigMoveEnabled: true,
   bigMovePct: 10,
+  paperEnabled: true,
 };
 
 /** Current-state inputs the rules read (all derived from existing app views). */

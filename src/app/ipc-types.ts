@@ -177,6 +177,17 @@ export interface PaperWalletView {
   asOf: number;
 }
 
+/** Paper-wallet monitor state for live simulated notifications. */
+export interface PaperMonitorView {
+  enabled: boolean;
+  baselineUsd: number | null;
+  baselineAt: number | null;
+  source: 'manual' | 'portfolio';
+  currentValueUsd: number;
+  returnPct: number | null;
+  asOf: number;
+}
+
 /** Add/update a pretend-wallet position; `quantity <= 0` removes it. */
 export interface PaperPositionInput {
   asset: AssetRef;
@@ -497,6 +508,9 @@ export const IPC = {
   PAPER_WALLET_GET: 'kokintrader:paper:get',
   PAPER_WALLET_SET: 'kokintrader:paper:set',
   PAPER_WALLET_CLEAR: 'kokintrader:paper:clear',
+  PAPER_WALLET_SEED_PORTFOLIO: 'kokintrader:paper:seed-portfolio',
+  PAPER_MONITOR_GET: 'kokintrader:paper:monitor:get',
+  PAPER_MONITOR_SET: 'kokintrader:paper:monitor:set',
   PAPER_WALLET_BACKTEST: 'kokintrader:paper:backtest',
   WALLET_LIST: 'kokintrader:wallet:list',
   WALLET_ADD: 'kokintrader:wallet:add',
@@ -600,6 +614,12 @@ export interface PumpDeckAPI {
   setPaperPosition(input: PaperPositionInput): Promise<PaperWalletView>;
   /** Empty the pretend wallet; returns the (empty) view. */
   clearPaperWallet(): Promise<PaperWalletView>;
+  /** Copy current real/imported holdings into the pretend wallet and start monitoring. */
+  seedPaperWalletFromPortfolio(): Promise<PaperWalletView>;
+  /** Current paper-wallet monitor state. */
+  getPaperMonitor(): Promise<PaperMonitorView>;
+  /** Enable/disable paper-wallet notifications. */
+  setPaperMonitor(enabled: boolean): Promise<PaperMonitorView>;
   /** Backtest the pretend wallet (rebalanced vs hold) over real history; null if too little. */
   runPaperBacktest(input: PaperBacktestInput): Promise<PaperBacktest | null>;
   /** The tracked read-only on-chain wallets. */

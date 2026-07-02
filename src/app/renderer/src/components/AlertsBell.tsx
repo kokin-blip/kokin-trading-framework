@@ -6,6 +6,8 @@ const KIND_COLOR: Record<AlertKind, string> = {
   allocation_drift: '#fbbf24',
   regime_change: '#60a5fa',
   big_move: 'var(--accent)',
+  paper_trade: 'var(--tier-medium)',
+  paper_profit: 'var(--tier-low)',
 };
 
 const PANEL_WIDTH = 340;
@@ -268,6 +270,7 @@ export function AlertsBell() {
                 <Toggle on={cfg.driftEnabled} label="Allocation drift past my band" onClick={() => setRule({ driftEnabled: !cfg.driftEnabled })} />
                 <Toggle on={cfg.regimeEnabled} label="A major changing its long-term regime" onClick={() => setRule({ regimeEnabled: !cfg.regimeEnabled })} />
                 <Toggle on={cfg.bigMoveEnabled} label={`Held coin moves ≥ ${cfg.bigMovePct}% in 24h`} onClick={() => setRule({ bigMoveEnabled: !cfg.bigMoveEnabled })} />
+                <Toggle on={cfg.paperEnabled} label="Paper wallet profit and simulated trades" onClick={() => setRule({ paperEnabled: !cfg.paperEnabled })} />
               </div>
             )}
           </div>,

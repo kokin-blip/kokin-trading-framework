@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback, type CSSProperties } from 'react';
-import type { PaperWalletView, AssetRef, PaperBacktest } from '../../../ipc-types';
+import type { PaperWalletView, PaperMonitorView, AssetRef, PaperBacktest } from '../../../ipc-types';
 import { InfoHint } from './InfoHint';
 import { PaperAutoCard } from './PaperAutoCard';
 import { StrategyBacktestCard } from './StrategyBacktestCard';
@@ -123,6 +123,7 @@ const CADENCE_OPTS: { label: string; days: number }[] = [
 
 export function PaperWalletPanel() {
   const [wallet, setWallet] = useState<PaperWalletView | null>(null);
+  const [monitor, setMonitor] = useState<PaperMonitorView | null>(null);
   const [days, setDays] = useState(90);
   const [cadence, setCadence] = useState(7);
   const [useTargets, setUseTargets] = useState(false);
@@ -132,6 +133,7 @@ export function PaperWalletPanel() {
 
   const load = useCallback(() => {
     void window.kokintrader.getPaperWallet().then(setWallet);
+    void window.kokintrader.getPaperMonitor().then(setMonitor);
   }, []);
   useEffect(() => {
     load();
@@ -145,13 +147,26 @@ export function PaperWalletPanel() {
     if (!pos) return;
     const v = await window.kokintrader.setPaperPosition({ asset: pos.asset, quantity: 0 });
     setWallet(v);
+    setMonitor(await window.kokintrader.getPaperMonitor());
     setBt(null);
     void symbol;
   }
 
   async function clearAll() {
     setWallet(await window.kokintrader.clearPaperWallet());
+    setMonitor(await window.kokintrader.getPaperMonitor());
     setBt(null);
+  }
+
+  async function seedFromPortfolio() {
+    const v = await window.kokintrader.seedPaperWalletFromPortfolio();
+    setWallet(v);
+    setMonitor(await window.kokintrader.getPaperMonitor());
+    setBt(null);
+  }
+
+  async function toggleMonitor() {
+    setMonitor(await window.kokintrader.setPaperMonitor(!(monitor?.enabled ?? false)));
   }
 
   async function run() {
@@ -169,7 +184,7 @@ export function PaperWalletPanel() {
 
   const hasPositions = (wallet?.positions.length ?? 0) > 0;
   const chip: CSSProperties = { padding: '0.3rem 0.6rem', borderRadius: '0.5rem', border: '1px solid var(--border)', background: 'var(--surface-2)', color: 'var(--text-muted)', cursor: 'pointer', fontSize: '0.74rem' };
-  const chipOn: CSSProperties = { ...chip, borderColor: 'var(--accent)', color: 'var(--accent)' };
+  const chipOn: CSSProperties = { ...chip, border: '1px solid var(--accent)', color: 'var(--accent)' };
 
   return (
     <div style={{ maxWidth: 1100, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
@@ -185,7 +200,32 @@ export function PaperWalletPanel() {
         </p>
       </div>
 
-      <AddCoin onAdded={(v) => { setWallet(v); setBt(null); }} />
+      <AddCoin onAdded={(v) => { setWallet(v); void window.kokintrader.getPaperMonitor().then(setMonitor); setBt(null); }} />
+
+      <div className="glass-card" style={{ padding: '1rem 1.25rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
+        <div style={{ minWidth: 240, flex: '1 1 360px' }}>
+          <span className="eyebrow">Paper from real holdings</span>
+          <p style={{ margin: '0.35rem 0 0', fontSize: '0.78rem', color: 'var(--text-muted)', lineHeight: 1.45 }}>
+            Copy the current portfolio into paper mode as a snapshot. It includes Coinbase-imported lots when synced, but it never sends orders.
+          </p>
+          {monitor && (
+            <p style={{ margin: '0.35rem 0 0', fontSize: '0.72rem', color: 'var(--text-dim)' }}>
+              Monitor {monitor.enabled ? 'on' : 'off'}
+              {monitor.baselineUsd !== null
+                ? ` · baseline ${fmtUsd(monitor.baselineUsd, 0)} · ${monitor.returnPct !== null ? fmtPct(monitor.returnPct) : '+0.0%'}`
+                : ' · no baseline yet'}
+            </p>
+          )}
+        </div>
+        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
+          <button className="btn-ghost" onClick={() => void seedFromPortfolio()}>
+            Copy current portfolio
+          </button>
+          <button className={monitor?.enabled ? 'btn-primary' : 'btn-ghost'} onClick={() => void toggleMonitor()}>
+            {monitor?.enabled ? 'Paper notifications on' : 'Enable paper notifications'}
+          </button>
+        </div>
+      </div>
 
       {/* Holdings */}
       <div className="glass-card" style={{ padding: '1rem 1.25rem' }}>

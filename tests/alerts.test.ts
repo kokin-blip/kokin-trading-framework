@@ -116,6 +116,8 @@ describe('applyCooldown', () => {
     allocation_drift: 1000,
     regime_change: 1000,
     big_move: 1000,
+    paper_trade: 1000,
+    paper_profit: 1000,
   };
   const a = (key: string, kind: AlertKind, at: number): Alert => ({
     key,

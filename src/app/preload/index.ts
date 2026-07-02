@@ -122,6 +122,19 @@ const api: PumpDeckAPI = {
   clearPaperWallet: () =>
     ipcRenderer.invoke(IPC.PAPER_WALLET_CLEAR) as ReturnType<PumpDeckAPI['clearPaperWallet']>,
 
+  seedPaperWalletFromPortfolio: () =>
+    ipcRenderer.invoke(IPC.PAPER_WALLET_SEED_PORTFOLIO) as ReturnType<
+      PumpDeckAPI['seedPaperWalletFromPortfolio']
+    >,
+
+  getPaperMonitor: () =>
+    ipcRenderer.invoke(IPC.PAPER_MONITOR_GET) as ReturnType<PumpDeckAPI['getPaperMonitor']>,
+
+  setPaperMonitor: (enabled) =>
+    ipcRenderer.invoke(IPC.PAPER_MONITOR_SET, enabled) as ReturnType<
+      PumpDeckAPI['setPaperMonitor']
+    >,
+
   runPaperBacktest: (input) =>
     ipcRenderer.invoke(IPC.PAPER_WALLET_BACKTEST, input) as ReturnType<
       PumpDeckAPI['runPaperBacktest']
