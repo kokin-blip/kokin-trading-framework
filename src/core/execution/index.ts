@@ -39,6 +39,14 @@ export {
   type BuyCandidateScore,
 } from './buy-candidates';
 export {
+  buyCandidateConfigForPortfolioSizing,
+  guardrailsForPortfolioSizing,
+  resolvePortfolioSizingPolicy,
+  type PortfolioSizingInput,
+  type PortfolioSizingPolicy,
+  type PortfolioSizeTier,
+} from './portfolio-sizing';
+export {
   simulateRebalance,
   type PaperTrade,
   type PaperPosition,

@@ -213,6 +213,10 @@ model (5.2) is the piece to get right.
   market-cap/rank, and volatility filters; qualifying candidates get a small target
   sleeve funded by scaling existing targets, so simulated buys rotate the paper wallet
   instead of injecting fake cash. Passive strategy remains plain rebalance-only.
+  Paper auto-trade sizing is portfolio-aware: micro wallets avoid candidate churn,
+  small/medium/large wallets get progressively larger candidate sleeves and trade
+  counts, and drawdown throttles risk before blocking the loop at the hard loss
+  limit. These controls feed the same existing guardrails and remain paper-only.
   **AC:** with live data flowing, the bot opens and closes paper positions per its signals
   and the `SimAccount` reflects realistic P&L; no real funds are ever touched.
 - **5.5 Backtest replay.** ✅ `runBacktest(ticks, opts)` (`src/core/execution/backtest.ts`)

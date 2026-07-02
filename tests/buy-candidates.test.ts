@@ -83,6 +83,34 @@ describe('buildBuyCandidateOverlay', () => {
     expect(overlay.candidateHoldings[0]!.asset.id).toBe('LINK');
     expect(overlay.candidateHoldings[0]!.quantity).toBe(0);
   });
+
+  it('caps each candidate target by the sizing policy', () => {
+    const policy: AllocationPolicy = {
+      targets: [
+        { assetId: 'BTC', weight: 0.6 },
+        { assetId: 'ETH', weight: 0.4 },
+      ],
+      rebalanceBandPct: 5,
+    };
+    const overlay = buildBuyCandidateOverlay(policy, [holding('BTC', 1, 1000)], [candidate()], {
+      minScore: 70,
+      minVolume24hUsd: 2_000_000,
+      minMarketCapUsd: 50_000_000,
+      maxRank: 250,
+      minHistoryDays: 35,
+      maxRsi: 74,
+      maxDailyMovePct: 20,
+      maxVolatilityPct: 160,
+      sleevePct: 0.1,
+      maxCandidates: 1,
+      maxCandidateWeightPct: 0.04,
+    });
+
+    expect(overlay.selected[0]!.targetWeight).toBeCloseTo(0.04, 6);
+    expect(overlay.targets.find((t) => t.assetId === 'LINK')!.weight).toBeCloseTo(0.04, 6);
+    expect(overlay.targets.find((t) => t.assetId === 'BTC')!.weight).toBeCloseTo(0.576, 6);
+    expect(overlay.targets.find((t) => t.assetId === 'ETH')!.weight).toBeCloseTo(0.384, 6);
+  });
 });
 
 describe('simulateRebalance candidate buys', () => {

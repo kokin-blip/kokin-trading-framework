@@ -23,6 +23,8 @@ export interface AutoTradeGuardrails {
   maxTradeCostPct: number;
   /** Keep only the largest N moves in one automation cycle. */
   maxTrades: number;
+  /** Optional hard block reason, e.g. drawdown limit. */
+  blockReason?: string;
 }
 
 export interface SkippedAutoTrade {
@@ -103,6 +105,19 @@ export function applyAutoTradeGuardrails(
   const warnings: string[] = [];
   const skippedTrades: SkippedAutoTrade[] = [];
   const kept: ExecutionIntent[] = [];
+  const value = portfolioValue(holdings);
+
+  if (guardrails.blockReason) {
+    return {
+      intents: [],
+      skippedTrades: intents.map((intent) => skip(intent, guardrails.blockReason!)),
+      warnings: [`Auto-trade stood down: ${guardrails.blockReason}.`],
+      turnoverUsd: 0,
+      portfolioValueUsd: value,
+      costEstimate: estimatePlanCosts([]),
+    };
+  }
+
   const costs = estimatePlanCosts(intents);
 
   for (const intent of intents) {
@@ -124,7 +139,6 @@ export function applyAutoTradeGuardrails(
     skippedTrades.push(skip(extra, `above ${guardrails.maxTrades} trades per run`));
   }
 
-  const value = portfolioValue(holdings);
   const guardedCosts = estimatePlanCosts(sized);
   if (value > 0 && guardedCosts.turnoverUsd > value * guardrails.maxTurnoverPct) {
     warnings.push(

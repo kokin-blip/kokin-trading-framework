@@ -32,6 +32,9 @@ import {
   tiltTargets,
   buildBuyCandidateOverlay,
   annotateCandidateBuyIntent,
+  buyCandidateConfigForPortfolioSizing,
+  guardrailsForPortfolioSizing,
+  resolvePortfolioSizingPolicy,
   resolveTiltConfig,
   TILT_PRESETS,
   backtestStrategies,
@@ -46,6 +49,7 @@ import {
   type PaperWalletPosition,
   type BuyCandidateMarket,
   type BuyCandidateOverlay,
+  type PortfolioSizingPolicy,
 } from '../../core/execution';
 import {
   holdingsFromLots,
@@ -1024,10 +1028,35 @@ async function candidateOverlayForStrategy(
   strategy: AutoStrategy,
   holdings: Holding[],
   policy: AllocationPolicy,
+  sizing?: PortfolioSizingPolicy,
 ): Promise<BuyCandidateOverlay | null> {
   if (strategy !== 'signal' || holdings.length === 0 || policy.targets.length === 0) return null;
   const markets = await buyCandidateMarkets(holdings);
-  return buildBuyCandidateOverlay(policy, holdings, markets);
+  return buildBuyCandidateOverlay(
+    policy,
+    holdings,
+    markets,
+    sizing ? buyCandidateConfigForPortfolioSizing(sizing) : undefined,
+  );
+}
+
+function portfolioValueUsdFromHoldings(holdings: Holding[]): number {
+  return holdings.reduce((sum, h) => sum + Math.max(0, h.valueUsd ?? 0), 0);
+}
+
+function paperSizingPolicy(holdings: Holding[]): PortfolioSizingPolicy {
+  const valueUsd = portfolioValueUsdFromHoldings(holdings);
+  const monitor = readPaperMonitor();
+  const activity = readPaperActivity();
+  const baselineReturnPct =
+    monitor.baselineUsd !== null && monitor.baselineUsd > 0 && valueUsd > 0
+      ? (valueUsd / monitor.baselineUsd - 1) * 100
+      : 0;
+  const maxDrawdownPct = paperMaxDrawdownPct(activity.equity) ?? 0;
+  return resolvePortfolioSizingPolicy({
+    portfolioValueUsd: valueUsd,
+    drawdownPct: Math.min(0, baselineReturnPct, maxDrawdownPct),
+  });
 }
 
 /** One paper auto-rebalance simulation against current holdings; null when inert. */
@@ -1036,15 +1065,16 @@ async function runAutoTrade(): Promise<PaperResult | null> {
   if (!canExecute(mode, killed)) return null;
   const holdings = await pricedHoldings();
   let policy = policyForStrategy(strategy, holdings);
+  const sizing = resolvePortfolioSizingPolicy({ portfolioValueUsd: portfolioValueUsdFromHoldings(holdings) });
   const now = Date.now();
-  const overlay = await candidateOverlayForStrategy(strategy, holdings, policy);
+  const overlay = await candidateOverlayForStrategy(strategy, holdings, policy, sizing);
   const planningHoldings = overlay ? [...holdings, ...overlay.candidateHoldings] : holdings;
   if (overlay) policy = { ...policy, targets: overlay.targets };
   const candidatesById = new Map((overlay?.selected ?? []).map((c) => [c.asset.id, c]));
   const intents = planAutoRebalance(planningHoldings, policy, now).map((intent) =>
     annotateCandidateBuyIntent(intent, candidatesById.get(intent.asset.id)),
   );
-  const guarded = applyAutoTradeGuardrails(intents, planningHoldings);
+  const guarded = applyAutoTradeGuardrails(intents, planningHoldings, guardrailsForPortfolioSizing(sizing));
   return simulateRebalance(planningHoldings, guarded.intents, now, () => randomUUID(), {
     skippedTrades: guarded.skippedTrades,
     warnings: guarded.warnings,
@@ -1077,14 +1107,15 @@ async function getStrategyComparison(): Promise<StrategyComparison> {
   let signalPolicy: AllocationPolicy = tilt
     ? { targets: tilt.targets, rebalanceBandPct: base.rebalanceBandPct }
     : base;
-  const candidateOverlay = await candidateOverlayForStrategy('signal', holdings, signalPolicy);
+  const sizing = resolvePortfolioSizingPolicy({ portfolioValueUsd: portfolioValueUsdFromHoldings(holdings) });
+  const candidateOverlay = await candidateOverlayForStrategy('signal', holdings, signalPolicy, sizing);
   const signalHoldings = candidateOverlay ? [...holdings, ...candidateOverlay.candidateHoldings] : holdings;
   if (candidateOverlay) signalPolicy = { ...signalPolicy, targets: candidateOverlay.targets };
   const candidatesById = new Map((candidateOverlay?.selected ?? []).map((c) => [c.asset.id, c]));
   const signalIntents = planAutoRebalance(signalHoldings, signalPolicy, now).map((intent) =>
     annotateCandidateBuyIntent(intent, candidatesById.get(intent.asset.id)),
   );
-  const signalPlan = applyAutoTradeGuardrails(signalIntents, signalHoldings);
+  const signalPlan = applyAutoTradeGuardrails(signalIntents, signalHoldings, guardrailsForPortfolioSizing(sizing));
   const signal = simulateRebalance(
     signalHoldings,
     signalPlan.intents,
@@ -1653,14 +1684,15 @@ async function runPaperAutoTrade(now: number): Promise<PaperResult | null> {
   if (stored.length === 0) return null;
   const holdings = await paperHoldingsFromStoredPositions(stored);
   let policy = policyForStrategy(strategy, holdings);
-  const overlay = await candidateOverlayForStrategy(strategy, holdings, policy);
+  const sizing = paperSizingPolicy(holdings);
+  const overlay = await candidateOverlayForStrategy(strategy, holdings, policy, sizing);
   const planningHoldings = overlay ? [...holdings, ...overlay.candidateHoldings] : holdings;
   if (overlay) policy = { ...policy, targets: overlay.targets };
   const candidatesById = new Map((overlay?.selected ?? []).map((c) => [c.asset.id, c]));
   const intents = planAutoRebalance(planningHoldings, policy, now).map((intent) =>
     annotateCandidateBuyIntent(intent, candidatesById.get(intent.asset.id)),
   );
-  const guarded = applyAutoTradeGuardrails(intents, planningHoldings);
+  const guarded = applyAutoTradeGuardrails(intents, planningHoldings, guardrailsForPortfolioSizing(sizing));
   return simulateRebalance(planningHoldings, guarded.intents, now, () => randomUUID(), {
     skippedTrades: guarded.skippedTrades,
     warnings: guarded.warnings,

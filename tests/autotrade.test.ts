@@ -87,6 +87,25 @@ describe('applyAutoTradeGuardrails', () => {
     expect(guarded.skippedTrades[0]!.reason).toContain('turnover exceeds');
     expect(guarded.warnings[0]).toContain('stood down');
   });
+
+  it('stands down completely when portfolio sizing trips a hard block', () => {
+    const intents = [
+      { asset: asset('BTC'), side: 'buy' as const, amountUsd: 100, origin: 'rebalance' as const, urgency: 'passive' as const },
+      { asset: asset('ETH'), side: 'sell' as const, amountUsd: 100, origin: 'rebalance' as const, urgency: 'passive' as const },
+    ];
+    const guarded = applyAutoTradeGuardrails(intents, [holding('BTC', 1, 1000), holding('ETH', 1, 1000)], {
+      minTradeUsd: 25,
+      maxTurnoverPct: 0,
+      maxTradeCostPct: 2,
+      maxTrades: 0,
+      blockReason: 'daily loss limit reached',
+    });
+
+    expect(guarded.intents).toEqual([]);
+    expect(guarded.skippedTrades).toHaveLength(2);
+    expect(guarded.skippedTrades[0]!.reason).toBe('daily loss limit reached');
+    expect(guarded.warnings[0]).toContain('daily loss limit reached');
+  });
 });
 
 describe('simulateRebalance', () => {

@@ -34,6 +34,7 @@ export interface BuyCandidateConfig {
   maxVolatilityPct: number;
   sleevePct: number;
   maxCandidates: number;
+  maxCandidateWeightPct: number;
 }
 
 export interface BuyCandidateScore {
@@ -80,6 +81,7 @@ export const DEFAULT_BUY_CANDIDATE_CONFIG: BuyCandidateConfig = {
   maxVolatilityPct: 160,
   sleevePct: 0.08,
   maxCandidates: 2,
+  maxCandidateWeightPct: 0.08,
 };
 
 const STABLE_OR_WRAPPED = new Set([
@@ -246,13 +248,13 @@ export function buildBuyCandidateOverlay(
   }
 
   const sleeve = clamp(config.sleevePct, 0, 0.25);
-  const existingScale = 1 - sleeve;
-  const candidateWeight = sleeve / selected.length;
+  const candidateWeight = Math.min(sleeve / selected.length, clamp(config.maxCandidateWeightPct, 0, 0.25));
+  const selectedSleeve = candidateWeight * selected.length;
   const candidateIds = new Set(selected.map((c) => c.asset.id));
   const targets = [
     ...policy.targets
       .filter((t) => !candidateIds.has(t.assetId))
-      .map((t) => ({ assetId: t.assetId, weight: t.weight * existingScale })),
+      .map((t) => ({ assetId: t.assetId, weight: t.weight * (1 - selectedSleeve) })),
     ...selected.map((c) => ({ assetId: c.asset.id, weight: candidateWeight })),
   ];
 
