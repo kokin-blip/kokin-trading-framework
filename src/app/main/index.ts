@@ -1,5 +1,5 @@
 import 'dotenv/config'; // load .env (e.g. GEMINI_API_KEY) in dev; no-op when absent
-import { app, BrowserWindow, dialog, ipcMain, Notification, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Notification, powerSaveBlocker, shell } from 'electron';
 import { join } from 'path';
 import { writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -1934,9 +1934,24 @@ const ALERT_COOLDOWN_MS: Record<AlertKind, number> = {
 };
 
 let alertTimer: ReturnType<typeof setInterval> | null = null;
+let backgroundMonitorBlockerId: number | null = null;
 
 function formatUsd(n: number): string {
   return `$${Math.abs(n).toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
+}
+
+function startBackgroundMonitorBlocker(): void {
+  if (backgroundMonitorBlockerId !== null && powerSaveBlocker.isStarted(backgroundMonitorBlockerId)) return;
+  // Keep alert/paper-monitor timers eligible to run while allowing the display to sleep.
+  // Do not use `prevent-display-sleep`; screen sleep should still work to avoid burn-in.
+  backgroundMonitorBlockerId = powerSaveBlocker.start('prevent-app-suspension');
+}
+
+function stopBackgroundMonitorBlocker(): void {
+  if (backgroundMonitorBlockerId !== null && powerSaveBlocker.isStarted(backgroundMonitorBlockerId)) {
+    powerSaveBlocker.stop(backgroundMonitorBlockerId);
+  }
+  backgroundMonitorBlockerId = null;
 }
 
 function readJsonSetting<T>(key: string, fallback: T): T {
@@ -2074,6 +2089,7 @@ async function alertsTick(): Promise<void> {
 
     // Fire native notifications (one per fresh alert; OS coalesces if many).
     if (Notification.isSupported()) {
+      shell.beep();
       for (const a of fresh) {
         new Notification({ title: a.title, body: a.body, silent: false }).show();
       }
@@ -2293,6 +2309,7 @@ if (debugPort) app.commandLine.appendSwitch('remote-debugging-port', debugPort);
 
 void app.whenReady().then(async () => {
   await initCore();
+  startBackgroundMonitorBlocker();
   registerIpc();
   createWindow();
 
@@ -2317,5 +2334,6 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', () => {
   if (alertTimer) clearInterval(alertTimer);
+  stopBackgroundMonitorBlocker();
   db?.close();
 });
