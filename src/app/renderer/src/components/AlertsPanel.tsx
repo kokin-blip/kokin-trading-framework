@@ -9,6 +9,7 @@ const KIND_COLOR: Record<AlertKind, string> = {
   price_target: '#f472b6',
   paper_trade: 'var(--tier-medium)',
   paper_profit: 'var(--tier-low)',
+  algo_alpha: '#a78bfa',
 };
 
 const KIND_LABEL: Record<AlertKind, string> = {
@@ -18,6 +19,7 @@ const KIND_LABEL: Record<AlertKind, string> = {
   price_target: 'Price target',
   paper_trade: 'Paper trade',
   paper_profit: 'Paper profit',
+  algo_alpha: 'Algo alpha',
 };
 
 function timeAgo(ms: number): string {
@@ -423,6 +425,7 @@ export function AlertsPanel() {
           <Toggle on={cfg.bigMoveEnabled} label={`Held coin moves ≥ ${cfg.bigMovePct}% in 24h`} onClick={() => setRule({ bigMoveEnabled: !cfg.bigMoveEnabled })} />
           <Toggle on={cfg.priceTargetEnabled} label="My per-coin price alerts" onClick={() => setRule({ priceTargetEnabled: !cfg.priceTargetEnabled })} />
           <Toggle on={cfg.paperEnabled} label="Paper wallet profit and simulated trades" onClick={() => setRule({ paperEnabled: !cfg.paperEnabled })} />
+          <Toggle on={cfg.algoAlphaEnabled} label={`Algorithm beats/lags buy-and-hold by ≥ ${cfg.algoAlphaPct}pp`} onClick={() => setRule({ algoAlphaEnabled: !cfg.algoAlphaEnabled })} />
 
           <div style={{ height: 1, background: 'var(--border)', margin: '0.2rem 0' }} />
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.6rem', flexWrap: 'wrap' }}>

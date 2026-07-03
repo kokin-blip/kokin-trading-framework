@@ -9,6 +9,7 @@ const KIND_COLOR: Record<AlertKind, string> = {
   price_target: '#f472b6',
   paper_trade: 'var(--tier-medium)',
   paper_profit: 'var(--tier-low)',
+  algo_alpha: '#a78bfa',
 };
 
 const PANEL_WIDTH = 340;

@@ -214,6 +214,7 @@ describe('applyCooldown', () => {
     price_target: 1000,
     paper_trade: 1000,
     paper_profit: 1000,
+    algo_alpha: 1000,
   };
   const a = (key: string, kind: AlertKind, at: number): Alert => ({
     key,

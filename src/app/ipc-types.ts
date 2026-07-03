@@ -199,6 +199,12 @@ export interface PaperMonitorView {
   holdValueUsd: number | null;
   holdReturnPct: number | null;
   algoVsHoldPct: number | null;
+  /** Profit attribution ($): total = market (natural, buy-and-hold) + algo (alpha). */
+  totalPnlUsd: number | null;
+  /** What just holding the starting bag would have made — natural market movement. */
+  marketPnlUsd: number | null;
+  /** What the algorithm's trades added or subtracted vs holding — alpha. */
+  algoPnlUsd: number | null;
   asOf: number;
 }
 

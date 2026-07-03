@@ -1633,6 +1633,13 @@ async function getPaperMonitor(): Promise<PaperMonitorView> {
       : null;
   const hold = await valueBaselineHold(state);
   const algoVsHoldPct = returnPct !== null && hold.returnPct !== null ? returnPct - hold.returnPct : null;
+  // Profit attribution ($): split total P&L into natural market movement (what
+  // buy-and-hold of the starting bag made) and algorithm alpha (what the trades
+  // added/subtracted vs holding). market + algo = total, exactly.
+  const active = state.baselineUsd !== null && state.baselineUsd > 0;
+  const totalPnlUsd = active ? wallet.totalUsd - state.baselineUsd! : null;
+  const marketPnlUsd = active && hold.valueUsd !== null ? hold.valueUsd - state.baselineUsd! : null;
+  const algoPnlUsd = active && hold.valueUsd !== null ? wallet.totalUsd - hold.valueUsd : null;
   return {
     enabled: state.enabled,
     baselineUsd: state.baselineUsd,
@@ -1643,6 +1650,9 @@ async function getPaperMonitor(): Promise<PaperMonitorView> {
     holdValueUsd: hold.valueUsd,
     holdReturnPct: hold.returnPct,
     algoVsHoldPct,
+    totalPnlUsd,
+    marketPnlUsd,
+    algoPnlUsd,
     asOf: wallet.asOf,
   };
 }
@@ -2633,6 +2643,7 @@ const ALERT_COOLDOWN_MS: Record<AlertKind, number> = {
   price_target: 60 * 60_000,
   paper_trade: 60 * 60_000,
   paper_profit: 6 * 60 * 60_000,
+  algo_alpha: 12 * 60 * 60_000,
 };
 
 let alertTimer: ReturnType<typeof setInterval> | null = null;
@@ -2744,6 +2755,30 @@ async function paperAlertCandidates(config: AlertRulesConfig, now: number): Prom
             body: `Paper wallet is up ${returnPct.toFixed(1)}% since the ${monitor.source === 'portfolio' ? 'portfolio snapshot' : 'paper baseline'} (${formatUsd(wallet.totalUsd)} now).`,
             at: now,
           });
+        }
+      }
+
+      // Profit attribution: is the algorithm actually beating (or lagging) just
+      // holding the starting bag? Fire when the alpha vs buy-and-hold crosses a band.
+      if (config.algoAlphaEnabled && monitor.baselineUsd !== null && monitor.baselineUsd > 0) {
+        const hold = await valueBaselineHold(monitor);
+        if (hold.returnPct !== null && hold.valueUsd !== null) {
+          const returnPct = (wallet.totalUsd / monitor.baselineUsd - 1) * 100;
+          const alpha = returnPct - hold.returnPct;
+          const step = Math.max(1, config.algoAlphaPct);
+          if (Math.abs(alpha) >= step) {
+            const bucket = Math.trunc(alpha / step) * step; // signed milestone → de-nag
+            const beating = alpha >= 0;
+            const algoUsd = wallet.totalUsd - hold.valueUsd;
+            alerts.push({
+              key: `paper:alpha:${bucket}`,
+              kind: 'algo_alpha',
+              severity: 'info',
+              title: `Algorithm ${beating ? 'beating' : 'lagging'} buy-and-hold by ${Math.abs(alpha).toFixed(1)}pp`,
+              body: `Your paper wallet is ${beating ? 'ahead of' : 'behind'} just holding the starting bag by ${Math.abs(alpha).toFixed(1)} points — the algorithm ${beating ? 'added' : 'cost'} about ${formatUsd(algoUsd)} vs hold. Paper only.`,
+              at: now,
+            });
+          }
         }
       }
     }
@@ -2961,6 +2996,9 @@ function setAlertRules(patch: Partial<AlertRulesConfig>): AlertsView {
     if (typeof patch?.paperEnabled === 'boolean') next.paperEnabled = patch.paperEnabled;
     if (typeof patch?.paperTradeEnabled === 'boolean') next.paperTradeEnabled = patch.paperTradeEnabled;
     if (typeof patch?.paperProfitEnabled === 'boolean') next.paperProfitEnabled = patch.paperProfitEnabled;
+    if (typeof patch?.algoAlphaEnabled === 'boolean') next.algoAlphaEnabled = patch.algoAlphaEnabled;
+    if (typeof patch?.algoAlphaPct === 'number' && patch.algoAlphaPct > 0)
+      next.algoAlphaPct = Math.min(50, patch.algoAlphaPct);
     if (typeof patch?.soundEnabled === 'boolean') next.soundEnabled = patch.soundEnabled;
     if (typeof patch?.quietHoursEnabled === 'boolean') next.quietHoursEnabled = patch.quietHoursEnabled;
     if (typeof patch?.paperProfitStepPct === 'number' && patch.paperProfitStepPct > 0)

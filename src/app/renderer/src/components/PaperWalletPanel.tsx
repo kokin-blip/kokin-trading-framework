@@ -17,6 +17,62 @@ function fmtQty(n: number): string {
 function fmtPct(n: number): string {
   return `${n >= 0 ? '+' : '−'}${Math.abs(n).toFixed(1)}%`;
 }
+function signedUsd(n: number | null): string {
+  if (n === null) return '—';
+  return `${n >= 0 ? '+' : '−'}$${Math.abs(n).toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
+}
+
+/**
+ * Profit attribution — splits the paper wallet's total P&L into what buy-and-hold
+ * of the starting bag would have made (natural market movement) vs what the
+ * algorithm's trades added or subtracted on top (alpha). market + algo = total.
+ */
+function ProfitAttribution({ monitor }: { monitor: PaperMonitorView | null }) {
+  if (
+    !monitor ||
+    monitor.totalPnlUsd === null ||
+    monitor.marketPnlUsd === null ||
+    monitor.algoPnlUsd === null
+  ) {
+    return null;
+  }
+  const { totalPnlUsd, marketPnlUsd, algoPnlUsd } = monitor;
+  const denom = Math.abs(marketPnlUsd) + Math.abs(algoPnlUsd);
+  const marketShare = denom > 0 ? (Math.abs(marketPnlUsd) / denom) * 100 : 50;
+  const algoShare = 100 - marketShare;
+  const algoPos = algoPnlUsd >= 0;
+  return (
+    <div className="glass-card" style={{ padding: '0.9rem 1.1rem', display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        <span className="eyebrow" style={{ margin: 0 }}>Where the profit came from<InfoHint id="profitAttribution" /></span>
+        <strong style={{ fontSize: '0.9rem', color: totalPnlUsd >= 0 ? 'var(--tier-low)' : 'var(--tier-high)' }}>
+          {signedUsd(totalPnlUsd)} total
+        </strong>
+      </div>
+      {/* split bar */}
+      <div style={{ display: 'flex', height: 12, borderRadius: 6, overflow: 'hidden', border: '1px solid var(--border)' }}>
+        <span style={{ width: `${marketShare}%`, background: '#38bdf8' }} title="Natural market movement" />
+        <span style={{ width: `${algoShare}%`, background: algoPos ? '#a78bfa' : 'var(--tier-high)' }} title="Algorithm alpha" />
+      </div>
+      <div style={{ display: 'flex', gap: '1.2rem', flexWrap: 'wrap', fontSize: '0.74rem' }}>
+        <span style={{ color: 'var(--text-muted)' }}>
+          <span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: 2, background: '#38bdf8', marginRight: 5 }} />
+          Market (buy &amp; hold): <strong style={{ color: 'var(--text)' }}>{signedUsd(marketPnlUsd)}</strong>
+        </span>
+        <span style={{ color: 'var(--text-muted)' }}>
+          <span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: 2, background: algoPos ? '#a78bfa' : 'var(--tier-high)', marginRight: 5 }} />
+          Algorithm ({algoPos ? 'alpha' : 'drag'}): <strong style={{ color: algoPos ? 'var(--tier-low)' : 'var(--tier-high)' }}>{signedUsd(algoPnlUsd)}</strong>
+        </span>
+      </div>
+      <p style={{ margin: 0, fontSize: '0.64rem', color: 'var(--text-dim)' }}>
+        {algoPos
+          ? 'The algorithm is adding value on top of just holding — paper only.'
+          : 'The algorithm is trailing a plain buy-and-hold of the starting bag — paper only.'}
+      </p>
+    </div>
+  );
+}
+
 function fmtTime(ms: number | null): string {
   if (ms === null) return '—';
   return new Date(ms).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
@@ -537,6 +593,8 @@ export function PaperWalletPanel() {
           <Stat label="Paper fills" value={`${activity?.summary.tradeCount ?? 0}`} sub="simulated only" pos />
           <Stat label="Est. costs" value={fmtUsd(activity?.summary.estimatedCostUsd ?? 0)} sub="fees + spread model" pos />
         </div>
+
+        <ProfitAttribution monitor={monitor} />
 
         <PaperEquityChart points={activity?.equity ?? []} />
         <PaperWinCalendar activity={activity} />

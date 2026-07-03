@@ -16,7 +16,8 @@ export type AlertKind =
   | 'big_move'
   | 'price_target'
   | 'paper_trade'
-  | 'paper_profit';
+  | 'paper_profit'
+  | 'algo_alpha';
 
 /** How loud an alert is. `warn` = needs attention; `info` = FYI. */
 export type AlertSeverity = 'info' | 'warn';
@@ -74,6 +75,10 @@ export interface AlertRulesConfig {
   paperProfitEnabled: boolean;
   /** Profit milestone size for paper alerts, in percent. */
   paperProfitStepPct: number;
+  /** Notify when the algorithm's paper alpha vs buy-and-hold crosses a band. */
+  algoAlphaEnabled: boolean;
+  /** Absolute alpha (pp) vs hold that fires an attribution alert. */
+  algoAlphaPct: number;
   /** Play an audible OS beep when a fresh notification batch fires. */
   soundEnabled: boolean;
   /** Suppress native notifications during a nightly window (alerts still log). */
@@ -101,6 +106,8 @@ export const DEFAULT_ALERT_RULES: AlertRulesConfig = {
   paperTradeEnabled: true,
   paperProfitEnabled: true,
   paperProfitStepPct: 5,
+  algoAlphaEnabled: true,
+  algoAlphaPct: 3,
   soundEnabled: true,
   quietHoursEnabled: false,
   quietStartHour: 22,
