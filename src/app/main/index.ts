@@ -31,6 +31,8 @@ import {
   applyAutoTradeGuardrails,
   simulateRebalance,
   tiltTargets,
+  momentumTargets,
+  DEFAULT_MOMENTUM_CONFIG,
   buildBuyCandidateOverlay,
   annotateCandidateBuyIntent,
   buyCandidateConfigForPortfolioSizing,
@@ -920,7 +922,8 @@ function readKillSwitch(): boolean {
   return db ? getSetting(KILL_SWITCH_KEY, db) === '1' : false;
 }
 function readAutoStrategy(): AutoStrategy {
-  return db && getSetting(AUTO_STRATEGY_KEY, db) === 'signal' ? 'signal' : 'passive';
+  const v = db ? getSetting(AUTO_STRATEGY_KEY, db) : null;
+  return v === 'signal' || v === 'momentum' ? v : 'passive';
 }
 function getAutoTrade(): AutoTradeState {
   return { mode: readAutoTradeMode(), killed: readKillSwitch(), strategy: readAutoStrategy() };
@@ -937,7 +940,8 @@ function setKillSwitch(on: boolean): AutoTradeState {
   return getAutoTrade();
 }
 function setAutoStrategy(strategy: AutoStrategy): AutoTradeState {
-  const safe: AutoStrategy = strategy === 'signal' ? 'signal' : 'passive';
+  const safe: AutoStrategy =
+    strategy === 'signal' ? 'signal' : strategy === 'momentum' ? 'momentum' : 'passive';
   if (db) setSetting(AUTO_STRATEGY_KEY, safe, db);
   return getAutoTrade();
 }
@@ -997,12 +1001,44 @@ function basePolicy(): AllocationPolicy {
   return { targets: stored.targets, rebalanceBandPct: band };
 }
 
+/** Warm (non-stale) daily closes for one asset from the shared cache, or null. */
+function warmCloses(assetId: string, held?: AssetRef): number[] | null {
+  const coin: CoinMeta =
+    (held ? paperCoinMeta(held) : undefined) ??
+    COIN_CATALOG.find((c) => c.symbol.toUpperCase() === assetId.toUpperCase()) ??
+    { id: assetId, symbol: assetId, name: assetId, kind: 'custom' };
+  const c = closesCache.get(coin.id);
+  return c && Date.now() - c.at < LONG_TERM_TTL_MS ? c.closes : null;
+}
+
+/**
+ * Momentum-reweighted policy over the base targets, from warm daily closes.
+ * Requires closes for EVERY target (else we'd zero the uncovered ones and raise
+ * spurious cash) — returns null to fall back to passive when data isn't warm yet.
+ */
+function momentumPolicy(base: AllocationPolicy, holdings: Holding[]): AllocationPolicy | null {
+  if (base.targets.length === 0) return null;
+  const heldById = new Map(holdings.map((h) => [h.asset.id, h.asset]));
+  const closesById: Record<string, number[]> = {};
+  for (const t of base.targets) {
+    const closes = warmCloses(t.assetId, heldById.get(t.assetId));
+    if (!closes || closes.length === 0) return null; // need data for all targets
+    closesById[t.assetId] = closes;
+  }
+  const mom = momentumTargets(base.targets, closesById, DEFAULT_MOMENTUM_CONFIG);
+  if (mom.targets.length === 0) return null;
+  return { targets: mom.targets, rebalanceBandPct: base.rebalanceBandPct };
+}
+
 /**
  * The effective policy for a strategy: `passive` returns the base targets;
- * `signal` tilts them by the long-term reads (falls back to base if no signals).
+ * `signal` tilts them by the long-term reads; `momentum` reweights them by
+ * dual-momentum + vol-scaling. Both tactical strategies fall back to base when
+ * their inputs (signals / warm closes) aren't available yet.
  */
 function policyForStrategy(strategy: AutoStrategy, holdings: Holding[]): AllocationPolicy {
   const base = basePolicy();
+  if (strategy === 'momentum') return momentumPolicy(base, holdings) ?? base;
   if (strategy !== 'signal') return base;
   const signals = signalsForHoldings(holdings);
   if (!signals) return base;
@@ -1150,12 +1186,25 @@ async function getStrategyComparison(): Promise<StrategyComparison> {
     () => randomUUID(),
     { skippedTrades: signalPlan.skippedTrades, warnings: signalPlan.warnings },
   );
+  // Momentum track — reweight the base targets by dual-momentum + vol-scaling over
+  // the same holdings (no candidate overlay). Needs warm closes for every target.
+  const momPolicy = momentumPolicy(base, holdings);
+  const momPlan = applyAutoTradeGuardrails(
+    planAutoRebalance(holdings, momPolicy ?? base, now),
+    holdings,
+  );
+  const momentum = simulateRebalance(holdings, momPlan.intents, now, () => randomUUID(), {
+    skippedTrades: momPlan.skippedTrades,
+    warnings: momPlan.warnings,
+  });
   return {
     passive,
     signal,
+    momentum,
     tilt: tilt?.details ?? [],
     cashWeight: tilt?.cashWeight ?? 0,
     haveSignals: signals !== null,
+    haveMomentum: momPolicy !== null,
     asOf: now,
   };
 }

@@ -141,9 +141,9 @@ export function PaperAutoCard() {
           <span className="eyebrow">Automation · strategy</span>
           <InfoHint id="signalStrategy" />
         </div>
-        {/* Passive | Signal segmented toggle */}
+        {/* Passive | Signal | Momentum segmented toggle */}
         <div style={{ display: 'flex', gap: 2, padding: 2, borderRadius: '0.55rem', background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
-          {(['passive', 'signal'] as AutoStrategy[]).map((s) => (
+          {(['passive', 'signal', 'momentum'] as AutoStrategy[]).map((s) => (
             <button
               key={s}
               onClick={() => pick(s)}
@@ -177,9 +177,14 @@ export function PaperAutoCard() {
       <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
         <TrackColumn label="Passive" result={cmp?.passive ?? null} active={strategy === 'passive'} />
         <TrackColumn label="Signal" result={cmp?.signal ?? null} active={strategy === 'signal'} />
+        <TrackColumn label="Momentum" result={cmp?.momentum ?? null} active={strategy === 'momentum'} />
       </div>
 
-      {cmp && cmp.haveSignals ? (
+      {cmp && strategy === 'momentum' && !cmp.haveMomentum ? (
+        <p style={{ margin: '0.6rem 0 0', fontSize: '0.66rem', color: 'var(--text-dim)' }}>
+          Momentum needs warm daily closes for every target — it mirrors Passive until they load (open the Performance tab once to warm them). Set targets on the Allocation tab to give it something to reweight.
+        </p>
+      ) : cmp && cmp.haveSignals ? (
         <TiltRows tilt={cmp.tilt} cashWeight={cmp.cashWeight} />
       ) : cmp ? (
         <p style={{ margin: '0.6rem 0 0', fontSize: '0.66rem', color: 'var(--text-dim)' }}>

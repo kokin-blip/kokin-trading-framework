@@ -98,8 +98,12 @@ export type TiltPreset = 'cautious' | 'balanced' | 'bold';
 /** A patch to the strategy config: an optional preset to start from + field overrides. */
 export type StrategyConfigPatch = Partial<TiltConfig> & { preset?: TiltPreset };
 
-/** Which paper strategy the auto-trader runs. `passive` = rebalance to base targets. */
-export type AutoStrategy = 'passive' | 'signal';
+/**
+ * Which paper strategy the auto-trader runs. `passive` = rebalance to base targets;
+ * `signal` = tilt by long-term reads; `momentum` = dual-momentum + vol-scaling
+ * reweight of the base targets (raises cash on negative absolute momentum).
+ */
+export type AutoStrategy = 'passive' | 'signal' | 'momentum';
 
 /**
  * Playback series — normalized wallet-value paths per $1 (start = 1.0) for
@@ -149,16 +153,20 @@ export interface StrategyTrack {
   result: PaperResult;
 }
 
-/** Side-by-side compare of the passive vs signal-tilted paper strategies (right now). */
+/** Side-by-side compare of the passive / signal / momentum paper strategies (right now). */
 export interface StrategyComparison {
   passive: PaperResult;
   signal: PaperResult;
+  /** Dual-momentum + vol-scaling reweight of the base targets. */
+  momentum: PaperResult;
   /** Per-asset tilt the signal strategy applied (action, conviction, base→tilted weight). */
   tilt: TiltDetail[];
   /** Cash the signal tilt would raise (0–1), if defensive. */
   cashWeight: number;
   /** True when long-term signals were available to tilt with. */
   haveSignals: boolean;
+  /** True when warm daily closes were available for every target (momentum had data). */
+  haveMomentum: boolean;
   asOf: number;
 }
 
