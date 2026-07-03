@@ -1,19 +1,23 @@
 # Kokin Trading Framework
 
-Shared TypeScript framework for crypto/market apps, with **kokincrypto** as the
-current desktop app: portfolio tracking, allocation, paper trading, strategy
-backtests, and guarded automation research. Future apps can reuse the same core
-for memecoin-specific workflows, stocks, or other markets.
+Shared TypeScript framework for crypto/market apps, with **kokincrypto** (a.k.a.
+kokintrader) as the current desktop app: a long-term, **Coinbase-centric portfolio,
+allocation, tax, and paper-trading tool** — USD-denominated, free-data-only,
+paper-first. Future apps can reuse the same core for other markets; the retired
+Solana/pump.fun memecoin app is preserved on the **`kokinmemecoin`** branch.
 
 The edge here is **defensive and informational**: preserve capital, size sanely,
-understand risk, and test strategies before trusting them. See
+understand cost basis and risk, and test strategies before trusting them. See
 [`CLAUDE.md`](./CLAUDE.md) for the architecture and hard rules, and
-[`BUILD_PLAN.md`](./BUILD_PLAN.md) for the ordered task list.
+[`BUILD_PLAN.md`](./BUILD_PLAN.md) for the roadmap (the living log is the Obsidian
+vault, `kokintrader/04 - Build Progress & Next Phase`).
 
 ## Status
 
-**Phase 0 complete** — project scaffold, the source-of-truth data model
-(`src/core/types`), and config + SQLite storage skeletons.
+**v1 core + feature build-out shipped** — the passive loop (track → allocate → tax)
+plus performance history, markets/charts, long-term signals, a cost-aware paper wallet
+and strategy scoreboard, alerts, and the Iznob advisor. Automated **LIVE trading is
+hard-disabled**; only paper execution exists. See `BUILD_PLAN.md` for what's next.
 
 ## Develop
 
