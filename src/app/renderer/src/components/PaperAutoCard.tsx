@@ -141,9 +141,9 @@ export function PaperAutoCard() {
           <span className="eyebrow">Automation · strategy</span>
           <InfoHint id="signalStrategy" />
         </div>
-        {/* Passive | Signal | Momentum segmented toggle */}
+        {/* Passive | Signal | Momentum | Vol-target segmented toggle */}
         <div style={{ display: 'flex', gap: 2, padding: 2, borderRadius: '0.55rem', background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
-          {(['passive', 'signal', 'momentum'] as AutoStrategy[]).map((s) => (
+          {(['passive', 'signal', 'momentum', 'voltarget'] as AutoStrategy[]).map((s) => (
             <button
               key={s}
               onClick={() => pick(s)}
@@ -160,7 +160,7 @@ export function PaperAutoCard() {
                 textTransform: 'capitalize',
               }}
             >
-              {s}
+              {s === 'voltarget' ? 'Vol-target' : s}
             </button>
           ))}
         </div>
@@ -178,9 +178,14 @@ export function PaperAutoCard() {
         <TrackColumn label="Passive" result={cmp?.passive ?? null} active={strategy === 'passive'} />
         <TrackColumn label="Signal" result={cmp?.signal ?? null} active={strategy === 'signal'} />
         <TrackColumn label="Momentum" result={cmp?.momentum ?? null} active={strategy === 'momentum'} />
+        <TrackColumn label="Vol-target" result={cmp?.voltarget ?? null} active={strategy === 'voltarget'} />
       </div>
 
-      {cmp && strategy === 'momentum' && !cmp.haveMomentum ? (
+      {cmp && strategy === 'voltarget' && !cmp.haveVolTarget ? (
+        <p style={{ margin: '0.6rem 0 0', fontSize: '0.66rem', color: 'var(--text-dim)' }}>
+          Vol-target needs warm daily closes for every target — it mirrors Passive until they load (open the Performance tab once to warm them). Set targets on the Allocation tab to give it a base mix to size.
+        </p>
+      ) : cmp && strategy === 'momentum' && !cmp.haveMomentum ? (
         <p style={{ margin: '0.6rem 0 0', fontSize: '0.66rem', color: 'var(--text-dim)' }}>
           Momentum needs warm daily closes for every target — it mirrors Passive until they load (open the Performance tab once to warm them). Set targets on the Allocation tab to give it something to reweight.
         </p>

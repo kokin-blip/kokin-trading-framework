@@ -33,6 +33,8 @@ import {
   tiltTargets,
   momentumTargets,
   DEFAULT_MOMENTUM_CONFIG,
+  volTargetTargets,
+  DEFAULT_VOL_TARGET_CONFIG,
   buildBuyCandidateOverlay,
   scoreBuyCandidate,
   rotateIntoCandidate,
@@ -929,7 +931,7 @@ function readKillSwitch(): boolean {
 }
 function readAutoStrategy(): AutoStrategy {
   const v = db ? getSetting(AUTO_STRATEGY_KEY, db) : null;
-  return v === 'signal' || v === 'momentum' ? v : 'passive';
+  return v === 'signal' || v === 'momentum' || v === 'voltarget' ? v : 'passive';
 }
 function getAutoTrade(): AutoTradeState {
   return { mode: readAutoTradeMode(), killed: readKillSwitch(), strategy: readAutoStrategy() };
@@ -947,7 +949,7 @@ function setKillSwitch(on: boolean): AutoTradeState {
 }
 function setAutoStrategy(strategy: AutoStrategy): AutoTradeState {
   const safe: AutoStrategy =
-    strategy === 'signal' ? 'signal' : strategy === 'momentum' ? 'momentum' : 'passive';
+    strategy === 'signal' || strategy === 'momentum' || strategy === 'voltarget' ? strategy : 'passive';
   if (db) setSetting(AUTO_STRATEGY_KEY, safe, db);
   return getAutoTrade();
 }
@@ -1037,14 +1039,49 @@ function momentumPolicy(base: AllocationPolicy, holdings: Holding[]): Allocation
 }
 
 /**
+ * Volatility-targeting policy: scale the base mix's exposure to a target portfolio
+ * vol (+ trend gate), from a warm base-mix value index. Needs warm closes for every
+ * target (else null → fall back to passive), same as momentum.
+ */
+function volTargetPolicy(base: AllocationPolicy, holdings: Holding[]): AllocationPolicy | null {
+  if (base.targets.length === 0) return null;
+  const heldById = new Map(holdings.map((h) => [h.asset.id, h.asset]));
+  const seriesById: Record<string, number[]> = {};
+  for (const t of base.targets) {
+    const closes = warmCloses(t.assetId, heldById.get(t.assetId));
+    if (!closes || closes.length === 0) return null;
+    seriesById[t.assetId] = closes;
+  }
+  const L = Math.min(...base.targets.map((t) => seriesById[t.assetId]!.length));
+  if (L < 2) return null;
+  const sumW = base.targets.reduce((s, t) => s + Math.max(0, t.weight), 0);
+  if (sumW <= 0) return null;
+  // Build a normalized base-mix value index over the shared window.
+  const mixIndex: number[] = [];
+  for (let j = 0; j < L; j++) {
+    let v = 0;
+    for (const t of base.targets) {
+      const arr = seriesById[t.assetId]!.slice(-L);
+      const p0 = arr[0]!;
+      if (p0 > 0) v += (Math.max(0, t.weight) / sumW) * (arr[j]! / p0);
+    }
+    mixIndex.push(v);
+  }
+  const vt = volTargetTargets(base.targets, mixIndex, DEFAULT_VOL_TARGET_CONFIG);
+  if (vt.targets.length === 0) return null;
+  return { targets: vt.targets, rebalanceBandPct: base.rebalanceBandPct };
+}
+
+/**
  * The effective policy for a strategy: `passive` returns the base targets;
  * `signal` tilts them by the long-term reads; `momentum` reweights them by
- * dual-momentum + vol-scaling. Both tactical strategies fall back to base when
- * their inputs (signals / warm closes) aren't available yet.
+ * dual-momentum + vol-scaling; `voltarget` scales exposure to a target vol. The
+ * tactical strategies fall back to base when their inputs aren't available yet.
  */
 function policyForStrategy(strategy: AutoStrategy, holdings: Holding[]): AllocationPolicy {
   const base = basePolicy();
   if (strategy === 'momentum') return momentumPolicy(base, holdings) ?? base;
+  if (strategy === 'voltarget') return volTargetPolicy(base, holdings) ?? base;
   if (strategy !== 'signal') return base;
   const signals = signalsForHoldings(holdings);
   if (!signals) return base;
@@ -1203,14 +1240,26 @@ async function getStrategyComparison(): Promise<StrategyComparison> {
     skippedTrades: momPlan.skippedTrades,
     warnings: momPlan.warnings,
   });
+  // Vol-target track — scale the base-mix exposure to a target vol (+ trend gate).
+  const vtPolicy = volTargetPolicy(base, holdings);
+  const vtPlan = applyAutoTradeGuardrails(
+    planAutoRebalance(holdings, vtPolicy ?? base, now),
+    holdings,
+  );
+  const voltarget = simulateRebalance(holdings, vtPlan.intents, now, () => randomUUID(), {
+    skippedTrades: vtPlan.skippedTrades,
+    warnings: vtPlan.warnings,
+  });
   return {
     passive,
     signal,
     momentum,
+    voltarget,
     tilt: tilt?.details ?? [],
     cashWeight: tilt?.cashWeight ?? 0,
     haveSignals: signals !== null,
     haveMomentum: momPolicy !== null,
+    haveVolTarget: vtPolicy !== null,
     asOf: now,
   };
 }

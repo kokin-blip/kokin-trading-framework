@@ -29,6 +29,14 @@ export {
   type MomentumTargetResult,
 } from './momentum';
 export {
+  volTargetTargets,
+  volTargetExposure,
+  realizedPortfolioVolPct,
+  DEFAULT_VOL_TARGET_CONFIG,
+  type VolTargetConfig,
+  type VolTargetResult,
+} from './vol-target';
+export {
   annotateCandidateBuyIntent,
   buildBuyCandidateOverlay,
   scoreBuyCandidate,

@@ -12,12 +12,16 @@
  *               raising cash when the reads turn defensive.
  *  - momentum : every N days, rebuild targets from absolute momentum, relative
  *               risk-adjusted momentum, and volatility scaling.
+ *  - voltarget: every N days, scale the base mix's total exposure to hit a target
+ *               portfolio volatility (raise cash when hot), with an absolute trend
+ *               gate — the strongest-evidenced risk-adjusted lever (vault note 25).
  *
  * The per-asset read is INJECTED (`evalSignal`) so this engine never imports the
  * market module — it stays trivially testable with a stub.
  */
 
 import { momentumTargets, type MomentumConfig } from './momentum';
+import { volTargetTargets, type VolTargetConfig } from './vol-target';
 import { tiltTargets, type AssetSignal, type TiltConfig, DEFAULT_TILT_CONFIG } from './signal-tilt';
 import {
   DEFAULT_TRADE_COST_CONFIG,
@@ -68,6 +72,7 @@ export interface StrategyBacktestResult {
   passive: TrackResult;
   signal: TrackResult;
   momentum: TrackResult;
+  voltarget: TrackResult;
   /** Assets actually used (those with enough aligned history). */
   assets: string[];
   /** Tradeable days measured (after warmup). */
@@ -90,6 +95,7 @@ export interface StrategyBacktestOptions {
   tradeCosts?: TradeCostConfig;
   tilt?: TiltConfig;
   momentum?: MomentumConfig;
+  volTarget?: VolTargetConfig;
   /** Per-asset read for the signal track; same fn applied to each asset's closes. */
   evalSignal: SignalEvaluator;
 }
@@ -242,7 +248,7 @@ export function backtestStrategies(
   const assets = [...baseWeights.keys()].filter((id) => (closesById[id]?.length ?? 0) > 0);
   const empty: TrackResult = { equity: [], metrics: metricsFrom([]), costs: EMPTY_COSTS };
   if (assets.length === 0) {
-    return { hold: empty, passive: empty, signal: empty, momentum: empty, assets: [], days: 0, rebalanceEveryDays: opts.rebalanceEveryDays };
+    return { hold: empty, passive: empty, signal: empty, momentum: empty, voltarget: empty, assets: [], days: 0, rebalanceEveryDays: opts.rebalanceEveryDays };
   }
 
   // Align to the shortest series (most recent L closes of each).
@@ -250,7 +256,7 @@ export function backtestStrategies(
   const series = new Map<string, number[]>(assets.map((id) => [id, closesById[id]!.slice(-L)]));
   const start = opts.warmup;
   if (L - start < 2) {
-    return { hold: empty, passive: empty, signal: empty, momentum: empty, assets, days: Math.max(0, L - start), rebalanceEveryDays: opts.rebalanceEveryDays };
+    return { hold: empty, passive: empty, signal: empty, momentum: empty, voltarget: empty, assets, days: Math.max(0, L - start), rebalanceEveryDays: opts.rebalanceEveryDays };
   }
 
   // Re-normalize base weights over the assets we kept.
@@ -259,6 +265,19 @@ export function backtestStrategies(
 
   const pricesAt = (i: number): Map<string, number> =>
     new Map(assets.map((id) => [id, series.get(id)![i]!]));
+
+  // Base-mix value index over the full window (starts at 1 on day 0) — the value
+  // series the vol-target overlay reads for realized vol + its trend gate. Uses the
+  // kept base weights so vol estimation is stable across rebalances.
+  const mixIndex: number[] = [];
+  for (let j = 0; j < L; j++) {
+    let v = 0;
+    for (const id of assets) {
+      const p0 = series.get(id)![0]!;
+      if (p0 > 0) v += (keptBase.get(id) ?? 0) * (series.get(id)![j]! / p0);
+    }
+    mixIndex.push(v);
+  }
 
   // Initialize all four books fully allocated to the base mix at day `start`.
   const init = () => {
@@ -270,6 +289,7 @@ export function backtestStrategies(
   let passive = init();
   let signal = init();
   let momentum = init();
+  let voltarget = init();
   const holdCosts: StrategyCostSummary = {
     turnoverUsd: hold.turnoverUsd,
     totalCostUsd: hold.costUsd,
@@ -294,11 +314,18 @@ export function backtestStrategies(
     costPctOfStart: (momentum.costUsd / START_VALUE) * 100,
     events: momentum.turnoverUsd > 0 ? 1 : 0,
   };
+  let voltargetCosts: StrategyCostSummary = {
+    turnoverUsd: voltarget.turnoverUsd,
+    totalCostUsd: voltarget.costUsd,
+    costPctOfStart: (voltarget.costUsd / START_VALUE) * 100,
+    events: voltarget.turnoverUsd > 0 ? 1 : 0,
+  };
 
   const holdEq: EquityPoint[] = [];
   const passiveEq: EquityPoint[] = [];
   const signalEq: EquityPoint[] = [];
   const momentumEq: EquityPoint[] = [];
+  const voltargetEq: EquityPoint[] = [];
 
   for (let i = start; i < L; i++) {
     const tIdx = i - start;
@@ -330,12 +357,20 @@ export function backtestStrategies(
         mom.stats.length > 0 ? new Map(mom.targets.map((t) => [t.assetId, t.weight])) : keptBase;
       momentum = rebalance(momentum.cash, momentum.units, prices, momentumWeights, tradeCosts);
       momentumCosts = addCost(momentumCosts, momentum);
+
+      // Vol-target: scale the base mix's exposure to a target vol (+ trend gate),
+      // reading the base-mix index up to today. Remainder is cash.
+      const vt = volTargetTargets(baseTargetList, mixIndex.slice(0, i + 1), opts.volTarget);
+      const voltargetWeights = new Map(vt.targets.map((t) => [t.assetId, t.weight]));
+      voltarget = rebalance(voltarget.cash, voltarget.units, prices, voltargetWeights, tradeCosts);
+      voltargetCosts = addCost(voltargetCosts, voltarget);
     }
 
     holdEq.push({ t: tIdx, value: bookValue(hold.cash, hold.units, prices) });
     passiveEq.push({ t: tIdx, value: bookValue(passive.cash, passive.units, prices) });
     signalEq.push({ t: tIdx, value: bookValue(signal.cash, signal.units, prices) });
     momentumEq.push({ t: tIdx, value: bookValue(momentum.cash, momentum.units, prices) });
+    voltargetEq.push({ t: tIdx, value: bookValue(voltarget.cash, voltarget.units, prices) });
   }
 
   return {
@@ -343,6 +378,7 @@ export function backtestStrategies(
     passive: { equity: passiveEq, metrics: metricsFrom(passiveEq), costs: passiveCosts },
     signal: { equity: signalEq, metrics: metricsFrom(signalEq), costs: signalCosts },
     momentum: { equity: momentumEq, metrics: metricsFrom(momentumEq), costs: momentumCosts },
+    voltarget: { equity: voltargetEq, metrics: metricsFrom(voltargetEq), costs: voltargetCosts },
     assets,
     days: L - start,
     rebalanceEveryDays: opts.rebalanceEveryDays,

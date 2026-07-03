@@ -56,6 +56,22 @@ describe('backtestStrategies', () => {
     expect(r.signal.equity.at(-1)!.value).toBeLessThan(r.hold.equity.at(-1)!.value);
   });
 
+  it('vol-target goes defensive below its trend gate, cushioning a drop vs hold', () => {
+    // Rise, then fall under the (short) trend gate so the overlay raises cash.
+    const rise = rising(100, 2, 60);
+    const fall = Array.from({ length: 40 }, (_, i) => 220 - i * 4);
+    const series = [...rise, ...fall];
+    const r = backtestStrategies({ BTC: series, ETH: series }, base, {
+      warmup: 20,
+      rebalanceEveryDays: 2,
+      commissionPct: 0,
+      evalSignal: holdAll, // neutral signal so we isolate the vol-target overlay
+      volTarget: { targetVolPct: 50, volLookbackDays: 20, minExposure: 0.1, maxExposure: 1, trendGateDays: 20, belowTrendMaxExposure: 0.3 },
+    });
+    expect(r.voltarget.equity.at(-1)!.value).toBeGreaterThan(r.hold.equity.at(-1)!.value);
+    expect(r.voltarget.metrics.maxDrawdownPct).toBeGreaterThan(r.hold.metrics.maxDrawdownPct);
+  });
+
   it('in a falling market, an exit-all signal preserves capital vs hold', () => {
     const falling = Array.from({ length: 40 }, (_, i) => 200 - i * 3);
     const r = backtestStrategies({ BTC: falling, ETH: falling }, base, {

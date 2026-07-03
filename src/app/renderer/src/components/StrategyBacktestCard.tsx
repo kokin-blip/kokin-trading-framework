@@ -2,13 +2,14 @@ import { useEffect, useMemo, useState } from 'react';
 import { InfoHint } from './InfoHint';
 import type { StrategyBacktestView, TrackResult, EquityPoint } from '../../../ipc-types';
 
-type TrackKey = 'hold' | 'passive' | 'signal' | 'momentum';
+type TrackKey = 'hold' | 'passive' | 'signal' | 'momentum' | 'voltarget';
 
 const TRACKS: { key: TrackKey; label: string; color: string }[] = [
   { key: 'hold', label: 'Hold', color: 'var(--text-dim)' },
   { key: 'passive', label: 'Passive', color: '#60a5fa' },
   { key: 'signal', label: 'Signal', color: 'var(--accent)' },
   { key: 'momentum', label: 'Momentum', color: '#fbbf24' },
+  { key: 'voltarget', label: 'Vol-target', color: '#a78bfa' },
 ];
 
 function pct(n: number | null, dp = 1): string {
@@ -54,6 +55,7 @@ function Chart({ view }: { view: StrategyBacktestView }) {
       passive: view.passive.equity,
       signal: view.signal.equity,
       momentum: view.momentum.equity,
+      voltarget: view.voltarget.equity,
     };
     const norms: number[] = [];
     for (const k of Object.keys(curves) as TrackKey[]) {
@@ -68,6 +70,7 @@ function Chart({ view }: { view: StrategyBacktestView }) {
       view.passive.equity.length,
       view.signal.equity.length,
       view.momentum.equity.length,
+      view.voltarget.equity.length,
     );
     const paths = TRACKS.map((t) => ({ ...t, d: linePath(curves[t.key], lo, hi, n) }));
     return { paths, lo, hi, n };
@@ -86,7 +89,7 @@ function Chart({ view }: { view: StrategyBacktestView }) {
           strokeDasharray="3 5"
         />
       )}
-      {paths.map((p) => (p.d ? <path key={p.key} d={p.d} fill="none" stroke={p.color} strokeWidth={p.key === 'signal' || p.key === 'momentum' ? 2.2 : 1.6} strokeLinejoin="round" /> : null))}
+      {paths.map((p) => (p.d ? <path key={p.key} d={p.d} fill="none" stroke={p.color} strokeWidth={p.key === 'signal' || p.key === 'momentum' || p.key === 'voltarget' ? 2.2 : 1.6} strokeLinejoin="round" /> : null))}
       <title>{`${n} days, normalized to 100`}</title>
     </svg>
   );
