@@ -249,6 +249,11 @@ export function deleteDisposalsBySource(source: Disposal['source'], db: Db): voi
   db.prepare('DELETE FROM disposals WHERE source = ?').run(source);
 }
 
+/** Delete a single disposal by id (e.g. undoing a mistakenly-recorded manual sale). */
+export function deleteDisposal(id: string, db: Db): void {
+  db.prepare('DELETE FROM disposals WHERE id = ?').run(id);
+}
+
 /** Insert many disposals in one transaction. */
 export function insertDisposals(disposals: Disposal[], db: Db): void {
   const save = db.transaction((rows: Disposal[]) => {

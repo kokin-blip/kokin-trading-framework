@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { disposeLots } from '../src/core/portfolio/costbasis';
-import type { AssetRef, TaxLot } from '../src/core/types';
+import { disposeLots, lotFromReversedDisposal } from '../src/core/portfolio/costbasis';
+import type { AssetRef, Disposal, TaxLot } from '../src/core/types';
 
 const YEAR = 365 * 24 * 60 * 60 * 1000;
 const NOW = 2_000_000_000_000;
@@ -30,6 +30,49 @@ describe('disposeLots — source', () => {
     expect(
       disposeLots([lotA()], 'BTC', 1, 30_000, 'fifo', NOW, 'coinbase').disposals[0]!.source,
     ).toBe('coinbase');
+  });
+});
+
+describe('lotFromReversedDisposal', () => {
+  const disp = (over: Partial<Disposal> = {}): Disposal => ({
+    id: 'BTC-123-short',
+    asset: asset('BTC'),
+    quantity: 0.5,
+    proceedsUsd: 15_000,
+    costBasisUsd: 8_000,
+    realizedPnlUsd: 7_000,
+    longTerm: false,
+    disposedAt: NOW,
+    method: 'fifo',
+    source: 'manual',
+    ...over,
+  });
+
+  it('restores quantity + cost basis exactly, as an open manual lot', () => {
+    const lotOut = lotFromReversedDisposal(disp(), 'new-id');
+    expect(lotOut.id).toBe('new-id');
+    expect(lotOut.quantity).toBe(0.5);
+    expect(lotOut.remaining).toBe(0.5);
+    expect(lotOut.costUsd).toBe(8_000);
+    expect(lotOut.source).toBe('manual');
+    expect(lotOut.externalId).toBeNull();
+  });
+
+  it('reconstructs acquiredAt to preserve the holding-period class', () => {
+    // A restored long-term disposal must date > 1 year before the sale…
+    const long = lotFromReversedDisposal(disp({ longTerm: true }), 'x');
+    expect(NOW - long.acquiredAt).toBeGreaterThan(YEAR);
+    // …and re-disposing it stays long-term.
+    expect(disposeLots([long], 'BTC', 0.5, 100, 'fifo', NOW).disposals[0]!.longTerm).toBe(true);
+    // A short-term one dates at the sale (< 1 year).
+    const short = lotFromReversedDisposal(disp({ longTerm: false }), 'y');
+    expect(short.acquiredAt).toBe(NOW);
+  });
+
+  it('round-trips a $0-cost lot (the on-chain-import case) without conjuring value', () => {
+    const lotOut = lotFromReversedDisposal(disp({ costBasisUsd: 0, quantity: 0.000439 }), 'z');
+    expect(lotOut.costUsd).toBe(0);
+    expect(lotOut.quantity).toBe(0.000439);
   });
 });
 

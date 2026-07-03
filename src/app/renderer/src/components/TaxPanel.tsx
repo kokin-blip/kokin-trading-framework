@@ -313,6 +313,12 @@ export function TaxPanel() {
 
   const disposals = view?.disposals ?? [];
 
+  async function handleDelete(id: string) {
+    const res = await window.kokincrypto.deleteDisposal(id);
+    setView(res.taxView);
+    setHoldings(res.portfolio.holdings);
+  }
+
   return (
     <div
       style={{
@@ -362,14 +368,14 @@ export function TaxPanel() {
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: '6.5rem 1fr 5rem 6rem 6rem 6rem 4rem',
+              gridTemplateColumns: '6.5rem 1fr 5rem 6rem 6rem 6rem 4rem 2rem',
               gap: '0.5rem',
               padding: '0.4rem 0.9rem',
               fontSize: '0.6rem',
               textTransform: 'uppercase',
               letterSpacing: '0.05em',
               color: 'var(--text-dim)',
-              minWidth: 760,
+              minWidth: 792,
             }}
           >
             <span>Date</span>
@@ -382,19 +388,20 @@ export function TaxPanel() {
               Term
               <InfoHint id="term" align="right" />
             </span>
+            <span />
           </div>
           {disposals.map((d) => (
             <div
               key={d.id}
               style={{
                 display: 'grid',
-                gridTemplateColumns: '6.5rem 1fr 5rem 6rem 6rem 6rem 4rem',
+                gridTemplateColumns: '6.5rem 1fr 5rem 6rem 6rem 6rem 4rem 2rem',
                 gap: '0.5rem',
                 alignItems: 'center',
                 padding: '0.5rem 0.9rem',
                 borderTop: '1px solid var(--border)',
                 fontSize: '0.78rem',
-                minWidth: 760,
+                minWidth: 792,
               }}
             >
               <span style={{ color: 'var(--text-dim)' }}>{fmtDate(d.disposedAt)}</span>
@@ -427,6 +434,34 @@ export function TaxPanel() {
               >
                 {d.longTerm ? 'Long' : 'Short'}
               </span>
+              {d.source === 'manual' ? (
+                <button
+                  type="button"
+                  aria-label={`Delete ${d.asset.symbol} sale from ${fmtDate(d.disposedAt)}`}
+                  title="Remove this entry (restores the sold amount to your holdings)"
+                  onClick={() => {
+                    if (
+                      window.confirm(
+                        `Remove this ${d.asset.symbol} sale? It restores ${fmtQty(d.quantity)} ${d.asset.symbol} to your holdings and removes the realized ${signed(d.realizedPnlUsd)}.`,
+                      )
+                    )
+                      void handleDelete(d.id);
+                  }}
+                  style={{
+                    background: 'transparent',
+                    border: 'none',
+                    color: 'var(--text-dim)',
+                    cursor: 'pointer',
+                    fontSize: '1rem',
+                    lineHeight: 1,
+                    justifySelf: 'end',
+                  }}
+                >
+                  ×
+                </button>
+              ) : (
+                <span />
+              )}
             </div>
           ))}
         </div>
@@ -434,8 +469,9 @@ export function TaxPanel() {
       <p style={{ margin: 0, fontSize: '0.66rem', color: 'var(--text-dim)' }}>
         Recording a sale consumes open lots by your cost-basis method and splits the gain into
         short- vs long-term (the 1-year line). Coinbase sells import automatically (tagged “via
-        coinbase”) — if you also record one by hand, both will show, so avoid double-entry. Decision
-        support — not tax advice.
+        coinbase”) — if you also record one by hand, both will show, so avoid double-entry. Made a
+        mistake? Hit × on any hand-entered row to remove it and restore the sold amount to your
+        holdings (Coinbase-synced rows are managed by sync). Decision support — not tax advice.
       </p>
     </div>
   );

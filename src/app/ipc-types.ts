@@ -571,6 +571,7 @@ export const IPC = {
   ALLOCATION_SUGGEST: 'kokincrypto:allocation:suggest',
   TAX_VIEW: 'kokincrypto:tax:view',
   RECORD_SALE: 'kokincrypto:tax:record-sale',
+  DELETE_DISPOSAL: 'kokincrypto:tax:delete-disposal',
   HARVEST_VIEW: 'kokincrypto:tax:harvest',
   TAX_EXPORT: 'kokincrypto:tax:export',
   COINBASE_STATUS: 'kokincrypto:coinbase:status',
@@ -665,6 +666,8 @@ export interface KokinCryptoAPI {
   getTaxView(): Promise<TaxView>;
   /** Record a sale → disposals; returns fresh tax + portfolio views + shortfall. */
   recordSale(input: RecordSaleInput): Promise<RecordSaleResult>;
+  /** Undo a manual disposal: removes it and restores the sold quantity to holdings. */
+  deleteDisposal(id: string): Promise<RecordSaleResult>;
   /** Tax-loss harvesting opportunities: open positions at an unrealized loss, priced live. */
   getHarvestView(): Promise<HarvestView>;
   /** Export disposals to a CSV file (calendar `year`, or all when omitted) via a save dialog. */

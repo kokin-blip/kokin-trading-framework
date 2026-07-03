@@ -5,7 +5,7 @@
  * `computePortfolio` book was retired once the app moved to the lot ledger.)
  */
 
-export { disposeLots } from './costbasis';
+export { disposeLots, lotFromReversedDisposal } from './costbasis';
 export type { DisposalResult } from './costbasis';
 export { holdingsFromLots } from './holdings';
 export { computeAllocation } from './allocation';

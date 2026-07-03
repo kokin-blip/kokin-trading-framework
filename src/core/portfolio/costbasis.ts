@@ -31,6 +31,30 @@ export interface DisposalResult {
   shortfall: number;
 }
 
+const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Reverse a {@link Disposal} back into an open {@link TaxLot} — the "undo" for a
+ * mistakenly-recorded sale. A disposal only ever records the *consumed* quantity
+ * (shortfall is never part of one), so restoring exactly `quantity` at
+ * `costBasisUsd` can never conjure coins the user never held. The original lot
+ * dates are gone, so `acquiredAt` is reconstructed to preserve the holding-period
+ * class (long vs short) the disposal recorded; the caller supplies the new id.
+ */
+export function lotFromReversedDisposal(d: Disposal, newId: string): TaxLot {
+  return {
+    id: newId,
+    asset: d.asset,
+    quantity: d.quantity,
+    remaining: d.quantity,
+    costUsd: d.costBasisUsd,
+    // Long-term → dated safely more than a year before the sale; short → the sale date.
+    acquiredAt: d.longTerm ? d.disposedAt - ONE_YEAR_MS - ONE_DAY_MS : d.disposedAt,
+    source: 'manual',
+    externalId: null,
+  };
+}
+
 /** Cost paid per unit for a lot, based on its original quantity. */
 function costPerUnit(lot: TaxLot): number {
   return lot.quantity > 0 ? lot.costUsd / lot.quantity : 0;

@@ -53,6 +53,9 @@ const api: KokinCryptoAPI = {
   recordSale: (input) =>
     ipcRenderer.invoke(IPC.RECORD_SALE, input) as ReturnType<KokinCryptoAPI['recordSale']>,
 
+  deleteDisposal: (id) =>
+    ipcRenderer.invoke(IPC.DELETE_DISPOSAL, id) as ReturnType<KokinCryptoAPI['deleteDisposal']>,
+
   getHarvestView: () =>
     ipcRenderer.invoke(IPC.HARVEST_VIEW) as ReturnType<KokinCryptoAPI['getHarvestView']>,
 

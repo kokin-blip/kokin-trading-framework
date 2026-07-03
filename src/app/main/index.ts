@@ -16,6 +16,7 @@ import {
   listDisposals,
   insertDisposals,
   deleteDisposalsBySource,
+  deleteDisposal as deleteDisposalRow,
   getAllocationPolicy,
   saveAllocationPolicy,
   upsertPortfolioSnapshot,
@@ -56,6 +57,7 @@ import {
   computeAllocation,
   computeRebalancePlan,
   disposeLots,
+  lotFromReversedDisposal,
   summarizeDisposals,
   summarizePerformance,
   harvestOpportunities,
@@ -833,6 +835,29 @@ async function recordSale(input: RecordSaleInput): Promise<RecordSaleResult> {
     }
   }
   return { taxView: getTaxView(), portfolio: await getPortfolioView(), shortfall };
+}
+
+/**
+ * Undo a mistakenly-recorded manual sale: remove the disposal AND restore the
+ * sold quantity to holdings (a disposal only records consumed units, so this can't
+ * conjure coins). Manual-only — Coinbase-synced disposals are owned by sync and
+ * would return on the next Coinbase import, so we don't touch them here.
+ */
+async function deleteDisposal(id: string): Promise<RecordSaleResult> {
+  const dbRef = db;
+  if (dbRef && typeof id === 'string') {
+    const target = listDisposals(dbRef).find((d) => d.id === id);
+    if (target && target.source === 'manual') {
+      const restored = lotFromReversedDisposal(target, randomUUID());
+      const persist = dbRef.transaction(() => {
+        deleteDisposalRow(id, dbRef);
+        upsertTaxLot(restored, dbRef);
+      });
+      persist();
+      void recordSnapshot();
+    }
+  }
+  return { taxView: getTaxView(), portfolio: await getPortfolioView(), shortfall: 0 };
 }
 
 /**
@@ -2909,6 +2934,7 @@ function registerIpc(): void {
   ipcMain.handle(IPC.ALLOCATION_SUGGEST, () => getSuggestedTargets());
   ipcMain.handle(IPC.TAX_VIEW, () => getTaxView());
   ipcMain.handle(IPC.RECORD_SALE, (_event, input: RecordSaleInput) => recordSale(input));
+  ipcMain.handle(IPC.DELETE_DISPOSAL, (_event, id: string) => deleteDisposal(id));
   ipcMain.handle(IPC.HARVEST_VIEW, () => getHarvestView());
   ipcMain.handle(IPC.TAX_EXPORT, (_event, year?: number) => exportTaxCsv(year));
   ipcMain.handle(IPC.COINBASE_STATUS, () => getCoinbaseStatus());
