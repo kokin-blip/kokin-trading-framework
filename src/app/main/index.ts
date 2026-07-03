@@ -34,6 +34,8 @@ import {
   momentumTargets,
   DEFAULT_MOMENTUM_CONFIG,
   buildBuyCandidateOverlay,
+  scoreBuyCandidate,
+  rotateIntoCandidate,
   annotateCandidateBuyIntent,
   buyCandidateConfigForPortfolioSizing,
   guardrailsForPortfolioSizing,
@@ -52,6 +54,7 @@ import {
   type PaperWalletPosition,
   type BuyCandidateMarket,
   type BuyCandidateOverlay,
+  type BuyCandidateScore,
   type PortfolioSizingPolicy,
 } from '../../core/execution';
 import {
@@ -165,6 +168,9 @@ import {
   type PaperPositionInput,
   type PaperBacktestInput,
   type PaperBacktest,
+  type RecommendationsView,
+  type ApplyRecommendationInput,
+  type ApplyRecommendationResult,
   type WalletAddInput,
   type WalletSyncResult,
   type WatchlistView,
@@ -1905,6 +1911,126 @@ async function clearPaperWallet(): Promise<PaperWalletView> {
   return getPaperWallet();
 }
 
+// ---------------------------------------------------------------------------
+// Recommendations — algorithm-ranked buy candidates (paper-only). The same
+// buy-candidate engine the paper auto-trader uses, surfaced as a manual list you
+// can apply to the pretend wallet (rotating a small sleeve, never real money),
+// plus an opt-in auto-apply on the tick. LIVE order placement stays hard-disabled.
+// ---------------------------------------------------------------------------
+
+const RECOMMEND_AUTO_APPLY_KEY = 'recommend_auto_apply';
+const RECOMMEND_AUTO_LAST_KEY = 'recommend_auto_last';
+const RECOMMEND_SLEEVE_PCT = 0.08;
+const RECOMMEND_AUTO_COOLDOWN_MS = 6 * 60 * 60_000;
+
+function readRecommendAutoApply(): boolean {
+  return db ? getSetting(RECOMMEND_AUTO_APPLY_KEY, db) === '1' : false;
+}
+
+function setRecommendAutoApply(on: boolean): boolean {
+  if (db) setSetting(RECOMMEND_AUTO_APPLY_KEY, on ? '1' : '0', db);
+  return readRecommendAutoApply();
+}
+
+/** Score the current buy-candidate universe against held assets, best score first. */
+async function scoredRecommendations(): Promise<BuyCandidateScore[]> {
+  const holdings = await pricedHoldings();
+  const markets = await buyCandidateMarkets(holdings);
+  const heldIds = new Set<string>();
+  for (const h of holdings) {
+    heldIds.add(h.asset.id);
+    heldIds.add(h.asset.symbol.toUpperCase());
+  }
+  return markets.map((m) => scoreBuyCandidate(m, heldIds)).sort((a, b) => b.score - a.score);
+}
+
+async function getRecommendations(): Promise<RecommendationsView> {
+  const [candidates, wallet] = await Promise.all([scoredRecommendations(), getPaperWallet()]);
+  return {
+    candidates: candidates.slice(0, 12),
+    paperWalletUsd: wallet.totalUsd,
+    paperFunded: wallet.positions.length > 0 && wallet.totalUsd > 0,
+    sleevePct: RECOMMEND_SLEEVE_PCT,
+    autoApply: readRecommendAutoApply(),
+    asOf: Date.now(),
+  };
+}
+
+/** Rotate a sleeve of the paper wallet into a candidate; seeds from the real bag when empty. */
+async function applyCandidateSleeve(
+  asset: AssetRef,
+  fallbackPriceUsd: number,
+  reasonNote: string,
+): Promise<ApplyRecommendationResult> {
+  let positions = listPaperPositions();
+  if (positions.length === 0) {
+    // Read-only snapshot: seed the pretend wallet from real holdings so there's
+    // something to rotate from — no real funds move.
+    await seedPaperWalletFromPortfolio();
+    positions = listPaperPositions();
+  }
+  if (positions.length === 0) {
+    return {
+      wallet: await getPaperWallet(),
+      applied: false,
+      reason: 'Your paper wallet is empty and there are no holdings to seed it from — stock the Paper wallet first.',
+    };
+  }
+  const prices = await priceAssets([...positions.map((p) => p.asset), asset]);
+  const priceById: Record<string, number | undefined> = {};
+  for (const [k, v] of Object.entries(prices)) priceById[k] = typeof v === 'number' ? v : undefined;
+  const px = typeof prices[asset.id] === 'number' ? (prices[asset.id] as number) : fallbackPriceUsd;
+  const rot = rotateIntoCandidate({
+    positions: positions.map((p) => ({ assetId: p.asset.id, quantity: p.quantity })),
+    priceById,
+    candidateId: asset.id,
+    candidatePriceUsd: px,
+    sleevePct: RECOMMEND_SLEEVE_PCT,
+  });
+  if (!rot.ok) {
+    return {
+      wallet: await getPaperWallet(),
+      applied: false,
+      reason: 'Could not rotate — the paper wallet is unpriced or the candidate price is unavailable.',
+    };
+  }
+  const assetById = new Map(positions.map((p) => [p.asset.id, p.asset]));
+  assetById.set(asset.id, asset);
+  const next: StoredPaperPosition[] = rot.positions.flatMap((p) => {
+    const a = assetById.get(p.assetId);
+    return a && p.quantity > 0 ? [{ asset: a, quantity: p.quantity }] : [];
+  });
+  savePaperPositions(next);
+  appendPaperEvent({
+    at: Date.now(),
+    kind: 'paper_trade',
+    title: `PAPER — bought ${asset.symbol}`,
+    body: `Rotated ${(RECOMMEND_SLEEVE_PCT * 100).toFixed(0)}% of the paper wallet (${formatUsd(rot.sleeveUsd)}) into ${asset.symbol} at ${formatUsd(px)}. ${reasonNote} No real order placed.`,
+    action: 'BUY',
+    assetId: asset.id,
+    symbol: asset.symbol,
+  });
+  return { wallet: await getPaperWallet(), applied: true };
+}
+
+async function applyRecommendationToPaper(input: ApplyRecommendationInput): Promise<ApplyRecommendationResult> {
+  const asset = input ? sanitizeAssetRef(input.asset) : null;
+  if (!asset) return { wallet: await getPaperWallet(), applied: false, reason: 'Invalid asset.' };
+  return applyCandidateSleeve(asset, Number(input.priceUsd) || 0, 'Manual apply from Recommendations.');
+}
+
+/** When auto-apply is on + paper armed, rotate the top candidate in on a cooldown. */
+async function maybeAutoApplyRecommendation(now: number): Promise<void> {
+  if (!db || !readRecommendAutoApply()) return;
+  const auto = getAutoTrade();
+  if (!canExecute(auto.mode, auto.killed)) return; // paper-armed only; LIVE is never executable
+  const last = Number(getSetting(RECOMMEND_AUTO_LAST_KEY, db)) || 0;
+  if (now - last < RECOMMEND_AUTO_COOLDOWN_MS) return;
+  const top = (await scoredRecommendations()).find((c) => c.action === 'BUY');
+  if (top) await applyCandidateSleeve(top.asset, top.priceUsd, `Auto-applied (score ${top.score}/100).`);
+  setSetting(RECOMMEND_AUTO_LAST_KEY, String(now), db);
+}
+
 /** Backtest the pretend wallet against real daily closes; null when too little history. */
 async function runPaperBacktest(input: PaperBacktestInput): Promise<PaperBacktest | null> {
   const stored = listPaperPositions();
@@ -2800,6 +2926,9 @@ async function alertsTick(): Promise<void> {
     const log = [...fresh].reverse().concat(alertLog()).slice(0, ALERTS_LOG_CAP);
     setSetting(ALERTS_LOG_KEY, JSON.stringify(log), db);
 
+    // Opt-in: auto-apply the top buy candidate into the paper wallet (cooldowned).
+    await maybeAutoApplyRecommendation(now);
+
     // Fire native notifications (one per fresh alert; OS coalesces if many).
     // Quiet hours suppress the OS popup + beep, but alerts still land in the log.
     const quiet =
@@ -3021,6 +3150,11 @@ function registerIpc(): void {
   ipcMain.handle(IPC.PAPER_ACTIVITY_GET, () => getPaperActivity());
   ipcMain.handle(IPC.PAPER_ACTIVITY_CLEAR, () => clearPaperActivity());
   ipcMain.handle(IPC.PAPER_WALLET_BACKTEST, (_event, input: PaperBacktestInput) => runPaperBacktest(input));
+  ipcMain.handle(IPC.RECOMMENDATIONS_GET, (): Promise<RecommendationsView> => getRecommendations());
+  ipcMain.handle(IPC.RECOMMENDATION_APPLY, (_event, input: ApplyRecommendationInput) =>
+    applyRecommendationToPaper(input),
+  );
+  ipcMain.handle(IPC.RECOMMEND_AUTO_APPLY_SET, (_event, on: boolean): boolean => setRecommendAutoApply(!!on));
   ipcMain.handle(IPC.WALLET_LIST, (): TrackedWallet[] => listWallets());
   ipcMain.handle(IPC.WALLET_ADD, (_event, input: WalletAddInput) => addWallet(input));
   ipcMain.handle(IPC.WALLET_REMOVE, (_event, id: string) => removeWallet(id));

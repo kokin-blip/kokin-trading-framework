@@ -51,6 +51,56 @@ export function valuePositions(
   return { positions: valued, totalUsd, unpriced };
 }
 
+export interface CandidateRotation {
+  /** Positions after rotating a sleeve into the candidate (quantities only). */
+  positions: { assetId: string; quantity: number }[];
+  /** USD value routed into the candidate. */
+  sleeveUsd: number;
+  /** Units of the candidate added. */
+  addedQty: number;
+  /** False when there was nothing to fund from / the candidate price is bad. */
+  ok: boolean;
+}
+
+/**
+ * Rotate a fraction (`sleevePct`) of the pretend wallet's value into a buy
+ * candidate — funded by trimming EVERY existing position proportionally, never
+ * by injecting fake cash. Value is conserved (what's trimmed = what's bought), so
+ * a paper "buy" rotates the bag exactly like the auto layer does. Pure: positions
+ * + a price map in, new positions out. `candidateId` may already be held (merges).
+ */
+export function rotateIntoCandidate(input: {
+  positions: { assetId: string; quantity: number }[];
+  priceById: Record<string, number | undefined>;
+  candidateId: string;
+  candidatePriceUsd: number;
+  sleevePct: number;
+}): CandidateRotation {
+  const sleeve = Math.max(0, Math.min(0.5, input.sleevePct));
+  let total = 0;
+  for (const p of input.positions) {
+    const px = input.priceById[p.assetId];
+    if (typeof px === 'number' && px > 0) total += p.quantity * px;
+  }
+  if (total <= 0 || !(input.candidatePriceUsd > 0) || sleeve <= 0) {
+    return { positions: input.positions, sleeveUsd: 0, addedQty: 0, ok: false };
+  }
+  const sleeveUsd = total * sleeve;
+  const addedQty = sleeveUsd / input.candidatePriceUsd;
+  const out: { assetId: string; quantity: number }[] = [];
+  let candidateQty = 0;
+  for (const p of input.positions) {
+    const trimmed = p.quantity * (1 - sleeve);
+    if (p.assetId === input.candidateId) {
+      candidateQty = trimmed;
+      continue;
+    }
+    if (trimmed > 0) out.push({ assetId: p.assetId, quantity: trimmed });
+  }
+  out.push({ assetId: input.candidateId, quantity: candidateQty + addedQty });
+  return { positions: out, sleeveUsd, addedQty, ok: true };
+}
+
 /** One day of the backtest: the two tracks' values at that close. */
 export interface PaperBacktestPoint {
   /** Unix ms of the close. */

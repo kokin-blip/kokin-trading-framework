@@ -243,6 +243,19 @@ const api: KokinCryptoAPI = {
       KokinCryptoAPI['setPriceTargetEnabled']
     >,
 
+  getRecommendations: () =>
+    ipcRenderer.invoke(IPC.RECOMMENDATIONS_GET) as ReturnType<KokinCryptoAPI['getRecommendations']>,
+
+  applyRecommendationToPaper: (input) =>
+    ipcRenderer.invoke(IPC.RECOMMENDATION_APPLY, input) as ReturnType<
+      KokinCryptoAPI['applyRecommendationToPaper']
+    >,
+
+  setRecommendAutoApply: (on) =>
+    ipcRenderer.invoke(IPC.RECOMMEND_AUTO_APPLY_SET, on) as ReturnType<
+      KokinCryptoAPI['setRecommendAutoApply']
+    >,
+
   getSettings: () => ipcRenderer.invoke(IPC.SETTINGS_GET) as ReturnType<KokinCryptoAPI['getSettings']>,
 
   setSettings: (patch) =>

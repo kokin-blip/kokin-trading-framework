@@ -47,6 +47,7 @@ import type {
   TrackResult,
   EquityPoint,
   TiltConfig,
+  BuyCandidateScore,
 } from '../core/execution';
 import type { WalletChain, TrackedWallet, WatchEntry, WatchEntryInput, WatchCategory } from '../core/market';
 import type { AdvisorTurn, TtsAudio } from '../core/advisor';
@@ -270,6 +271,38 @@ export interface PaperActivityView {
 export interface PaperPositionInput {
   asset: AssetRef;
   quantity: number;
+}
+
+export type { BuyCandidateScore };
+
+/** Algorithm-ranked buy candidates + the paper-apply context. */
+export interface RecommendationsView {
+  /** Ranked candidates (BUY first, then near-misses), highest score first. */
+  candidates: BuyCandidateScore[];
+  /** Live value of the pretend wallet these would rotate into. */
+  paperWalletUsd: number;
+  /** Whether the paper wallet currently holds anything to fund a buy from. */
+  paperFunded: boolean;
+  /** Fraction of the wallet a single apply rotates into a candidate. */
+  sleevePct: number;
+  /** Whether qualifying candidates are auto-applied to paper on the tick. */
+  autoApply: boolean;
+  asOf: number;
+}
+
+/** Apply a recommendation to the pretend wallet (rotates a sleeve, no real order). */
+export interface ApplyRecommendationInput {
+  asset: AssetRef;
+  priceUsd: number;
+}
+
+/** Result of applying a recommendation to paper. */
+export interface ApplyRecommendationResult {
+  wallet: PaperWalletView;
+  /** True when a sleeve was actually rotated in. */
+  applied: boolean;
+  /** Why it couldn't apply (empty wallet, bad price), when `applied` is false. */
+  reason?: string;
 }
 
 /** Parameters for a pretend-wallet backtest run. */
@@ -607,6 +640,9 @@ export const IPC = {
   PAPER_ACTIVITY_GET: 'kokincrypto:paper:activity:get',
   PAPER_ACTIVITY_CLEAR: 'kokincrypto:paper:activity:clear',
   PAPER_WALLET_BACKTEST: 'kokincrypto:paper:backtest',
+  RECOMMENDATIONS_GET: 'kokincrypto:recommendations:get',
+  RECOMMENDATION_APPLY: 'kokincrypto:recommendations:apply',
+  RECOMMEND_AUTO_APPLY_SET: 'kokincrypto:recommendations:auto-apply-set',
   WALLET_LIST: 'kokincrypto:wallet:list',
   WALLET_ADD: 'kokincrypto:wallet:add',
   WALLET_REMOVE: 'kokincrypto:wallet:remove',
@@ -730,6 +766,12 @@ export interface KokinCryptoAPI {
   clearPaperActivity(): Promise<PaperActivityView>;
   /** Backtest the pretend wallet (rebalanced vs hold) over real history; null if too little. */
   runPaperBacktest(input: PaperBacktestInput): Promise<PaperBacktest | null>;
+  /** Algorithm-ranked buy candidates (paper-only), with the apply context. */
+  getRecommendations(): Promise<RecommendationsView>;
+  /** Apply a recommendation to the pretend wallet (rotates a sleeve, no real order). */
+  applyRecommendationToPaper(input: ApplyRecommendationInput): Promise<ApplyRecommendationResult>;
+  /** Toggle auto-applying qualifying candidates to paper on the tick; returns the new value. */
+  setRecommendAutoApply(on: boolean): Promise<boolean>;
   /** The tracked read-only on-chain wallets. */
   listWallets(): Promise<TrackedWallet[]>;
   /** Add a wallet to track; returns the updated list. */

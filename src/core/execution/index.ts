@@ -81,12 +81,14 @@ export {
 export {
   valuePositions,
   backtestPaperWallet,
+  rotateIntoCandidate,
   type PaperWalletPosition,
   type ValuedPaperPosition,
   type PaperWalletValue,
   type PaperBacktest,
   type PaperBacktestPoint,
   type PaperBacktestOpts,
+  type CandidateRotation,
 } from './paper-wallet';
 export {
   ALGORITHM_ACTION_NOTICES,

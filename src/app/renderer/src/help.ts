@@ -11,6 +11,19 @@ export interface HelpEntry {
 }
 
 export const HELP: Record<string, HelpEntry> = {
+  // ── Recommendations ──
+  recommendations: {
+    title: 'Recommendations',
+    body: 'The algorithm’s ranked buy candidates, scored on confirmed trend + momentum, liquidity/volume, and non-overheated RSI/volatility. “Apply to paper” rotates a small sleeve of your pretend wallet into the coin (funded by trimming existing paper positions — no fake cash, no real money). It never places a real order.',
+  },
+  recommendAutoApply: {
+    title: 'Auto-apply to paper',
+    body: 'When on (and paper auto-trading is armed), the top qualifying candidate is automatically rotated into your paper wallet at most once every 6 hours. Still paper-only — no real funds move.',
+  },
+  profitAttribution: {
+    title: 'Where the profit came from',
+    body: 'Your paper P&L split two ways: “Market” is what simply holding the starting bag would have earned (natural market movement), and “Algorithm” is what the strategy’s trades added or subtracted on top of that (its alpha). Market + Algorithm = total. If Algorithm is negative, the trades trailed a plain buy-and-hold.',
+  },
   // ── Alerts ──
   priceTarget: {
     title: 'Price alert',

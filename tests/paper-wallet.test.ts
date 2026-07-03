@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   valuePositions,
   backtestPaperWallet,
+  rotateIntoCandidate,
   type PaperWalletPosition,
 } from '../src/core/execution/paper-wallet';
 
@@ -89,5 +90,41 @@ describe('backtestPaperWallet', () => {
     expect(bt.days).toBe(2); // min(4, 2)
     expect(bt.includedSymbols).toEqual(['BTC', 'ETH']);
     expect(bt.skippedSymbols).toEqual(['NOPE']);
+  });
+});
+
+describe('rotateIntoCandidate', () => {
+  const priceById = { BTC: 100, ETH: 50, SOL: 10 };
+  const positions = [
+    { assetId: 'BTC', quantity: 6 }, // $600
+    { assetId: 'ETH', quantity: 8 }, // $400
+  ]; // total $1000
+
+  it('routes a sleeve into the candidate, conserving total value', () => {
+    const r = rotateIntoCandidate({ positions, priceById, candidateId: 'SOL', candidatePriceUsd: 10, sleevePct: 0.1 });
+    expect(r.ok).toBe(true);
+    expect(r.sleeveUsd).toBeCloseTo(100); // 10% of $1000
+    expect(r.addedQty).toBeCloseTo(10); // $100 / $10
+    // BTC/ETH trimmed 10%, SOL added
+    const byId = Object.fromEntries(r.positions.map((p) => [p.assetId, p.quantity]));
+    expect(byId.BTC).toBeCloseTo(5.4);
+    expect(byId.ETH).toBeCloseTo(7.2);
+    expect(byId.SOL).toBeCloseTo(10);
+    // value conserved
+    const total = r.positions.reduce((s, p) => s + p.quantity * (priceById[p.assetId as keyof typeof priceById] ?? 0), 0);
+    expect(total).toBeCloseTo(1000);
+  });
+
+  it('merges into an already-held candidate without conjuring value', () => {
+    const withSol = [...positions, { assetId: 'SOL', quantity: 5 }]; // +$50 → $1050
+    const r = rotateIntoCandidate({ positions: withSol, priceById, candidateId: 'SOL', candidatePriceUsd: 10, sleevePct: 0.2 });
+    const total = r.positions.reduce((s, p) => s + p.quantity * (priceById[p.assetId as keyof typeof priceById] ?? 0), 0);
+    expect(total).toBeCloseTo(1050);
+    expect(r.positions.find((p) => p.assetId === 'SOL')!.quantity).toBeGreaterThan(5);
+  });
+
+  it('is a no-op when there is nothing to fund from or the price is bad', () => {
+    expect(rotateIntoCandidate({ positions: [], priceById, candidateId: 'SOL', candidatePriceUsd: 10, sleevePct: 0.1 }).ok).toBe(false);
+    expect(rotateIntoCandidate({ positions, priceById, candidateId: 'SOL', candidatePriceUsd: 0, sleevePct: 0.1 }).ok).toBe(false);
   });
 });
