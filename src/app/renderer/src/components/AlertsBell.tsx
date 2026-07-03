@@ -6,6 +6,7 @@ const KIND_COLOR: Record<AlertKind, string> = {
   allocation_drift: '#fbbf24',
   regime_change: '#60a5fa',
   big_move: 'var(--accent)',
+  price_target: '#f472b6',
   paper_trade: 'var(--tier-medium)',
   paper_profit: 'var(--tier-low)',
 };

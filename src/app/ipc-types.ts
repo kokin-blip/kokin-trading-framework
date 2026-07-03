@@ -50,7 +50,7 @@ import type {
 } from '../core/execution';
 import type { WalletChain, TrackedWallet, WatchEntry, WatchEntryInput, WatchCategory } from '../core/market';
 import type { AdvisorTurn, TtsAudio } from '../core/advisor';
-import type { Alert, AlertKind, AlertSeverity, AlertRulesConfig } from '../core/alerts';
+import type { Alert, AlertKind, AlertSeverity, AlertRulesConfig, PriceTarget } from '../core/alerts';
 
 export type {
   MajorCoin,
@@ -275,13 +275,23 @@ export interface PaperBacktestInput {
 }
 
 export type { WalletChain, TrackedWallet, WatchEntry, WatchEntryInput, WatchCategory, AdvisorTurn, TtsAudio };
-export type { Alert, AlertKind, AlertSeverity, AlertRulesConfig };
+export type { Alert, AlertKind, AlertSeverity, AlertRulesConfig, PriceTarget };
+
+/** Input for creating a price target — the app fills id/createdAt/enabled/triggeredAt. */
+export interface PriceTargetInput {
+  asset: AssetRef;
+  direction: 'above' | 'below';
+  price: number;
+  note: string | null;
+}
 
 /** The alerts surface: recent alerts (newest-first), unread count, and the rules. */
 export interface AlertsView {
   alerts: Alert[];
   unread: number;
   config: AlertRulesConfig;
+  /** User-set per-coin price targets (armed + already-triggered). */
+  priceTargets: PriceTarget[];
   /** Whether the OS supports native notifications (informational). */
   notificationsSupported: boolean;
 }
@@ -612,6 +622,9 @@ export const IPC = {
   ALERTS_CONFIG_SET: 'kokincrypto:alerts:config-set',
   ALERTS_MARK_READ: 'kokincrypto:alerts:mark-read',
   ALERTS_CLEAR: 'kokincrypto:alerts:clear',
+  PRICE_TARGET_ADD: 'kokincrypto:alerts:price-target-add',
+  PRICE_TARGET_REMOVE: 'kokincrypto:alerts:price-target-remove',
+  PRICE_TARGET_SET_ENABLED: 'kokincrypto:alerts:price-target-set-enabled',
   SETTINGS_GET: 'kokincrypto:settings:get',
   SETTINGS_SET: 'kokincrypto:settings:set',
 } as const;
@@ -758,6 +771,12 @@ export interface KokinCryptoAPI {
   markAlertsRead(): Promise<AlertsView>;
   /** Clear the alert history; returns the (empty) view. */
   clearAlerts(): Promise<AlertsView>;
+  /** Create a per-coin price alert; returns the fresh view. */
+  addPriceTarget(input: PriceTargetInput): Promise<AlertsView>;
+  /** Delete a price alert by id; returns the fresh view. */
+  removePriceTarget(id: string): Promise<AlertsView>;
+  /** Arm/disarm (or re-arm a triggered) price alert; returns the fresh view. */
+  setPriceTargetEnabled(id: string, enabled: boolean): Promise<AlertsView>;
   /** The user-editable settings (currency, cost-basis method, rebalance band, data sources). */
   getSettings(): Promise<UserSettings>;
   /** Update settings (partial); returns the merged + persisted result. */

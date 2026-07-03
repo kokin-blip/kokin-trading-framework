@@ -176,12 +176,14 @@ import type { HttpClient, RateLimiterRegistry } from '../../core/http';
 import {
   evaluateAlerts,
   applyCooldown,
+  isQuietHour,
   DEFAULT_ALERT_RULES,
   type Alert,
   type AlertKind,
   type AlertRulesConfig,
+  type PriceTarget,
 } from '../../core/alerts';
-import type { AlertsView } from '../ipc-types';
+import type { AlertsView, PriceTargetInput } from '../ipc-types';
 
 // ---------------------------------------------------------------------------
 // App state (initialized in app.whenReady)
@@ -2419,6 +2421,7 @@ const ALERTS_FIRED_KEY = 'alerts_fired';
 const ALERTS_ACTIONS_KEY = 'alerts_actions';
 const ALERTS_LOG_KEY = 'alerts_log';
 const ALERTS_READ_AT_KEY = 'alerts_read_at';
+const ALERTS_PRICE_TARGETS_KEY = 'alerts_price_targets';
 const ALERTS_LOG_CAP = 50;
 const ALERT_TICK_MS = 3 * 60_000;
 
@@ -2426,6 +2429,8 @@ const ALERT_COOLDOWN_MS: Record<AlertKind, number> = {
   allocation_drift: 6 * 60 * 60_000,
   regime_change: 60 * 60_000,
   big_move: 12 * 60 * 60_000,
+  // Price targets are one-shot (disabled on fire); the cooldown is only a safety net.
+  price_target: 60 * 60_000,
   paper_trade: 60 * 60_000,
   paper_profit: 6 * 60 * 60_000,
 };
@@ -2470,6 +2475,14 @@ function alertLog(): Alert[] {
   return readJsonSetting<Alert[]>(ALERTS_LOG_KEY, []);
 }
 
+function priceTargets(): PriceTarget[] {
+  return readJsonSetting<PriceTarget[]>(ALERTS_PRICE_TARGETS_KEY, []);
+}
+
+function savePriceTargets(targets: PriceTarget[]): void {
+  if (db) setSetting(ALERTS_PRICE_TARGETS_KEY, JSON.stringify(targets), db);
+}
+
 function unreadCount(log: Alert[]): number {
   const readAt = Number(db ? getSetting(ALERTS_READ_AT_KEY, db) : 0) || 0;
   return log.filter((a) => a.at > readAt).length;
@@ -2481,6 +2494,7 @@ function alertsView(): AlertsView {
     alerts: log,
     unread: unreadCount(log),
     config: alertRules(),
+    priceTargets: priceTargets(),
     notificationsSupported: Notification.isSupported(),
   };
 }
@@ -2658,11 +2672,24 @@ async function alertsTick(): Promise<void> {
       )
       .map((s) => ({ symbol: s.asset.symbol, driftPct: s.driftPct, bandPct: alloc.policy.rebalanceBandPct }));
 
+    // Price targets: fetch live spot only for the armed ones (any Coinbase coin).
+    const targets = priceTargets();
+    const armed = targets.filter((t) => t.enabled);
+    let prices: Record<string, number> = {};
+    if (config.priceTargetEnabled && armed.length > 0) {
+      const spot = await priceAssets(armed.map((t) => t.asset));
+      prices = Object.fromEntries(
+        Object.entries(spot).filter((e): e is [string, number] => typeof e[1] === 'number'),
+      );
+    }
+
     const now = Date.now();
     const { alerts: candidates, actions } = evaluateAlerts({
       drifts,
       regimes,
       movers: movers.map((m) => ({ symbol: m.symbol, change24hPct: m.change24hPct })),
+      priceTargets: armed,
+      prices,
       config,
       prevActions: readJsonSetting<Record<string, string>>(ALERTS_ACTIONS_KEY, {}),
       now,
@@ -2677,6 +2704,20 @@ async function alertsTick(): Promise<void> {
       now,
       ALERT_COOLDOWN_MS,
     );
+
+    // One-shot: disable any price target that fired so it never re-nags. `key` is
+    // `price:<id>`; the user can re-arm it from the Alerts tab.
+    const firedTargetIds = new Set(
+      fresh.filter((a) => a.kind === 'price_target').map((a) => a.key.slice('price:'.length)),
+    );
+    if (firedTargetIds.size > 0) {
+      savePriceTargets(
+        targets.map((t) =>
+          firedTargetIds.has(t.id) ? { ...t, enabled: false, triggeredAt: now } : t,
+        ),
+      );
+    }
+
     await recordPaperActivityFromFresh(paperBatch, fresh, now);
     if (fresh.length === 0) return;
     setSetting(ALERTS_FIRED_KEY, JSON.stringify(fired), db);
@@ -2686,10 +2727,16 @@ async function alertsTick(): Promise<void> {
     setSetting(ALERTS_LOG_KEY, JSON.stringify(log), db);
 
     // Fire native notifications (one per fresh alert; OS coalesces if many).
-    if (config.soundEnabled) shell.beep();
-    if (Notification.isSupported()) {
-      for (const a of fresh) {
-        new Notification({ title: a.title, body: a.body, silent: false }).show();
+    // Quiet hours suppress the OS popup + beep, but alerts still land in the log.
+    const quiet =
+      config.quietHoursEnabled &&
+      isQuietHour(new Date(now).getHours(), config.quietStartHour, config.quietEndHour);
+    if (!quiet) {
+      if (config.soundEnabled) shell.beep();
+      if (Notification.isSupported()) {
+        for (const a of fresh) {
+          new Notification({ title: a.title, body: a.body, silent: false }).show();
+        }
       }
     }
   } catch {
@@ -2707,14 +2754,20 @@ function setAlertRules(patch: Partial<AlertRulesConfig>): AlertsView {
     if (typeof patch?.driftEnabled === 'boolean') next.driftEnabled = patch.driftEnabled;
     if (typeof patch?.regimeEnabled === 'boolean') next.regimeEnabled = patch.regimeEnabled;
     if (typeof patch?.bigMoveEnabled === 'boolean') next.bigMoveEnabled = patch.bigMoveEnabled;
+    if (typeof patch?.priceTargetEnabled === 'boolean') next.priceTargetEnabled = patch.priceTargetEnabled;
     if (typeof patch?.paperEnabled === 'boolean') next.paperEnabled = patch.paperEnabled;
     if (typeof patch?.paperTradeEnabled === 'boolean') next.paperTradeEnabled = patch.paperTradeEnabled;
     if (typeof patch?.paperProfitEnabled === 'boolean') next.paperProfitEnabled = patch.paperProfitEnabled;
     if (typeof patch?.soundEnabled === 'boolean') next.soundEnabled = patch.soundEnabled;
+    if (typeof patch?.quietHoursEnabled === 'boolean') next.quietHoursEnabled = patch.quietHoursEnabled;
     if (typeof patch?.paperProfitStepPct === 'number' && patch.paperProfitStepPct > 0)
       next.paperProfitStepPct = Math.min(50, Math.max(1, patch.paperProfitStepPct));
     if (typeof patch?.bigMovePct === 'number' && patch.bigMovePct > 0)
       next.bigMovePct = Math.min(100, patch.bigMovePct);
+    if (typeof patch?.quietStartHour === 'number' && Number.isInteger(patch.quietStartHour))
+      next.quietStartHour = Math.min(23, Math.max(0, patch.quietStartHour));
+    if (typeof patch?.quietEndHour === 'number' && Number.isInteger(patch.quietEndHour))
+      next.quietEndHour = Math.min(23, Math.max(0, patch.quietEndHour));
     setSetting(ALERTS_CONFIG_KEY, JSON.stringify(next), db);
   }
   return alertsView();
@@ -2730,6 +2783,39 @@ function clearAlerts(): AlertsView {
     setSetting(ALERTS_LOG_KEY, '[]', db);
     setSetting(ALERTS_READ_AT_KEY, String(Date.now()), db);
   }
+  return alertsView();
+}
+
+function addPriceTarget(input: PriceTargetInput): AlertsView {
+  const asset = input ? sanitizeAssetRef(input.asset) : null;
+  if (db && asset && Number.isFinite(input.price) && input.price > 0) {
+    const target: PriceTarget = {
+      id: randomUUID(),
+      asset,
+      direction: input.direction === 'below' ? 'below' : 'above',
+      price: input.price,
+      note: typeof input.note === 'string' && input.note.trim() ? input.note.trim().slice(0, 80) : null,
+      enabled: true,
+      createdAt: Date.now(),
+      triggeredAt: null,
+    };
+    savePriceTargets([target, ...priceTargets()]);
+  }
+  return alertsView();
+}
+
+function removePriceTarget(id: string): AlertsView {
+  savePriceTargets(priceTargets().filter((t) => t.id !== id));
+  return alertsView();
+}
+
+function setPriceTargetEnabled(id: string, enabled: boolean): AlertsView {
+  savePriceTargets(
+    priceTargets().map((t) =>
+      // Re-arming a triggered target clears its triggered mark.
+      t.id === id ? { ...t, enabled, triggeredAt: enabled ? null : t.triggeredAt } : t,
+    ),
+  );
   return alertsView();
 }
 
@@ -2899,6 +2985,14 @@ function registerIpc(): void {
   );
   ipcMain.handle(IPC.ALERTS_MARK_READ, (): AlertsView => markAlertsRead());
   ipcMain.handle(IPC.ALERTS_CLEAR, (): AlertsView => clearAlerts());
+  ipcMain.handle(IPC.PRICE_TARGET_ADD, (_event, input: PriceTargetInput): AlertsView =>
+    addPriceTarget(input),
+  );
+  ipcMain.handle(IPC.PRICE_TARGET_REMOVE, (_event, id: string): AlertsView => removePriceTarget(id));
+  ipcMain.handle(
+    IPC.PRICE_TARGET_SET_ENABLED,
+    (_event, id: string, enabled: boolean): AlertsView => setPriceTargetEnabled(id, enabled),
+  );
 
   ipcMain.handle(IPC.SETTINGS_GET, (): UserSettings => currentSettings());
   ipcMain.handle(IPC.SETTINGS_SET, (_event, patch: Partial<UserSettings>): UserSettings =>

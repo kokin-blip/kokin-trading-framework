@@ -2,11 +2,14 @@ import { describe, expect, it } from 'vitest';
 import {
   evaluateAlerts,
   applyCooldown,
+  isQuietHour,
   DEFAULT_ALERT_RULES,
   type AlertInput,
   type Alert,
   type AlertKind,
+  type PriceTarget,
 } from '../src/core/alerts';
+import type { AssetRef } from '../src/core/types/portfolio';
 
 const NOW = 1_000_000_000_000;
 
@@ -119,11 +122,96 @@ describe('evaluateAlerts — big move', () => {
   });
 });
 
+describe('evaluateAlerts — price targets', () => {
+  const btc: AssetRef = {
+    id: 'BTC',
+    symbol: 'BTC',
+    name: 'Bitcoin',
+    coinbaseProductId: 'BTC-USD',
+    coingeckoId: 'bitcoin',
+  };
+  const target = (over: Partial<PriceTarget> = {}): PriceTarget => ({
+    id: 't1',
+    asset: btc,
+    direction: 'above',
+    price: 100_000,
+    note: null,
+    enabled: true,
+    createdAt: NOW,
+    triggeredAt: null,
+    ...over,
+  });
+
+  it('fires when spot ≥ an above-target', () => {
+    const { alerts } = evaluateAlerts(
+      input({ priceTargets: [target()], prices: { BTC: 101_000 } }),
+    );
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]!.kind).toBe('price_target');
+    expect(alerts[0]!.key).toBe('price:t1');
+  });
+
+  it('does not fire when spot is below an above-target', () => {
+    const { alerts } = evaluateAlerts(
+      input({ priceTargets: [target()], prices: { BTC: 99_000 } }),
+    );
+    expect(alerts).toHaveLength(0);
+  });
+
+  it('fires when spot ≤ a below-target', () => {
+    const { alerts } = evaluateAlerts(
+      input({ priceTargets: [target({ direction: 'below', price: 90_000 })], prices: { BTC: 88_000 } }),
+    );
+    expect(alerts.map((a) => a.kind)).toEqual(['price_target']);
+  });
+
+  it('ignores disabled targets and the master toggle', () => {
+    expect(
+      evaluateAlerts(input({ priceTargets: [target({ enabled: false })], prices: { BTC: 200_000 } }))
+        .alerts,
+    ).toHaveLength(0);
+    expect(
+      evaluateAlerts(
+        input({
+          config: { ...DEFAULT_ALERT_RULES, priceTargetEnabled: false },
+          priceTargets: [target()],
+          prices: { BTC: 200_000 },
+        }),
+      ).alerts,
+    ).toHaveLength(0);
+  });
+
+  it('skips a target with no live price', () => {
+    const { alerts } = evaluateAlerts(input({ priceTargets: [target()], prices: {} }));
+    expect(alerts).toHaveLength(0);
+  });
+});
+
+describe('isQuietHour', () => {
+  it('handles a window that wraps midnight (22 → 8)', () => {
+    expect(isQuietHour(23, 22, 8)).toBe(true);
+    expect(isQuietHour(2, 22, 8)).toBe(true);
+    expect(isQuietHour(8, 22, 8)).toBe(false); // end is exclusive
+    expect(isQuietHour(12, 22, 8)).toBe(false);
+  });
+
+  it('handles a same-day window (9 → 17)', () => {
+    expect(isQuietHour(10, 9, 17)).toBe(true);
+    expect(isQuietHour(17, 9, 17)).toBe(false);
+    expect(isQuietHour(8, 9, 17)).toBe(false);
+  });
+
+  it('is never quiet when start === end', () => {
+    expect(isQuietHour(5, 0, 0)).toBe(false);
+  });
+});
+
 describe('applyCooldown', () => {
   const COOLDOWN: Record<AlertKind, number> = {
     allocation_drift: 1000,
     regime_change: 1000,
     big_move: 1000,
+    price_target: 1000,
     paper_trade: 1000,
     paper_profit: 1000,
   };

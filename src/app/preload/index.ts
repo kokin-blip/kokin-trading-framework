@@ -229,6 +229,17 @@ const api: KokinCryptoAPI = {
 
   clearAlerts: () => ipcRenderer.invoke(IPC.ALERTS_CLEAR) as ReturnType<KokinCryptoAPI['clearAlerts']>,
 
+  addPriceTarget: (input) =>
+    ipcRenderer.invoke(IPC.PRICE_TARGET_ADD, input) as ReturnType<KokinCryptoAPI['addPriceTarget']>,
+
+  removePriceTarget: (id) =>
+    ipcRenderer.invoke(IPC.PRICE_TARGET_REMOVE, id) as ReturnType<KokinCryptoAPI['removePriceTarget']>,
+
+  setPriceTargetEnabled: (id, enabled) =>
+    ipcRenderer.invoke(IPC.PRICE_TARGET_SET_ENABLED, id, enabled) as ReturnType<
+      KokinCryptoAPI['setPriceTargetEnabled']
+    >,
+
   getSettings: () => ipcRenderer.invoke(IPC.SETTINGS_GET) as ReturnType<KokinCryptoAPI['getSettings']>,
 
   setSettings: (patch) =>

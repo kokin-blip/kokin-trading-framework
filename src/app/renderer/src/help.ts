@@ -11,6 +11,11 @@ export interface HelpEntry {
 }
 
 export const HELP: Record<string, HelpEntry> = {
+  // ── Alerts ──
+  priceTarget: {
+    title: 'Price alert',
+    body: 'Get notified once when a coin’s live price rises to (≥) or falls to (≤) a number you set. It fires a single notification and then pauses itself so it doesn’t nag — re-arm it anytime. Works on any Coinbase coin, whether you hold it or not.',
+  },
   // ── Allocation ──
   target: {
     title: 'Target weight',

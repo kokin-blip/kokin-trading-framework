@@ -13,6 +13,7 @@ import { WatchlistPanel } from './components/WatchlistPanel';
 import { SettingsPanel } from './components/SettingsPanel';
 import { AutoTradeControl } from './components/AutoTradeControl';
 import { AlertsBell } from './components/AlertsBell';
+import { AlertsPanel } from './components/AlertsPanel';
 import { Advisor } from './components/Advisor';
 
 export type Tab =
@@ -26,6 +27,7 @@ export type Tab =
   | 'longterm'
   | 'paper'
   | 'watch'
+  | 'alerts'
   | 'settings';
 
 const ORDER: Tab[] = [
@@ -39,6 +41,7 @@ const ORDER: Tab[] = [
   'longterm',
   'paper',
   'watch',
+  'alerts',
   'settings',
 ];
 
@@ -126,6 +129,13 @@ function Icon({ id }: { id: Tab }) {
         <circle cx="12" cy="12" r="3" />
       </svg>
     );
+  if (id === 'alerts')
+    return (
+      <svg {...common}>
+        <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+        <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+      </svg>
+    );
   // charts (and fallback)
   return (
     <svg {...common}>
@@ -146,6 +156,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'longterm', label: 'Long-term' },
   { id: 'paper', label: 'Paper' },
   { id: 'watch', label: 'Watch' },
+  { id: 'alerts', label: 'Alerts' },
 ];
 
 const SPRING = [0.32, 0.72, 0, 1] as const;
@@ -420,6 +431,7 @@ export function App() {
             {tab === 'longterm' && <LongTermPanel />}
             {tab === 'paper' && <PaperWalletPanel />}
             {tab === 'watch' && <WatchlistPanel />}
+            {tab === 'alerts' && <AlertsPanel />}
             {tab === 'settings' && <SettingsPanel />}
           </motion.div>
         </AnimatePresence>

@@ -7,8 +7,16 @@
  * OS notifications + the history log live in the app shell, not here.
  */
 
+import type { AssetRef } from '../types/portfolio';
+
 /** What an alert is about. */
-export type AlertKind = 'allocation_drift' | 'regime_change' | 'big_move' | 'paper_trade' | 'paper_profit';
+export type AlertKind =
+  | 'allocation_drift'
+  | 'regime_change'
+  | 'big_move'
+  | 'price_target'
+  | 'paper_trade'
+  | 'paper_profit';
 
 /** How loud an alert is. `warn` = needs attention; `info` = FYI. */
 export type AlertSeverity = 'info' | 'warn';
@@ -27,6 +35,28 @@ export interface Alert {
   at: number;
 }
 
+/**
+ * A user-set price alert on one coin: notify when its live USD spot crosses the
+ * threshold. One-shot by design — the app disables it once it fires (`triggeredAt`)
+ * so it never re-nags; the user can re-arm it. `asset` is carried so any Coinbase
+ * coin can be priced, not just held ones.
+ */
+export interface PriceTarget {
+  id: string;
+  asset: AssetRef;
+  /** `above` fires when spot ≥ price; `below` fires when spot ≤ price. */
+  direction: 'above' | 'below';
+  /** USD threshold. */
+  price: number;
+  /** Optional user label, shown in the notification. */
+  note: string | null;
+  /** False = muted / already fired. */
+  enabled: boolean;
+  createdAt: number;
+  /** Unix ms it last fired, or `null` if it hasn't. */
+  triggeredAt: number | null;
+}
+
 /** Which rules are on, plus the big-move threshold. Persisted by the app. */
 export interface AlertRulesConfig {
   driftEnabled: boolean;
@@ -34,6 +64,8 @@ export interface AlertRulesConfig {
   bigMoveEnabled: boolean;
   /** Absolute 24h percent move on a held coin that fires a big-move alert. */
   bigMovePct: number;
+  /** Master toggle for user-set per-coin price targets. */
+  priceTargetEnabled: boolean;
   /** Paper-wallet / paper-auto-trade simulation notifications. */
   paperEnabled: boolean;
   /** Notify when paper-auto simulates a trade or stands down by guardrail. */
@@ -44,6 +76,19 @@ export interface AlertRulesConfig {
   paperProfitStepPct: number;
   /** Play an audible OS beep when a fresh notification batch fires. */
   soundEnabled: boolean;
+  /** Suppress native notifications during a nightly window (alerts still log). */
+  quietHoursEnabled: boolean;
+  /** Quiet-hours start/end as local 24h hours [0–23]. Wraps midnight if start > end. */
+  quietStartHour: number;
+  quietEndHour: number;
+}
+
+/** True when `hour` (local 0–23) is inside the [start,end) quiet window (wraps midnight). */
+export function isQuietHour(hour: number, startHour: number, endHour: number): boolean {
+  if (startHour === endHour) return false;
+  return startHour < endHour
+    ? hour >= startHour && hour < endHour
+    : hour >= startHour || hour < endHour;
 }
 
 export const DEFAULT_ALERT_RULES: AlertRulesConfig = {
@@ -51,11 +96,15 @@ export const DEFAULT_ALERT_RULES: AlertRulesConfig = {
   regimeEnabled: true,
   bigMoveEnabled: true,
   bigMovePct: 10,
+  priceTargetEnabled: true,
   paperEnabled: true,
   paperTradeEnabled: true,
   paperProfitEnabled: true,
   paperProfitStepPct: 5,
   soundEnabled: true,
+  quietHoursEnabled: false,
+  quietStartHour: 22,
+  quietEndHour: 8,
 };
 
 /** Current-state inputs the rules read (all derived from existing app views). */
@@ -66,6 +115,10 @@ export interface AlertInput {
   regimes: { symbol: string; action: string; bull: boolean }[];
   /** Held coins' 24h moves. */
   movers: { symbol: string; change24hPct: number | null }[];
+  /** User-set price alerts (any coin). Optional — defaults to none. */
+  priceTargets?: PriceTarget[];
+  /** Live USD spot by `AssetRef.id`, for evaluating price targets. */
+  prices?: Record<string, number>;
   config: AlertRulesConfig;
   /** Last-seen long-term action per symbol — to detect a *change*. */
   prevActions: Record<string, string>;
@@ -80,6 +133,12 @@ export interface AlertResult {
 
 function fmtPct(n: number, dp = 1): string {
   return `${n >= 0 ? '+' : '−'}${Math.abs(n).toFixed(dp)}`;
+}
+
+function fmtUsd(n: number): string {
+  // Sub-dollar coins need more precision than whole-dollar majors.
+  const dp = Math.abs(n) >= 1 ? 2 : 6;
+  return `$${n.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: dp })}`;
 }
 
 /**
@@ -138,6 +197,29 @@ export function evaluateAlerts(input: AlertInput): AlertResult {
           at: now,
         });
       }
+    }
+  }
+
+  // User-set per-coin price targets. Fires when live spot crosses the threshold;
+  // one-shot (the app disables the target on fire), so `key` is per-target, not
+  // per-crossing. `enabled` is the master + per-target gate.
+  if (config.priceTargetEnabled && input.priceTargets && input.prices) {
+    for (const t of input.priceTargets) {
+      if (!t.enabled) continue;
+      const price = input.prices[t.asset.id];
+      if (price === undefined || !Number.isFinite(price)) continue;
+      const hit = t.direction === 'above' ? price >= t.price : price <= t.price;
+      if (!hit) continue;
+      alerts.push({
+        key: `price:${t.id}`,
+        kind: 'price_target',
+        severity: 'warn',
+        title: `${t.asset.symbol} ${t.direction === 'above' ? 'hit' : 'fell to'} ${fmtUsd(t.price)}`,
+        body: `${t.asset.symbol} is at ${fmtUsd(price)} — your alert for ${
+          t.direction === 'above' ? '≥' : '≤'
+        } ${fmtUsd(t.price)}${t.note ? ` (${t.note})` : ''}.`,
+        at: now,
+      });
     }
   }
 
