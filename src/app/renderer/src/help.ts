@@ -210,6 +210,10 @@ export const HELP: Record<string, HelpEntry> = {
     title: 'Calmar ratio',
     body: 'Annual return divided by the worst drawdown. Higher is better — how much growth you got for the pain of the deepest dip.',
   },
+  contributionPlan: {
+    title: 'Grow \u00b7 contribution planner',
+    body: 'For a small account, regular contributions grow your portfolio far more than any strategy choice \u2014 IF fees don\u2019t eat them. This plans your contributions: amounts under the minimum useful trade get batched into fewer, bigger buys; each buy goes to whatever target you\u2019re most underweight, so new money rebalances you without selling (and without taxable events). The projections show the arithmetic of contributing alone, plus what it would have looked like at historical returns \u2014 illustrations, never promises. Nothing here places orders.',
+  },
   cashYield: {
     title: 'Cash yield assumption',
     body: 'When a defensive strategy raises cash, that money doesn\u2019t have to sit idle \u2014 parked in USDC rewards on Coinbase it currently earns roughly 4% APR. Set that rate here and the strategy backtests will credit it to each track\u2019s cash sleeve (fully-invested tracks are unaffected). Default is 0 \u2014 the conservative assumption that idle cash earns nothing. This models the yield; actually earning it means converting raised cash to USDC yourself.',

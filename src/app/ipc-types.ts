@@ -31,6 +31,10 @@ import type {
   PortfolioSnapshot,
   HarvestSummary,
   HarvestOpportunity,
+  ContributionCadence,
+  ContributionPlan,
+  ContributionProjection,
+  PlannedBuy,
 } from '../core/portfolio';
 import type {
   AutoTradeMode,
@@ -105,6 +109,16 @@ export type {
 export type { TiltDetail, StrategyBacktestResult, StrategyMetrics, SignificanceReport, SignificanceVerdict, WalkForwardResult, WalkForwardFold, WalkForwardVerdict, MetaLabelResult, MetaLabelVerdict, FeatureWeight, StrategyCostSummary, TrackResult, EquityPoint, TiltConfig };
 export type { AlgorithmAction };
 export type { RealityNotice, RealityNoticeKind, RealityNoticeSeverity };
+export type { ContributionCadence, ContributionPlan, ContributionProjection, PlannedBuy };
+
+/** The contribution plan + what the projections were based on. */
+export interface ContributionPlanView {
+  /** Null when the budget/targets can't produce a plan (e.g. no targets yet). */
+  plan: ContributionPlan | null;
+  /** Where the target mix came from. */
+  basedOn: 'targets' | 'holdings' | 'none';
+  asOf: number;
+}
 
 /** Named risk-appetite presets for the signal strategy. */
 export type TiltPreset = 'cautious' | 'balanced' | 'bold';
@@ -732,6 +746,7 @@ export const IPC = {
   STRATEGY_BACKTEST: 'kokincrypto:autotrade:backtest',
   META_LABEL_STUDY: 'kokincrypto:autotrade:meta-label',
   REALITY_CHECK: 'kokincrypto:autotrade:reality-check',
+  CONTRIBUTION_PLAN: 'kokincrypto:portfolio:contribution-plan',
   STRATEGY_CONFIG_GET: 'kokincrypto:autotrade:config-get',
   STRATEGY_CONFIG_SET: 'kokincrypto:autotrade:config-set',
   PLAYBACK_DATA: 'kokincrypto:playback:data',
@@ -848,6 +863,7 @@ export interface KokinCryptoAPI {
   /** Backtest hold vs passive vs signal vs momentum over real daily history. */
   getStrategyBacktest(rebalanceEveryDays?: number): Promise<StrategyBacktestView>;
   getRealityCheck(): Promise<RealityCheckView>;
+  getContributionPlan(budgetUsd: number, cadence: ContributionCadence): Promise<ContributionPlanView>;
   /** Supervised meta-label study (triple-barrier + purged-CV logistic) over the base mix. */
   getMetaLabelStudy(): Promise<MetaLabelStudyView>;
   /** The signal strategy's tunable tilt config. */

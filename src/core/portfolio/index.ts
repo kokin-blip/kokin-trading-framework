@@ -18,3 +18,11 @@ export { summarizePerformance, dayKey } from './performance';
 export type { PortfolioSnapshot, PerformanceSummary } from './performance';
 export { riskBudgetWeights } from './risk-budget';
 export type { RiskBudgetMethod } from './risk-budget';
+export { planContribution, PERIODS_PER_YEAR } from './contribution';
+export type {
+  ContributionCadence,
+  ContributionPlan,
+  ContributionPlanInput,
+  ContributionProjection,
+  PlannedBuy,
+} from './contribution';

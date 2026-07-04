@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import type { PortfolioView, AssetRef, TaxLot, Holding, CoinYield } from '../../../ipc-types';
 import { InfoHint } from './InfoHint';
+import { ContributionPlanCard } from './ContributionPlanCard';
 
 function fmtUsd(n: number | null, dp = 2): string {
   if (n === null) return '—';
@@ -559,6 +560,7 @@ export function PortfolioPanel() {
           )}
         </div>
       )}
+      <ContributionPlanCard />
       <p style={{ margin: 0, fontSize: '0.66rem', color: 'var(--text-dim)' }}>
         Lot-accurate tracker — each acquisition is a tax lot (cost basis preserved), priced live off
         free market data. Click a position to see its lots. Wallet sync arrives with the Coinbase

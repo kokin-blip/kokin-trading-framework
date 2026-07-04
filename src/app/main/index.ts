@@ -81,6 +81,7 @@ import {
   harvestOpportunities,
   disposalsToCsv,
   riskBudgetWeights,
+  planContribution,
 } from '../../core/portfolio';
 import type {
   AssetRef,
@@ -178,6 +179,8 @@ import {
   type MetaLabelStudyView,
   type RealityCheckView,
   type SignificanceVerdict,
+  type ContributionCadence,
+  type ContributionPlanView,
   type PlaybackData,
   type PaperResult,
   type PaperWalletView,
@@ -1550,6 +1553,70 @@ async function getRealityCheck(): Promise<RealityCheckView> {
     paperArmed: canExecute(auto.mode, auto.killed),
   });
   return { notices, asOf: now };
+}
+
+const TRACK_LABEL: Record<string, string> = {
+  passive: 'Passive',
+  signal: 'Signal',
+  momentum: 'Momentum',
+  voltarget: 'Vol-target',
+  trendvol: 'Trend+Vol',
+};
+
+/**
+ * Contribution planner ("Grow"): fee-aware batching + drift-correcting buy
+ * schedule + honest projections. Targets come from the saved allocation, else
+ * equal-weight current holdings. Historical-return scenarios come from the
+ * scoreboard (hold + the auto pick's track) and are labeled as illustrations.
+ */
+async function getContributionPlan(
+  budgetUsd: number,
+  cadence: ContributionCadence,
+): Promise<ContributionPlanView> {
+  const now = Date.now();
+  const holdings = await pricedHoldings();
+  const stored = db ? getAllocationPolicy(db) : { targets: [], rebalanceBandPct: 5 };
+  let basedOn: ContributionPlanView['basedOn'] = 'none';
+  let targets: { assetId: string; weight: number }[] = [];
+  if (stored.targets.length > 0) {
+    basedOn = 'targets';
+    targets = stored.targets;
+  } else if (holdings.length > 0) {
+    basedOn = 'holdings';
+    targets = holdings.map((h) => ({ assetId: h.asset.id, weight: 1 / holdings.length }));
+  }
+
+  const scenarios: { label: string; annualReturnPct: number }[] = [];
+  try {
+    const bt = await getStrategyBacktest(7);
+    if (bt.days >= 200) {
+      const years = (bt.days / 365).toFixed(1);
+      scenarios.push({
+        label: `If it grew like buy & hold did (last ${years}y)`,
+        annualReturnPct: bt.hold.metrics.annualizedReturnPct,
+      });
+      const pick = pickAutoStrategy(bt);
+      if (pick.basis !== 'fallback') {
+        scenarios.push({
+          label: `If it grew like ${TRACK_LABEL[pick.strategy] ?? pick.strategy} did (last ${years}y)`,
+          annualReturnPct: bt[pick.strategy].metrics.annualizedReturnPct,
+        });
+      }
+    }
+  } catch {
+    // No history → projections just show the contributions-only row.
+  }
+
+  const cad: ContributionCadence =
+    cadence === 'biweekly' || cadence === 'monthly' ? cadence : 'weekly';
+  const plan = planContribution({
+    budgetUsd: Number(budgetUsd) || 0,
+    cadence: cad,
+    targets,
+    holdings: holdings.map((h) => ({ assetId: h.asset.id, valueUsd: h.valueUsd ?? 0 })),
+    scenarios,
+  });
+  return { plan, basedOn: targets.length === 0 ? 'none' : basedOn, asOf: now };
 }
 
 /** Build the base-mix's weighted, normalized close index (start = 100) for the ML study. */
@@ -3650,6 +3717,9 @@ function registerIpc(): void {
   ipcMain.handle(IPC.STRATEGY_COMPARE, () => getStrategyComparison());
   ipcMain.handle(IPC.META_LABEL_STUDY, () => getMetaLabelStudy());
   ipcMain.handle(IPC.REALITY_CHECK, () => getRealityCheck());
+  ipcMain.handle(IPC.CONTRIBUTION_PLAN, (_event, budgetUsd: number, cadence: ContributionCadence) =>
+    getContributionPlan(budgetUsd, cadence),
+  );
   ipcMain.handle(IPC.STRATEGY_BACKTEST, (_event, rebalanceEveryDays?: number) =>
     getStrategyBacktest(rebalanceEveryDays),
   );
