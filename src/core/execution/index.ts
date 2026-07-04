@@ -88,6 +88,32 @@ export {
   type WalkForwardVerdict,
 } from './walk-forward';
 export {
+  pickAutoStrategy,
+  MIN_PICK_DAYS,
+  type ConcreteAutoStrategy,
+  type StrategyPick,
+  type StrategyPickBasis,
+} from './strategy-pick';
+export {
+  rotationTargets,
+  backtestRotation,
+  DEFAULT_ROTATION_CONFIG,
+  type RotationConfig,
+  type RotationPick,
+  type RotationTargetsResult,
+  type RotationBacktestOptions,
+  type RotationBacktestResult,
+  type RotationTrackMetrics,
+} from './rotation';
+export {
+  realityCheckNotices,
+  smallPortfolioFloorUsd,
+  type RealityNotice,
+  type RealityNoticeKind,
+  type RealityNoticeSeverity,
+  type RealityCheckInput,
+} from './reality-check';
+export {
   runMetaLabelStudy,
   type MetaLabelResult,
   type MetaLabelVerdict,
