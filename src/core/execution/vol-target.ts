@@ -29,13 +29,19 @@ export interface VolTargetConfig {
   belowTrendMaxExposure: number;
 }
 
+// Evidence-backed defaults (2026-07-04 sweeps, vault note 31): targetVolPct 40
+// (was 50) ranked above 50/60 across cadences for the trendvol combo, and
+// belowTrendMaxExposure 0.7 (was 0.5) — with momentum's own harsher defensive
+// scaling, double-punishing below-trend tape cost return without cutting
+// drawdown. Combined candidate: rolling mean Sortino 1.20→1.70, worst window
+// DD −31%→−24%, full-window +71%→+101%.
 export const DEFAULT_VOL_TARGET_CONFIG: VolTargetConfig = {
-  targetVolPct: 50,
+  targetVolPct: 40,
   volLookbackDays: 30,
   minExposure: 0.1,
   maxExposure: 1,
   trendGateDays: 100,
-  belowTrendMaxExposure: 0.5,
+  belowTrendMaxExposure: 0.7,
 };
 
 export interface VolTargetResult {

@@ -119,6 +119,22 @@ describe('backtestStrategies', () => {
     expect(base8.signal.equity.at(-1)!.value).toBeGreaterThan(base0.signal.equity.at(-1)!.value);
   });
 
+  it('exposureScale of 0 sends voltarget and trendvol fully to cash; >1 never leverages', () => {
+    const closes = { BTC: rising(100, 1, 80), ETH: rising(100, 1, 80) };
+    const opts = { warmup: 10, rebalanceEveryDays: 4, commissionPct: 0, evalSignal: holdAll };
+    const zeroed = backtestStrategies(closes, base, { ...opts, exposureScale: new Array(80).fill(0) });
+    // All-cash from the first rebalance on: equity flatlines after day 4.
+    const eq = zeroed.voltarget.equity;
+    expect(eq.at(-1)!.value).toBeCloseTo(eq[4]!.value, 6);
+    expect(zeroed.trendvol.equity.at(-1)!.value).toBeCloseTo(zeroed.trendvol.equity[4]!.value, 6);
+    // Scale 5 must not exceed fully-invested (≤ the unscaled voltarget curve in a calm uptrend at max exposure).
+    const boosted = backtestStrategies(closes, base, { ...opts, exposureScale: new Array(80).fill(5) });
+    const plain = backtestStrategies(closes, base, opts);
+    expect(boosted.voltarget.equity.at(-1)!.value).toBeCloseTo(plain.voltarget.equity.at(-1)!.value, 4);
+    // Other tracks are untouched by the scale.
+    expect(zeroed.passive.equity.at(-1)!.value).toBeCloseTo(plain.passive.equity.at(-1)!.value, 6);
+  });
+
   it('trendvol matches voltarget when momentum has no defensive read (uniform uptrend)', () => {
     // In a steady identical uptrend, momentum keeps the base weights (no relative
     // spread, positive absolute momentum, low vol) so the combo reduces to the

@@ -1025,7 +1025,7 @@ async function refreshStrategyPick(): Promise<StrategyPick> {
     return strategyPickCache.pick;
   }
   if (!strategyPickInFlight) {
-    strategyPickInFlight = getStrategyBacktest(7)
+    strategyPickInFlight = getStrategyBacktest(DEFAULT_SCOREBOARD_CADENCE_DAYS)
       .then((bt) => pickAutoStrategy(bt))
       .catch(() => pickAutoStrategy(null))
       .then((pick) => {
@@ -1516,8 +1516,11 @@ const backtestEvalSignal = (closes: number[]) => {
 /** Verdict + window of the most recent scoreboard run — feeds the reality check. */
 let lastBacktestMeta: { verdict: SignificanceVerdict; days: number } | null = null;
 
-async function getStrategyBacktest(rebalanceEveryDays = 7): Promise<StrategyBacktestView> {
-  const cadence = Math.max(1, Math.min(60, Math.floor(Number(rebalanceEveryDays) || 7)));
+/** Default scoreboard cadence (days) — 14d beat 7d across the aligned sweeps. */
+const DEFAULT_SCOREBOARD_CADENCE_DAYS = 14;
+
+async function getStrategyBacktest(rebalanceEveryDays = DEFAULT_SCOREBOARD_CADENCE_DAYS): Promise<StrategyBacktestView> {
+  const cadence = Math.max(1, Math.min(60, Math.floor(Number(rebalanceEveryDays) || DEFAULT_SCOREBOARD_CADENCE_DAYS)));
   const now = Date.now();
   const mix = await resolveMixCloses();
   const result = backtestStrategies(mix.closesById, mix.baseMix, {
@@ -1531,7 +1534,7 @@ async function getStrategyBacktest(rebalanceEveryDays = 7): Promise<StrategyBack
   lastBacktestMeta = { verdict: result.significance.verdict, days: result.days };
   // Record the day's evidence trail on default-cadence runs only, so the DSR
   // history is one consistent series (7d is what the gate is judged on).
-  if (db && cadence === 7 && result.days > 0) {
+  if (db && cadence === DEFAULT_SCOREBOARD_CADENCE_DAYS && result.days > 0) {
     upsertEvidenceSnapshot(evidenceFromBacktest(result, dayKey(now)), db);
   }
   const basedOn: StrategyBacktestView['basedOn'] = mix.basedOn === 'coin' ? 'majors' : mix.basedOn;
@@ -1545,7 +1548,7 @@ async function getStrategyBacktest(rebalanceEveryDays = 7): Promise<StrategyBack
  */
 async function getEvidenceTracker(): Promise<EvidenceTrackerView> {
   const now = Date.now();
-  const bt = await getStrategyBacktest(7); // also records today's snapshot
+  const bt = await getStrategyBacktest(DEFAULT_SCOREBOARD_CADENCE_DAYS); // also records today's snapshot
   const snapshot = evidenceFromBacktest(bt, dayKey(now));
   const gate = evidenceGateChecklist(snapshot);
   const history = db
@@ -1647,7 +1650,7 @@ async function getContributionPlan(
 
   const scenarios: { label: string; annualReturnPct: number }[] = [];
   try {
-    const bt = await getStrategyBacktest(7);
+    const bt = await getStrategyBacktest(DEFAULT_SCOREBOARD_CADENCE_DAYS);
     if (bt.days >= 200) {
       const years = (bt.days / 365).toFixed(1);
       scenarios.push({

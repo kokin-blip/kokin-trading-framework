@@ -23,15 +23,16 @@ export interface MomentumConfig {
   targetVolatilityPct: number;
 }
 
-// lookbackDays 120 (was 90): the 2026-07-04 deep-history sweep (scripts/
-// research-deep.mts — 72 configs × 3 tracks over rolling 2y windows of ~5y of
-// Coinbase daily closes) ranked every lb120 config above every lb90 config by
-// mean Sortino, robust across 7/14/30d cadences. See vault note 28.
+// Evidence-backed defaults (scripts/research-deep.mts, rolling 2y windows over
+// ~5y of calendar-aligned Coinbase closes; vault notes 28 + 31):
+//  - lookbackDays 120 (was 90): every lb120 config beat every lb90 config.
+//  - defensiveScale 0.2 (was 0.35): cutting negative-momentum assets harder
+//    ranked top of the 81-config defensive sweep on mean Sortino AND worst DD.
 export const DEFAULT_MOMENTUM_CONFIG: MomentumConfig = {
   lookbackDays: 120,
   volatilityDays: 30,
   maxRelativeTilt: 0.35,
-  defensiveScale: 0.35,
+  defensiveScale: 0.2,
   targetVolatilityPct: 55,
 };
 

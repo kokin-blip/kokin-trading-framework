@@ -65,17 +65,31 @@ function commonLength(
   return lengths.length === 0 ? 0 : Math.min(...lengths);
 }
 
-function sliceWindow(
+/**
+ * Trim every series to the shared most-recent `L` days so a window index means
+ * the SAME calendar day for every asset. (Without this, assets with longer
+ * histories would contribute a different historical period to each window.)
+ */
+function alignTails(
   closesById: Record<string, number[]>,
   baseTargets: { assetId: string; weight: number }[],
-  start: number,
-  end: number,
+  L: number,
 ): Record<string, number[]> {
   const out: Record<string, number[]> = {};
   for (const t of baseTargets) {
     const series = closesById[t.assetId];
-    if (series && series.length > 0) out[t.assetId] = series.slice(start, end);
+    if (series && series.length > 0) out[t.assetId] = series.slice(-L);
   }
+  return out;
+}
+
+function sliceWindow(
+  aligned: Record<string, number[]>,
+  start: number,
+  end: number,
+): Record<string, number[]> {
+  const out: Record<string, number[]> = {};
+  for (const [id, series] of Object.entries(aligned)) out[id] = series.slice(start, end);
   return out;
 }
 
@@ -94,6 +108,7 @@ export function evaluateMomentumResearch(
   const windowDays = Math.max(opts.warmup + 2, Math.floor(opts.windowDays));
   const stepDays = Math.max(1, Math.floor(opts.stepDays));
   if (L < windowDays || candidates.length === 0) return [];
+  const aligned = alignTails(closesById, baseTargets, L);
 
   const starts: number[] = [];
   for (let start = 0; start + windowDays <= L; start += stepDays) starts.push(start);
@@ -110,7 +125,7 @@ export function evaluateMomentumResearch(
         evalSignal: opts.evalSignal,
         ...(opts.commissionPct !== undefined ? { commissionPct: opts.commissionPct } : {}),
       };
-      const r = backtestStrategies(sliceWindow(closesById, baseTargets, start, end), baseTargets, backtestOpts);
+      const r = backtestStrategies(sliceWindow(aligned, start, end), baseTargets, backtestOpts);
       const score = objective(r.momentum.metrics);
       return {
         start,

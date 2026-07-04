@@ -261,7 +261,7 @@ const BASED_ON_LABEL: Record<StrategyBacktestView['basedOn'], string> = {
 export function StrategyBacktestCard() {
   const [view, setView] = useState<StrategyBacktestView | null>(null);
   const [loading, setLoading] = useState(true);
-  const [cadence, setCadence] = useState(7);
+  const [cadence, setCadence] = useState(14);
 
   useEffect(() => {
     let alive = true;

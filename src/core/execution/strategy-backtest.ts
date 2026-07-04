@@ -141,6 +141,13 @@ export interface StrategyBacktestOptions {
    * unaffected and defensive tracks are only credited for cash they hold.
    */
   cashAprPct?: number;
+  /**
+   * Optional per-day exposure multiplier applied to the voltarget and trendvol
+   * exposure at each rebalance (research seam — e.g. a Fear & Greed contrarian
+   * overlay). Indexed like the ALIGNED close series (length L, oldest first);
+   * missing/out-of-range days default to 1. Total invested weight stays ≤ 1.
+   */
+  exposureScale?: number[];
   /** Per-asset read for the signal track; same fn applied to each asset's closes. */
   evalSignal: SignalEvaluator;
 }
@@ -490,7 +497,12 @@ export function backtestStrategies(
       // Vol-target: scale the base mix's exposure to a target vol (+ trend gate),
       // reading the base-mix index up to today. Remainder is cash.
       const vt = volTargetTargets(baseTargetList, mixIndex.slice(0, i + 1), opts.volTarget);
-      const voltargetWeights = new Map(vt.targets.map((t) => [t.assetId, t.weight]));
+      // External exposure modifier (e.g. F&G overlay): scale the vol-target
+      // exposure, never past fully invested.
+      const scale = Math.max(0, opts.exposureScale?.[i] ?? 1);
+      const scaledExposure = Math.min(1, vt.exposure * scale);
+      const vtFactor = vt.exposure > 0 ? scaledExposure / vt.exposure : 0;
+      const voltargetWeights = new Map(vt.targets.map((t) => [t.assetId, t.weight * vtFactor]));
       voltarget = rebalance(voltarget.cash, voltarget.units, prices, voltargetWeights, tradeCosts);
       voltargetCosts = addCost(voltargetCosts, voltarget);
 
@@ -498,7 +510,7 @@ export function backtestStrategies(
       // decides HOW MUCH is invested. Momentum weights already sum ≤ 1 (its own
       // defensive cash), so scaling by exposure only ever gets more defensive.
       const trendvolWeights = new Map<string, number>();
-      for (const [id, w] of momentumWeights) trendvolWeights.set(id, w * vt.exposure);
+      for (const [id, w] of momentumWeights) trendvolWeights.set(id, w * scaledExposure);
       trendvol = rebalance(trendvol.cash, trendvol.units, prices, trendvolWeights, tradeCosts);
       trendvolCosts = addCost(trendvolCosts, trendvol);
     }

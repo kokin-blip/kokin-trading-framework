@@ -126,6 +126,10 @@ async function main(): Promise<void> {
   // Score = mean Sortino across windows; also track worst-window drawdown.
   console.log('\n=== Rolling-window sweep (2y windows, 6mo step) ===');
   const L = Math.min(...symbols.map((s) => closesById[s]!.length));
+  // Calendar-align: trim every series to the shared most-recent L days FIRST,
+  // so window index i is the same day for every asset.
+  const alignedById: Record<string, number[]> = {};
+  for (const sym of symbols) alignedById[sym] = closesById[sym]!.slice(-L);
   const windowDays = 730 + baseOpts.warmup;
   const stepDays = 182;
   const starts: number[] = [];
@@ -169,7 +173,7 @@ async function main(): Promise<void> {
     const perTrack: Record<string, { sortinos: number[]; rets: number[]; dds: number[]; wins: number }> = {};
     for (const s of starts) {
       const slice: Record<string, number[]> = {};
-      for (const sym of symbols) slice[sym] = closesById[sym]!.slice(s, s + windowDays);
+      for (const sym of symbols) slice[sym] = alignedById[sym]!.slice(s, s + windowDays);
       const r = backtestStrategies(slice, base, {
         ...baseOpts,
         rebalanceEveryDays: cand.cadence,
@@ -300,12 +304,200 @@ async function rotationStudy(): Promise<void> {
   for (const row of rows) console.log(row.line);
 }
 
+/** Full daily Fear & Greed history from alternative.me (free, keyless), oldest-first. */
+async function fetchFearGreedHistory(): Promise<{ timeS: number; value: number }[]> {
+  const res = await http.getJson<{ data: { timestamp: string; value: string }[] }>(
+    'https://api.alternative.me/fng/?limit=0&format=json',
+  );
+  if (!res.ok || !Array.isArray(res.data.data)) return [];
+  return res.data.data
+    .map((d) => ({ timeS: Number(d.timestamp), value: Number(d.value) }))
+    .filter((d) => Number.isFinite(d.timeS) && Number.isFinite(d.value))
+    .sort((a, b) => a.timeS - b.timeS);
+}
+
+/**
+ * Evidence pass 2: (a) sweep the previously-unswept defensive knobs on
+ * calendar-aligned rolling windows; (b) race trendvol with/without a
+ * contrarian Fear & Greed exposure overlay built from real 2018+ history.
+ */
+async function sweep2Study(): Promise<void> {
+  console.log(`\n=== Sweep 2: defensive knobs + Fear & Greed overlay ===`);
+  const closesById: Record<string, number[]> = {};
+  for (const coin of MAJORS) {
+    const hist = await fetchCoinbaseDailyHistory(http, coin, { maxDays: DAYS });
+    if (hist.length > 0) closesById[coin.symbol] = hist.map((h) => h.close);
+    await sleep(350);
+  }
+  const symbols = Object.keys(closesById);
+  const base = symbols.map((sym) => ({ assetId: sym, weight: 1 / symbols.length }));
+  const warmup = DEFAULT_LONG_TERM_PARAMS.trendPeriod;
+  const L = Math.min(...symbols.map((sym) => closesById[sym]!.length));
+  const aligned: Record<string, number[]> = {};
+  for (const sym of symbols) aligned[sym] = closesById[sym]!.slice(-L);
+
+  const windowDays = 730 + warmup;
+  const stepDays = 182;
+  const starts: number[] = [];
+  for (let st = 0; st + windowDays <= L; st += stepDays) starts.push(st);
+  if (starts.length === 0) starts.push(0);
+  console.log(`  ${symbols.join('/')}: ${L}d aligned, ${starts.length} rolling windows`);
+
+  const mean = (xs: number[]) => xs.reduce((a, x) => a + x, 0) / Math.max(1, xs.length);
+  const runWindows = (
+    opts: Partial<StrategyBacktestOptions>,
+    scaleFull?: number[],
+  ): { track: 'momentum' | 'voltarget' | 'trendvol'; mSortino: number; mRet: number; worstDd: number }[] => {
+    const per: Record<string, { so: number[]; re: number[]; dd: number[] }> = {};
+    for (const st of starts) {
+      const slice: Record<string, number[]> = {};
+      for (const sym of symbols) slice[sym] = aligned[sym]!.slice(st, st + windowDays);
+      const r = backtestStrategies(slice, base, {
+        warmup,
+        rebalanceEveryDays: 7,
+        commissionPct: 0.1,
+        evalSignal,
+        ...opts,
+        ...(scaleFull ? { exposureScale: scaleFull.slice(st, st + windowDays) } : {}),
+      });
+      for (const k of ['momentum', 'voltarget', 'trendvol'] as const) {
+        const b = (per[k] ??= { so: [], re: [], dd: [] });
+        b.so.push(r[k].metrics.sortino ?? 0);
+        b.re.push(r[k].metrics.totalReturnPct);
+        b.dd.push(r[k].metrics.maxDrawdownPct);
+      }
+    }
+    return (['momentum', 'voltarget', 'trendvol'] as const).map((track) => ({
+      track,
+      mSortino: mean(per[track]!.so),
+      mRet: mean(per[track]!.re),
+      worstDd: Math.min(...per[track]!.dd),
+    }));
+  };
+
+  // --- (a) defensive knobs ---
+  console.log('\n  (a) defensive-knob sweep (lb120/tv50/tg100 fixed):');
+  console.log('  config                       track      mSortino  mRet%   worstDD%');
+  const rows: { id: string; track: string; mSortino: number; line: string }[] = [];
+  for (const defensiveScale of [0.2, 0.35, 0.5]) {
+    for (const maxRelativeTilt of [0.2, 0.35, 0.5]) {
+      for (const belowTrendMaxExposure of [0.3, 0.5, 0.7]) {
+        const id = `ds${defensiveScale}-rt${maxRelativeTilt}-bt${belowTrendMaxExposure}`;
+        const res = runWindows({
+          momentum: { lookbackDays: 120, volatilityDays: 30, maxRelativeTilt, defensiveScale, targetVolatilityPct: 55 },
+          volTarget: { targetVolPct: 50, volLookbackDays: 30, minExposure: 0.1, maxExposure: 1, trendGateDays: 100, belowTrendMaxExposure },
+        });
+        for (const r of res) {
+          rows.push({
+            id,
+            track: r.track,
+            mSortino: r.mSortino,
+            line: `  ${id.padEnd(28)}${r.track.padEnd(10)}${fmt(r.mSortino)}  ${fmt(r.mRet, 1)}  ${fmt(r.worstDd, 1)}`,
+          });
+        }
+      }
+    }
+  }
+  rows.sort((a, b) => b.mSortino - a.mSortino);
+  for (const r of rows.slice(0, 12)) console.log(r.line);
+  const dflt = rows.filter((r) => r.id === 'ds0.35-rt0.35-bt0.5');
+  console.log('  current defaults (ds0.35-rt0.35-bt0.5):');
+  for (const r of dflt) console.log(`${r.line}   (rank ${rows.indexOf(r) + 1}/${rows.length})`);
+
+  // --- (b) Fear & Greed contrarian overlay on trendvol ---
+  console.log('\n  (b) Fear & Greed contrarian overlay (real alternative.me history):');
+  const fg = await fetchFearGreedHistory();
+  if (fg.length === 0) {
+    console.log('  F&G history unavailable — skipping.');
+    return;
+  }
+  // Align: both series end ~today; take the last L values (pad head with 50 = neutral).
+  const fgVals = fg.map((d) => d.value);
+  const fgTail = fgVals.slice(-L);
+  const padded = new Array(Math.max(0, L - fgTail.length)).fill(50).concat(fgTail);
+  console.log(`  F&G: ${fg.length}d history, ${fgTail.length}d overlapping the aligned window`);
+  const variants: { id: string; scale: (v: number) => number }[] = [
+    { id: 'baseline (no overlay)', scale: () => 1 },
+    { id: 'contrarian both ways', scale: (v) => (v <= 20 ? 1.2 : v <= 30 ? 1.1 : v >= 75 ? 0.7 : v >= 60 ? 0.85 : 1) },
+    { id: 'trim greed only', scale: (v) => (v >= 75 ? 0.7 : v >= 60 ? 0.85 : 1) },
+    { id: 'lean into fear only', scale: (v) => (v <= 20 ? 1.2 : v <= 30 ? 1.1 : 1) },
+  ];
+  console.log('  variant                      track      mSortino  mRet%   worstDD%');
+  for (const v of variants) {
+    const scaleSeries = padded.map((x) => v.scale(x));
+    const res = runWindows({}, v.id === 'baseline (no overlay)' ? undefined : scaleSeries);
+    for (const r of res.filter((x) => x.track !== 'momentum')) {
+      console.log(`  ${v.id.padEnd(28)}${r.track.padEnd(10)}${fmt(r.mSortino)}  ${fmt(r.mRet, 1)}  ${fmt(r.worstDd, 1)}`);
+    }
+  }
+
+  // --- (c) combined-candidate validation: current defaults vs the sweep winner ---
+  console.log('\n  (c) combined candidate vs current defaults (rolling + full window):');
+  const combos: { id: string; cadence: number; mom: NonNullable<StrategyBacktestOptions['momentum']>; vt: NonNullable<StrategyBacktestOptions['volTarget']> }[] = [
+    {
+      id: 'CURRENT c7 lb120 tv50 tg100 ds.35 rt.35 bt.5',
+      cadence: 7,
+      mom: { lookbackDays: 120, volatilityDays: 30, maxRelativeTilt: 0.35, defensiveScale: 0.35, targetVolatilityPct: 55 },
+      vt: { targetVolPct: 50, volLookbackDays: 30, minExposure: 0.1, maxExposure: 1, trendGateDays: 100, belowTrendMaxExposure: 0.5 },
+    },
+    {
+      id: 'CANDIDATE c14 lb120 tv40 tg100 ds.2 rt.35 bt.7',
+      cadence: 14,
+      mom: { lookbackDays: 120, volatilityDays: 30, maxRelativeTilt: 0.35, defensiveScale: 0.2, targetVolatilityPct: 55 },
+      vt: { targetVolPct: 40, volLookbackDays: 30, minExposure: 0.1, maxExposure: 1, trendGateDays: 100, belowTrendMaxExposure: 0.7 },
+    },
+  ];
+  console.log('  config                                        track      mSortino  mRet%   worstDD%');
+  for (const c of combos) {
+    const per: Record<string, { so: number[]; re: number[]; dd: number[] }> = {};
+    for (const st of starts) {
+      const slice: Record<string, number[]> = {};
+      for (const sym of symbols) slice[sym] = aligned[sym]!.slice(st, st + windowDays);
+      const r = backtestStrategies(slice, base, {
+        warmup,
+        rebalanceEveryDays: c.cadence,
+        commissionPct: 0.1,
+        evalSignal,
+        momentum: c.mom,
+        volTarget: c.vt,
+      });
+      for (const k of ['momentum', 'trendvol'] as const) {
+        const b = (per[k] ??= { so: [], re: [], dd: [] });
+        b.so.push(r[k].metrics.sortino ?? 0);
+        b.re.push(r[k].metrics.totalReturnPct);
+        b.dd.push(r[k].metrics.maxDrawdownPct);
+      }
+    }
+    for (const k of ['momentum', 'trendvol'] as const) {
+      const b = per[k]!;
+      console.log(`  ${c.id.padEnd(46)}${k.padEnd(10)}${fmt(mean(b.so))}  ${fmt(mean(b.re), 1)}  ${fmt(Math.min(...b.dd), 1)}`);
+    }
+    const full = backtestStrategies(aligned, base, {
+      warmup,
+      rebalanceEveryDays: c.cadence,
+      commissionPct: 0.1,
+      evalSignal,
+      momentum: c.mom,
+      volTarget: c.vt,
+    });
+    console.log(
+      `  ${''.padEnd(46)}full-window trendvol: ret ${fmt(full.trendvol.metrics.totalReturnPct, 1)}%  DD ${fmt(full.trendvol.metrics.maxDrawdownPct, 1)}%  Sortino ${fmt(full.trendvol.metrics.sortino)}  DSR ${full.significance.dsr === null ? '—' : Math.round(full.significance.dsr * 100) + '%'} (leader ${full.significance.leader})`,
+    );
+  }
+}
+
 const ONLY_ROTATION = process.argv.includes('--only-rotation');
 const WITH_ROTATION = ONLY_ROTATION || process.argv.includes('--rotation');
+const ONLY_SWEEP2 = process.argv.includes('--only-sweep2');
 
 async function run(): Promise<void> {
+  if (ONLY_SWEEP2) {
+    await sweep2Study();
+    return;
+  }
   if (!ONLY_ROTATION) await main();
   if (WITH_ROTATION) await rotationStudy();
+  if (process.argv.includes('--sweep2')) await sweep2Study();
 }
 
 void run();
