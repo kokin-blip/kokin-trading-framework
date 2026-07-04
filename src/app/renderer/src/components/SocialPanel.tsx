@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { SocialConsensus, SocialView } from '../../../ipc-types';
 import { InfoHint } from './InfoHint';
 
-type SocialStatus = Pick<SocialView, 'geminiConnected' | 'lunarConnected'>;
+type SocialStatus = Pick<SocialView, 'geminiConnected' | 'primaryConnected'>;
 
 function fmtSignedPct(n: number): string {
   const v = Math.round(n * 100);
@@ -126,12 +126,12 @@ function ConsensusRow({ c }: { c: SocialConsensus }) {
           <strong style={{ color: 'var(--text-muted)' }}>Primary social read</strong>
           {c.signal ? (
             <div style={{ marginTop: '0.3rem', display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
-              <span>Galaxy {fmtNum(c.signal.galaxyScore)}</span>
-              <span>AltRank {fmtNum(c.signal.altRank)}</span>
+              <span>Bull {fmtNum(c.signal.galaxyScore)}%</span>
+              {c.signal.altRank !== null && <span>Trending #{fmtNum(c.signal.altRank)}</span>}
               <span>Sent {fmtSignedPct(c.signal.sentiment ?? 0)}</span>
             </div>
           ) : (
-            <div style={{ marginTop: '0.3rem' }}>Not connected or no usable metric.</div>
+            <div style={{ marginTop: '0.3rem' }}>No usable metric for this coin.</div>
           )}
         </div>
         <div style={{ borderTop: '1px solid var(--border)', paddingTop: '0.5rem' }}>
@@ -167,7 +167,7 @@ export function SocialPanel() {
     try {
       const next = await window.kokincrypto.getSocialConsensus();
       setView(next);
-      setStatus({ geminiConnected: next.geminiConnected, lunarConnected: next.lunarConnected });
+      setStatus({ geminiConnected: next.geminiConnected, primaryConnected: next.primaryConnected });
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Social read failed.');
     } finally {
@@ -175,7 +175,7 @@ export function SocialPanel() {
     }
   }
 
-  const connected = !!status && (status.geminiConnected || status.lunarConnected);
+  const connected = !!status && (status.geminiConnected || status.primaryConnected);
   const rows = view?.consensus ?? [];
 
   return (
@@ -189,14 +189,15 @@ export function SocialPanel() {
           Read the crowd first, then let AI sanity-check it.
         </h1>
         <p style={{ margin: '0.6rem 0 0', color: 'var(--text-muted)', fontSize: '0.85rem', maxWidth: 700, lineHeight: 1.55 }}>
-          LunarCrush is the primary social signal. Gemini is a secondary check that confirms,
-          cautions, or explains the read. Together they produce one conclusion; neither places
-          trades or overrides the price, trend, regime, or paper-evidence gates.
+          CoinGecko community signals (crowd sentiment, watchlist attention, trending) are the
+          primary social read — free and keyless. Gemini is a secondary check that confirms,
+          cautions, or explains it. Together they produce one conclusion; neither places trades
+          or overrides the price, trend, regime, or paper-evidence gates.
         </p>
       </div>
 
       <div className="glass-card" style={{ padding: '1rem 1.25rem', display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
-        {sourceChip(!!status?.lunarConnected, 'LunarCrush primary', 'Main social metrics source.')}
+        {sourceChip(!!status?.primaryConnected, 'CoinGecko social', 'Free, keyless primary source: crowd sentiment votes, watchlist attention, and trending rank.')}
         {sourceChip(!!status?.geminiConnected, 'Gemini check', 'Secondary qualitative check; uses the same key as the advisor.')}
         <button className="btn-primary" disabled={!connected || loading} onClick={() => void run()} style={{ marginLeft: 'auto' }}>
           {loading ? 'Reading...' : rows.length ? 'Refresh read' : 'Run read'}
@@ -205,8 +206,8 @@ export function SocialPanel() {
 
       {!connected && (
         <div style={{ background: 'rgba(251,191,36,0.08)', border: '1px solid rgba(251,191,36,0.28)', borderRadius: '0.6rem', padding: '0.8rem 1rem', fontSize: '0.78rem', color: 'var(--text-muted)', lineHeight: 1.5 }}>
-          Connect LunarCrush in Settings for the primary social read. Gemini is the secondary check.
-          With no sources connected, the normal free price/trend strategy runs unchanged.
+          The primary CoinGecko social read is free and keyless. Add a Gemini key in Settings for the
+          secondary AI check. With no sources available, the normal free price/trend strategy runs unchanged.
         </div>
       )}
 
@@ -214,13 +215,13 @@ export function SocialPanel() {
 
       {connected && rows.length === 0 && !loading && (
         <p style={{ margin: 0, color: 'var(--text-dim)', fontSize: '0.85rem' }}>
-          Run a read to combine primary LunarCrush social metrics with the secondary Gemini check.
+          Run a read to combine the primary CoinGecko social signal with the secondary Gemini check.
         </p>
       )}
 
       {loading && (
         <p style={{ margin: 0, color: 'var(--text-dim)', fontSize: '0.85rem' }}>
-          Building the conclusion. LunarCrush is primary; Gemini checks each coin one at a time, so this can take a moment.
+          Building the conclusion. CoinGecko is the primary read; Gemini checks each coin one at a time, so this can take a moment.
         </p>
       )}
 

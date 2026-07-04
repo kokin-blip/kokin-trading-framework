@@ -207,16 +207,6 @@ const api: KokinCryptoAPI = {
   getSocialStatus: () =>
     ipcRenderer.invoke(IPC.SOCIAL_STATUS) as ReturnType<KokinCryptoAPI['getSocialStatus']>,
 
-  connectLunarCrush: (key) =>
-    ipcRenderer.invoke(IPC.LUNARCRUSH_CONNECT, key) as ReturnType<
-      KokinCryptoAPI['connectLunarCrush']
-    >,
-
-  disconnectLunarCrush: () =>
-    ipcRenderer.invoke(IPC.LUNARCRUSH_DISCONNECT) as ReturnType<
-      KokinCryptoAPI['disconnectLunarCrush']
-    >,
-
   getYields: () => ipcRenderer.invoke(IPC.YIELDS) as ReturnType<KokinCryptoAPI['getYields']>,
 
   getDcaPlan: (coinId, contribUsd, everyNDays) =>

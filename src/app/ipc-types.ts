@@ -356,10 +356,10 @@ export interface SocialView {
   consensus: SocialConsensus[];
   /** Whether the Gemini (qualitative) read is available. */
   geminiConnected: boolean;
-  /** Whether LunarCrush (quantitative) is connected (opt-in, paid). */
-  lunarConnected: boolean;
-  /** Where the LunarCrush key came from, so Settings can explain disconnect behavior. */
-  lunarSource: 'keychain' | 'env' | null;
+  /** Whether the primary quantitative source is available (CoinGecko is free + keyless). */
+  primaryConnected: boolean;
+  /** Which provider backs the primary read. */
+  primarySource: 'coingecko' | null;
   asOf: number;
 }
 
@@ -705,8 +705,6 @@ export const IPC = {
   ADVISOR_TTS: 'kokincrypto:advisor:tts',
   SOCIAL_GET: 'kokincrypto:social:get',
   SOCIAL_STATUS: 'kokincrypto:social:status',
-  LUNARCRUSH_CONNECT: 'kokincrypto:social:lunarcrush-connect',
-  LUNARCRUSH_DISCONNECT: 'kokincrypto:social:lunarcrush-disconnect',
   COINS_GET: 'kokincrypto:coins:get',
   COINS_SET: 'kokincrypto:coins:set',
   COINS_SEARCH: 'kokincrypto:coins:search',
@@ -852,14 +850,10 @@ export interface KokinCryptoAPI {
   markAdvisorWelcomeSeen(): Promise<void>;
   /** Synthesize speech via Gemini TTS (AI voice); null → caller uses system voice. */
   synthesizeSpeech(input: SynthSpeechInput): Promise<TtsAudio | null>;
-  /** Social "intuition" consensus (Gemini + optional LunarCrush) for majors + held coins. */
+  /** Social "intuition" consensus (CoinGecko community signals + Gemini) for majors + held coins. */
   getSocialConsensus(): Promise<SocialView>;
-  /** Which social sources are connected (Gemini reuses the advisor key). */
-  getSocialStatus(): Promise<{ geminiConnected: boolean; lunarConnected: boolean; lunarSource: 'keychain' | 'env' | null }>;
-  /** Connect LunarCrush (opt-in, paid) via API key; returns fresh status. */
-  connectLunarCrush(key: string): Promise<{ geminiConnected: boolean; lunarConnected: boolean; lunarSource: 'keychain' | 'env' | null }>;
-  /** Disconnect LunarCrush; returns fresh status. */
-  disconnectLunarCrush(): Promise<{ geminiConnected: boolean; lunarConnected: boolean; lunarSource: 'keychain' | 'env' | null }>;
+  /** Which social sources are available (CoinGecko is free + keyless; Gemini reuses the advisor key). */
+  getSocialStatus(): Promise<{ geminiConnected: boolean; primaryConnected: boolean; primarySource: 'coingecko' | null }>;
   /** Best earn/staking APY per token symbol (DefiLlama). */
   getYields(): Promise<Record<string, CoinYield>>;
   /** DCA backtest for a coin: $`contribUsd` every `everyNDays` over its history. */

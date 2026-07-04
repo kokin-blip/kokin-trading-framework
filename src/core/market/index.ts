@@ -62,7 +62,7 @@ export {
   COINBASE_API_HOST,
   type CoinbaseCreds,
 } from './coinbase-auth';
-export { createLunarCrushFetch, fetchLunarCrushSignal } from './lunarcrush';
+export { coinGeckoSocialSignal, fetchCoinGeckoSocialSignal } from './coingecko-social';
 export {
   createCoinbaseAccountSource,
   replayFills,

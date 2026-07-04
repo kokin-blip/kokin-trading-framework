@@ -3,8 +3,9 @@
  *
  * TWO reads of a coin's social/news picture, combined into a single bounded
  * conviction modifier:
- *   - PRIMARY     ({@link SocialSignal}): LunarCrush social metrics (Galaxy Score /
- *     AltRank / social volume / sentiment) → the main directional score.
+ *   - PRIMARY     ({@link SocialSignal}): free CoinGecko community signals (crowd
+ *     sentiment votes / watchlist attention / trending rank) → the main directional
+ *     score. Source-agnostic by design — any provider that fills this shape works.
  *   - SECONDARY   ({@link SocialJudgment}): Gemini qualitative check over the same
  *     public market context → confirmation / caution / context.
  *
@@ -12,11 +13,11 @@
  * amplified and confidence is high; when they diverge it's damped toward zero and
  * flagged low-confidence. This is a MODIFIER to conviction/timing — never a trigger
  * on its own, and it must never override the price/trend/regime gate (CLAUDE.md).
- * Everything here is optional, off by default, and fail-safe: no keys → no reads →
- * the free price/trend path runs exactly as before. Pure (CLAUDE.md §2).
+ * Everything here is fail-safe: no data → no reads → the free price/trend path runs
+ * exactly as before. Pure (CLAUDE.md §2).
  */
 
-/** Quantitative social metrics for one asset (e.g. LunarCrush). */
+/** Quantitative social metrics for one asset (source-agnostic; today CoinGecko). */
 export interface SocialSignal {
   symbol: string;
   /** Galaxy Score 0–100 (blend of price + social health). */
@@ -29,7 +30,7 @@ export interface SocialSignal {
   sentiment: number | null;
   /** Directional read distilled from the metrics, −1..+1. */
   score: number;
-  source: 'lunarcrush';
+  source: 'coingecko';
 }
 
 /** A reasoned qualitative read (e.g. Gemini). */
@@ -60,11 +61,11 @@ export interface SocialConsensus {
 }
 
 export interface ConsensusConfig {
-  /** LunarCrush/social metrics are the main input when both reads are available. */
+  /** The quantitative social read is the main input when both reads are available. */
   primarySocialWeight: number;
   /** Gemini is a secondary check: confirmation/caution/context, not the main input. */
   aiCheckWeight: number;
-  /** A LunarCrush-only read can still carry useful weight. */
+  /** A primary-only read (no AI check) can still carry useful weight. */
   primaryOnlyWeight: number;
   /** A Gemini-only read is intentionally low weight. */
   aiOnlyWeight: number;
@@ -91,8 +92,8 @@ function clamp(n: number, lo: number, hi: number): number {
 }
 
 /**
- * Distill LunarCrush metrics into a directional −1..+1 score. Galaxy Score is the
- * spine (centered at 50); sentiment nudges it; a strong AltRank adds a small tilt.
+ * Distill the quantitative metrics into a directional −1..+1 score. The 0–100 health
+ * score is the spine (centered at 50); sentiment nudges it; a strong rank adds a tilt.
  * Any missing metric simply doesn't contribute. Returns null when nothing is usable.
  */
 export function socialSignalScore(
@@ -199,7 +200,7 @@ export function combineSocialConsensus(
     };
   }
 
-  // Disagreement → keep LunarCrush primary, but damp hard and flag low confidence.
+  // Disagreement → keep the primary read weighted, but damp hard and flag low confidence.
   return {
     ...base,
     modifier: clamp(weighted * config.disagreeDampen, -1, 1),

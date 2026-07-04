@@ -34,7 +34,7 @@ export interface SocialJudgeContext {
   fearGreed?: number | null;
   /** accumulate | hold | trim | exit. */
   longTermAction?: string;
-  /** If LunarCrush is connected, hand the quant metrics to Gemini too. */
+  /** Hand the primary quant metrics (e.g. CoinGecko) to Gemini too, when available. */
   galaxyScore?: number | null;
   socialSentiment?: number | null;
 }

@@ -30,7 +30,7 @@ export const HELP: Record<string, HelpEntry> = {
   },
   socialConsensus: {
     title: 'Social consensus',
-    body: 'An optional confluence check where LunarCrush social metrics are the primary read and Gemini is the secondary sanity-check. Together they produce one conclusion and a small conviction modifier only; it is not a trade trigger and never overrides trend, regime, cost, or paper-scoreboard evidence.',
+    body: 'A confluence check where free CoinGecko community signals (crowd sentiment, watchlist attention, trending) are the primary read and Gemini is the secondary sanity-check. Together they produce one conclusion and a small conviction modifier only; it is not a trade trigger and never overrides trend, regime, cost, or paper-scoreboard evidence.',
   },
   // ── Alerts ──
   priceTarget: {

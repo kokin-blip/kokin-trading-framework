@@ -8,7 +8,7 @@ import {
 import { parseSocialJudgment } from '../src/core/social/judge';
 
 function signal(score: number): SocialSignal {
-  return { symbol: 'BTC', galaxyScore: null, altRank: null, socialVolume: null, sentiment: null, score, source: 'lunarcrush' };
+  return { symbol: 'BTC', galaxyScore: null, altRank: null, socialVolume: null, sentiment: null, score, source: 'coingecko' };
 }
 function judgment(stance: SocialJudgment['stance'], confidence: number): SocialJudgment {
   return { symbol: 'BTC', stance, confidence, rationale: '', source: 'gemini' };
@@ -33,14 +33,14 @@ describe('combineSocialConsensus', () => {
     expect(c.confidence).toBeGreaterThan(0.6);
   });
 
-  it('keeps LunarCrush primary but damps hard when the AI check disagrees', () => {
+  it('keeps the primary read weighted but damps hard when the AI check disagrees', () => {
     const c = combineSocialConsensus('BTC', signal(0.8), judgment('bearish', 0.8));
     expect(c.verdict).toBe('mixed');
     expect(c.modifier).toBeCloseTo(0.08, 5); // (0.8*0.7 + -0.8*0.3) * 0.25
     expect(c.confidence).toBeLessThanOrEqual(0.2);
   });
 
-  it('allows a LunarCrush-only primary read to carry useful but capped weight', () => {
+  it('allows a primary-only read (no AI) to carry useful but capped weight', () => {
     const c = combineSocialConsensus('BTC', signal(0.8), null);
     expect(c.verdict).toBe('single_source');
     expect(c.modifier).toBeCloseTo(0.56, 5); // 0.8 × 0.7 primary-only weight

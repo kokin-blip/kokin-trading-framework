@@ -100,8 +100,7 @@ import {
   createCoinbasePriceSource,
   createCoinGeckoPriceSource,
   createCoinbaseSignedFetch,
-  createLunarCrushFetch,
-  fetchLunarCrushSignal,
+  fetchCoinGeckoSocialSignal,
   importCoinbaseLedger,
   COINBASE_API_HOST,
   fetchWalletBalance,
@@ -2608,78 +2607,42 @@ async function askAdvisor(input: AdvisorAskInput): Promise<string | null> {
 }
 
 // ---------------------------------------------------------------------------
-// Social "intuition" layer — opt-in confluence modifier (§1A / [[17]] Phase E).
-// Two independent reads per coin → consensus: LunarCrush (quantitative, opt-in
-// paid) + Gemini (qualitative, reuses the advisor key). Both fail-safe/off by
-// default; a MODIFIER only, never a trigger, never overrides trend/regime.
+// Social "intuition" layer — confluence modifier (§1A / [[17]] Phase E).
+// Two independent reads per coin → consensus: CoinGecko community signals
+// (quantitative, FREE + keyless — the primary) + Gemini (qualitative, reuses the
+// advisor key). Both fail-safe; a MODIFIER only, never a trigger, never overrides
+// trend/regime. (Superseded the paywalled LunarCrush feed — free default path.)
 // ---------------------------------------------------------------------------
 
-type LunarCrushSource = 'keychain' | 'env';
-
-function lunarCrushEnvKey(): string | null {
-  const key = process.env.LUNARCRUSH_API_KEY ?? process.env.KOKINCRYPTO_LUNARCRUSH_API_KEY;
-  return typeof key === 'string' && key.trim() ? key.trim() : null;
-}
-
-async function lunarCrushCredential(): Promise<{ key: string; source: LunarCrushSource } | null> {
-  if (secretStore) {
-    const r = await readSecret(secretStore, 'lunarcrush-key');
-    if (r.found) return { key: r.value, source: 'keychain' };
-  }
-  const envKey = lunarCrushEnvKey();
-  return envKey ? { key: envKey, source: 'env' } : null;
-}
-
-let lunarCrushHttp: HttpClient | null = null;
-let lunarCrushHttpKey: string | null = null;
-function getLunarCrushHttp(key: string): HttpClient {
-  if (lunarCrushHttp && lunarCrushHttpKey === key) return lunarCrushHttp;
-  lunarCrushHttp = createFullHttpClient({ fetch: createLunarCrushFetch(key) });
-  lunarCrushHttpKey = key;
-  return lunarCrushHttp;
-}
-
-async function getSocialStatus(): Promise<{ geminiConnected: boolean; lunarConnected: boolean; lunarSource: LunarCrushSource | null }> {
-  const lunar = await lunarCrushCredential();
+async function getSocialStatus(): Promise<{
+  geminiConnected: boolean;
+  primaryConnected: boolean;
+  primarySource: 'coingecko' | null;
+}> {
   return {
     geminiConnected: (await advisorKey()) !== null,
-    lunarConnected: lunar !== null,
-    lunarSource: lunar?.source ?? null,
+    // CoinGecko is keyless: the primary read is available whenever market data is.
+    primaryConnected: marketHttp !== null,
+    primarySource: marketHttp !== null ? 'coingecko' : null,
   };
-}
-
-async function connectLunarCrush(key: string): Promise<{ geminiConnected: boolean; lunarConnected: boolean; lunarSource: LunarCrushSource | null }> {
-  if (secretStore && typeof key === 'string' && key.trim()) {
-    await secretStore.set('lunarcrush-key', key.trim());
-    lunarCrushHttp = null; // rebuild with the new key on next use
-  }
-  return getSocialStatus();
-}
-
-async function disconnectLunarCrush(): Promise<{ geminiConnected: boolean; lunarConnected: boolean; lunarSource: LunarCrushSource | null }> {
-  if (secretStore) await secretStore.delete('lunarcrush-key');
-  lunarCrushHttp = null;
-  lunarCrushHttpKey = null;
-  return getSocialStatus();
 }
 
 /**
  * Build the social consensus for the majors (+ any held coins), on demand. For each
- * coin: fetch LunarCrush quant metrics (if connected) + ask Gemini for a directional
- * read over the coin's PUBLIC market context (if connected), then combine. Slow
- * (one Gemini call per coin) so it's caller-triggered, not polled. Degrade-safe.
+ * coin: fetch CoinGecko community signals (free/keyless — the primary) + ask Gemini
+ * for a directional read over the coin's PUBLIC market context (if connected), then
+ * combine. Slow (one Gemini call per coin) so it's caller-triggered, not polled.
+ * Degrade-safe: no market data / no Gemini key → the affected read is simply null.
  */
 async function getSocialConsensus(): Promise<SocialView> {
   const geminiK = await advisorKey();
-  const lunar = await lunarCrushCredential();
-  const lunarK = lunar?.key ?? null;
   const now = Date.now();
   const status = {
     geminiConnected: geminiK !== null,
-    lunarConnected: lunarK !== null,
-    lunarSource: lunar?.source ?? null,
+    primaryConnected: marketHttp !== null,
+    primarySource: (marketHttp !== null ? 'coingecko' : null) as 'coingecko' | null,
   };
-  if (!geminiK && !lunarK) return { consensus: [], ...status, asOf: now };
+  if (!geminiK && !marketHttp) return { consensus: [], ...status, asOf: now };
 
   // Warm long-term reads (cached) for per-coin context; global Fear & Greed.
   await getLongTermSignals().catch(() => []);
@@ -2692,12 +2655,20 @@ async function getSocialConsensus(): Promise<SocialView> {
     (a, b) => Number(held.has(b.symbol.toUpperCase())) - Number(held.has(a.symbol.toUpperCase())),
   );
   const picked = ranked.slice(0, 8);
-  const lunarHttp = lunarK ? getLunarCrushHttp(lunarK) : null;
+
+  // Trending list (fetched once) → a 1-based rank per CoinGecko id for the attention tilt.
+  const trendingRank = new Map<string, number>();
+  if (marketHttp) {
+    const trending = await getTrending().catch(() => []);
+    trending.forEach((c, i) => trendingRank.set(c.id, i + 1));
+  }
 
   const out: SocialView['consensus'] = [];
   for (const s of picked) {
-    const signal: SocialSignal | null = lunarHttp
-      ? await fetchLunarCrushSignal(lunarHttp, s.symbol).catch(() => null)
+    const signal: SocialSignal | null = marketHttp
+      ? await fetchCoinGeckoSocialSignal(marketHttp, s.id, s.symbol, trendingRank.get(s.id) ?? null).catch(
+          () => null,
+        )
       : null;
     let judgment: SocialJudgment | null = null;
     if (geminiK && geminiHttp) {
@@ -3473,8 +3444,6 @@ function registerIpc(): void {
   ipcMain.handle(IPC.ADVISOR_TTS, (_event, input: SynthSpeechInput) => synthSpeech(input));
   ipcMain.handle(IPC.SOCIAL_STATUS, () => getSocialStatus());
   ipcMain.handle(IPC.SOCIAL_GET, () => getSocialConsensus());
-  ipcMain.handle(IPC.LUNARCRUSH_CONNECT, (_event, key: string) => connectLunarCrush(key));
-  ipcMain.handle(IPC.LUNARCRUSH_DISCONNECT, () => disconnectLunarCrush());
 
   ipcMain.handle(IPC.COINS_GET, async () => ({
     catalog: await getFullCatalog(),

@@ -34,8 +34,8 @@ const PREFERRED_VOICES = ['Daniel', 'Samantha', 'Karen', 'Moira', 'Tessa', 'Arth
 type IznobLanguage = 'en' | 'es';
 type SocialStatus = {
   geminiConnected: boolean;
-  lunarConnected: boolean;
-  lunarSource: 'keychain' | 'env' | null;
+  primaryConnected: boolean;
+  primarySource: 'coingecko' | null;
 };
 
 function getIznobLanguage(): IznobLanguage {
@@ -170,9 +170,6 @@ export function SettingsPanel() {
   const [advBusy, setAdvBusy] = useState(false);
   const [advMsg, setAdvMsg] = useState<string | null>(null);
   const [social, setSocial] = useState<SocialStatus | null>(null);
-  const [lunarKey, setLunarKey] = useState('');
-  const [lunarBusy, setLunarBusy] = useState(false);
-  const [lunarMsg, setLunarMsg] = useState<string | null>(null);
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [vPrefs, setVPrefs] = useState<VoicePrefs>(() => getVoicePrefs());
   const [engine, setEngineState] = useState<VoiceEngine>(() => getEngine());
@@ -244,24 +241,6 @@ export function SettingsPanel() {
     setAdvBusy(false);
   }
 
-  async function connectLunarCrush() {
-    if (!lunarKey.trim()) return;
-    setLunarBusy(true);
-    setLunarMsg(null);
-    const s = await window.kokincrypto.connectLunarCrush(lunarKey);
-    setSocial(s);
-    setLunarKey('');
-    setLunarMsg(s.lunarConnected ? 'LunarCrush connected for the Social tab.' : 'Could not save the key.');
-    setLunarBusy(false);
-  }
-
-  async function disconnectLunarCrush() {
-    setLunarBusy(true);
-    const s = await window.kokincrypto.disconnectLunarCrush();
-    setSocial(s);
-    setLunarMsg('LunarCrush disconnected. The free price/trend path is unchanged.');
-    setLunarBusy(false);
-  }
 
   function onWalletAddrChange(v: string) {
     setWAddr(v);
@@ -663,63 +642,23 @@ export function SettingsPanel() {
           Advisor key
         </button>
       </Row>
-      {social?.lunarConnected ? (
-        <Row>
-          <div>
-            <div style={labelStyle}>
-              LunarCrush quantitative read{' '}
-              <span style={{ color: 'var(--tier-low)' }}>
-                ● Connected{social.lunarSource === 'env' ? ' (.env)' : ''}
-              </span>
-            </div>
-            <div style={hintStyle}>
-              Optional paid social metrics. It is used only on the Social tab, on demand.
-              {social.lunarSource === 'env'
-                ? ' Remove LUNARCRUSH_API_KEY from .env to fully disconnect.'
-                : ''}
-            </div>
+      <Row>
+        <div>
+          <div style={labelStyle}>
+            CoinGecko social read{' '}
+            <span style={{ color: social?.primaryConnected ? 'var(--tier-low)' : 'var(--text-dim)' }}>
+              {social?.primaryConnected ? '● Free · keyless' : '○ Off'}
+            </span>
           </div>
-          <button
-            disabled={lunarBusy}
-            onClick={() => void disconnectLunarCrush()}
-            style={{ ...controlStyle, cursor: 'pointer', color: 'var(--tier-high)' }}
-          >
-            Disconnect
-          </button>
-        </Row>
-      ) : (
-        <div
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '0.6rem',
-            padding: '0.75rem 0',
-            borderBottom: '1px solid var(--border)',
-          }}
-        >
           <div style={hintStyle}>
-            LunarCrush is optional and paid. Add it only if you already have a key; the default
-            strategy does not require it.
-          </div>
-          <div style={{ display: 'flex', gap: '0.5rem' }}>
-            <input
-              type="password"
-              placeholder="LunarCrush API key"
-              value={lunarKey}
-              onChange={(e) => setLunarKey(e.target.value)}
-              style={{ ...controlStyle, flex: 1 }}
-            />
-            <button
-              className="btn-primary"
-              disabled={lunarBusy || !lunarKey.trim()}
-              onClick={() => void connectLunarCrush()}
-            >
-              Connect
-            </button>
+            The primary social signal — crowd sentiment votes, watchlist attention, and trending rank.
+            Free, keyless, and on by default; used only on the Social tab, on demand.
           </div>
         </div>
-      )}
-      {lunarMsg && <div style={{ ...hintStyle, color: 'var(--accent)' }}>{lunarMsg}</div>}
+        <span style={{ ...controlStyle, cursor: 'default', opacity: 0.55 }} title="No key required.">
+          No key needed
+        </span>
+      </Row>
 
       <Row>
         <div>
