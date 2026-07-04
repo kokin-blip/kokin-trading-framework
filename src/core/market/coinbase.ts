@@ -112,6 +112,64 @@ export async function fetchCoinbaseDailyCloses(
     .filter((p): p is number => typeof p === 'number' && Number.isFinite(p));
 }
 
+const DAY_S = 86_400;
+/** Coinbase caps each /candles response at ~300 rows. */
+const CANDLES_PER_PAGE = 300;
+
+/** One page of a deep-history fetch: daily closes keyed by UTC day timestamp (seconds). */
+export interface DailyClose {
+  /** Candle open time, seconds since epoch (UTC midnight). */
+  timeS: number;
+  close: number;
+}
+
+/**
+ * Deep daily USD close history via paginated `/candles` windows (free, keyless).
+ * Coinbase caps responses at ~300 candles, but honors `start`/`end`, so paging
+ * backward 300 days at a time reaches the product's launch (BTC-USD → 2015).
+ * Stops early when a page comes back empty (before listing) or on any HTTP
+ * failure, returning whatever it has — degrade-safe, oldest-first, deduped.
+ * `sinceTimeS` (exclusive) lets callers fetch only the tail they're missing.
+ */
+export async function fetchCoinbaseDailyHistory(
+  http: HttpClient,
+  coin: CoinMeta,
+  opts: { maxDays: number; sinceTimeS?: number; nowS?: number } ,
+): Promise<DailyClose[]> {
+  const product = coinbaseProduct(coin);
+  if (!product) return [];
+  const nowS = opts.nowS ?? Math.floor(Date.now() / 1000);
+  const floorS = Math.max(
+    nowS - Math.max(1, Math.floor(opts.maxDays)) * DAY_S,
+    (opts.sinceTimeS ?? 0) + DAY_S,
+  );
+
+  const byTime = new Map<number, number>();
+  let end = nowS;
+  while (end > floorS) {
+    const start = Math.max(floorS, end - CANDLES_PER_PAGE * DAY_S);
+    const iso = (s: number) => new Date(s * 1000).toISOString();
+    const res = await http.getJson<Candle[]>(
+      `https://${COINBASE_HOST}/products/${product}/candles?granularity=${DAY_S}&start=${iso(start)}&end=${iso(end)}`,
+    );
+    if (!res.ok || !Array.isArray(res.data)) break;
+    let added = 0;
+    for (const c of res.data) {
+      if (!Array.isArray(c) || c.length < 6) continue;
+      const [timeS, , , , close] = c;
+      if (!Number.isFinite(timeS) || !Number.isFinite(close) || close <= 0) continue;
+      if (timeS < floorS || byTime.has(timeS)) continue;
+      byTime.set(timeS, close);
+      added += 1;
+    }
+    if (added === 0) break; // reached pre-listing history (or a dead window)
+    end = start;
+  }
+  return [...byTime.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([timeS, close]) => ({ timeS, close }));
+}
+
 /** Coinbase candle granularities (seconds): 1m, 5m, 15m, 1h, 6h, 1d. */
 export type CoinbaseGranularity = 60 | 300 | 900 | 3600 | 21600 | 86400;
 

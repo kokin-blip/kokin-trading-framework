@@ -4,6 +4,7 @@ import {
   classify,
   fetchCoinbaseSpot,
   fetchCoinbaseDailyCloses,
+  fetchCoinbaseDailyHistory,
   fetchCoinbaseCandles,
   fetchCoinGeckoOhlc,
   coinbaseProduct,
@@ -143,6 +144,72 @@ describe('fetchCoinbaseDailyCloses', () => {
 
   it('returns [] on a failed request (degrade-safe)', async () => {
     expect(await fetchCoinbaseDailyCloses(httpReturning(null, false), BTC)).toEqual([]);
+  });
+});
+
+describe('fetchCoinbaseDailyHistory', () => {
+  const DAY = 86_400;
+  /** Serve daily candles for [genesisS, nowS) from the start/end query params. */
+  function candleServer(genesisS: number, closeAt: (timeS: number) => number): HttpClient {
+    return {
+      getJson<T>(url: string): Promise<HttpResult<T>> {
+        const u = new URL(url);
+        const startS = Math.floor(Date.parse(u.searchParams.get('start')!) / 1000);
+        const endS = Math.floor(Date.parse(u.searchParams.get('end')!) / 1000);
+        const rows: number[][] = [];
+        for (let t = endS - DAY; t >= Math.max(startS, genesisS); t -= DAY) {
+          rows.push([t, 0, 0, 0, closeAt(t), 1]); // newest-first, close = index 4
+        }
+        return Promise.resolve({ ok: true, data: rows as T, status: 200 } as HttpResult<T>);
+      },
+    };
+  }
+
+  it('pages past the 300-candle cap and returns oldest-first closes', async () => {
+    const nowS = 1_000_000 * DAY;
+    const genesis = nowS - 800 * DAY;
+    const hist = await fetchCoinbaseDailyHistory(candleServer(genesis, (t) => t / DAY), BTC, {
+      maxDays: 700,
+      nowS,
+    });
+    expect(hist.length).toBe(700);
+    expect(hist[0]!.timeS).toBe(nowS - 700 * DAY);
+    expect(hist[hist.length - 1]!.timeS).toBe(nowS - DAY);
+    // Strictly ascending, no duplicates across page boundaries.
+    for (let i = 1; i < hist.length; i++) expect(hist[i]!.timeS).toBeGreaterThan(hist[i - 1]!.timeS);
+  });
+
+  it('stops at the product launch when maxDays reaches past it', async () => {
+    const nowS = 1_000_000 * DAY;
+    const genesis = nowS - 450 * DAY;
+    const hist = await fetchCoinbaseDailyHistory(candleServer(genesis, () => 10), BTC, {
+      maxDays: 2000,
+      nowS,
+    });
+    expect(hist.length).toBe(450);
+    expect(hist[0]!.timeS).toBe(genesis);
+  });
+
+  it('fetches only the tail after sinceTimeS', async () => {
+    const nowS = 1_000_000 * DAY;
+    const since = nowS - 10 * DAY;
+    let calls = 0;
+    const base = candleServer(nowS - 3000 * DAY, () => 5);
+    const counting: HttpClient = {
+      getJson<T>(url: string): Promise<HttpResult<T>> {
+        calls += 1;
+        return base.getJson<T>(url);
+      },
+    };
+    const hist = await fetchCoinbaseDailyHistory(counting, BTC, { maxDays: 2000, sinceTimeS: since, nowS });
+    expect(hist.length).toBe(9); // strictly after `since`
+    expect(hist[0]!.timeS).toBe(since + DAY);
+    expect(calls).toBe(1);
+  });
+
+  it('returns [] for an unmappable coin and degrades on failure', async () => {
+    expect(await fetchCoinbaseDailyHistory(httpReturning([]), BNB, { maxDays: 100 })).toEqual([]);
+    expect(await fetchCoinbaseDailyHistory(httpReturning(null, false), BTC, { maxDays: 100 })).toEqual([]);
   });
 });
 

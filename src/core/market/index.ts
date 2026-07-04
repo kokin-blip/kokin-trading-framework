@@ -29,10 +29,12 @@ export { fetchUnlock, unlockSlug, UNLOCKS_HOST, type TokenUnlock } from './unloc
 export {
   fetchCoinbaseSpot,
   fetchCoinbaseDailyCloses,
+  fetchCoinbaseDailyHistory,
   fetchCoinbaseCandles,
   coinbaseProduct,
   COINBASE_HOST,
   type CoinbaseGranularity,
+  type DailyClose,
 } from './coinbase';
 export { sma, rsi } from './indicators';
 export {

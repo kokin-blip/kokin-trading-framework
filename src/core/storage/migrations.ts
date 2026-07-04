@@ -377,4 +377,21 @@ export const migrations: Migration[] = [
       `);
     },
   },
+  {
+    version: 14,
+    name: 'daily_closes',
+    // Deep daily-close history cache (Coinbase paginated fetch). One row per
+    // asset per UTC day; refreshes only pull the missing tail, so years of
+    // backtest history cost one cheap delta request per day per coin.
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS daily_closes (
+          asset_id TEXT    NOT NULL,
+          time_s   INTEGER NOT NULL,
+          close    REAL    NOT NULL,
+          PRIMARY KEY (asset_id, time_s)
+        );
+      `);
+    },
+  },
 ];

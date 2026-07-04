@@ -321,6 +321,42 @@ export function listPortfolioSnapshots(db: Db, sinceMs?: number): PortfolioSnaps
   return rows.map(toSnapshot);
 }
 
+/**
+ * Upsert a batch of daily closes for one asset (idempotent — re-fetching an
+ * overlapping window is harmless). `timeS` is the candle's UTC-midnight open
+ * time in seconds, matching the Coinbase deep-history fetcher.
+ */
+export function upsertDailyCloses(
+  assetId: string,
+  rows: { timeS: number; close: number }[],
+  db: Db,
+): void {
+  const stmt = db.prepare(
+    `INSERT INTO daily_closes (asset_id, time_s, close) VALUES (?, ?, ?)
+     ON CONFLICT(asset_id, time_s) DO UPDATE SET close = excluded.close`,
+  );
+  const insertAll = db.transaction((batch: { timeS: number; close: number }[]) => {
+    for (const r of batch) stmt.run(assetId, r.timeS, r.close);
+  });
+  insertAll(rows);
+}
+
+/** All cached daily closes for an asset, oldest-first. */
+export function listDailyCloses(assetId: string, db: Db): { timeS: number; close: number }[] {
+  const rows = db
+    .prepare('SELECT time_s, close FROM daily_closes WHERE asset_id = ? ORDER BY time_s ASC')
+    .all(assetId) as { time_s: number; close: number }[];
+  return rows.map((r) => ({ timeS: r.time_s, close: r.close }));
+}
+
+/** Newest cached close time (seconds) for an asset, or null when none cached. */
+export function latestDailyCloseTime(assetId: string, db: Db): number | null {
+  const row = db
+    .prepare('SELECT MAX(time_s) AS t FROM daily_closes WHERE asset_id = ?')
+    .get(assetId) as { t: number | null };
+  return row?.t ?? null;
+}
+
 /** Settings key for the rebalance band, stored alongside the targets table. */
 const REBALANCE_BAND_KEY = 'allocation.rebalance_band_pct';
 const DEFAULT_REBALANCE_BAND_PCT = 5;
