@@ -190,6 +190,10 @@ export const HELP: Record<string, HelpEntry> = {
     title: 'Sortino ratio',
     body: 'Return earned per unit of DOWNSIDE risk (it ignores upside swings). Higher is better — it rewards strategies that grow without deep losses. The fairest single score to rank strategies on.',
   },
+  walkForward: {
+    title: 'Out-of-sample (walk-forward)',
+    body: 'A fair test of the scoreboard’s whole idea — "pick the best strategy." The history is split into chunks; for each later chunk we pick whichever strategy had been best BEFORE it (no peeking ahead), then bank what that pick actually did. Stitched together, that’s what adaptively chasing the leader would really have earned out-of-sample. ADDS VALUE = it beat just holding/passive; HURTS = switching lost to passive (last period’s winner didn’t carry over); NO EDGE = a wash. In-sample a winner always exists — this shows whether the winner keeps winning.',
+  },
   significance: {
     title: 'Significance (is the leader real?)',
     body: 'When you race several strategies over a short window and crown the winner, its score is flattered by luck — someone always looks best. Two stats push back. PSR (Probabilistic Sharpe) is the chance the leader’s TRUE Sharpe is above zero given the sample size, skew, and fat tails. DSR (Deflated Sharpe) is stricter: the chance the leader beats what the LUCKIEST of this many tracks would score by chance alone. REAL EDGE = DSR ≥ 95%. UNPROVEN = leading but not yet distinguishable from search luck (usually just needs more out-of-sample time). This is the guard against fooling yourself before ever trusting a strategy with money.',

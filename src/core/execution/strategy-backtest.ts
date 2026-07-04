@@ -29,6 +29,7 @@ import {
   type TradeCostConfig,
 } from './trade-costs';
 import { deflatedSharpe, moments, periodSharpe, probabilisticSharpe } from './significance';
+import { walkForwardSelection, type WalkForwardResult } from './walk-forward';
 
 /** A point on a strategy's equity curve. */
 export interface EquityPoint {
@@ -102,6 +103,8 @@ export interface StrategyBacktestResult {
   voltarget: TrackResult;
   /** Overfitting/multiple-testing check on the leading active strategy. */
   significance: SignificanceReport;
+  /** Out-of-sample test: does adaptively picking the leader beat holding/passive? */
+  walkForward: WalkForwardResult;
   /** Assets actually used (those with enough aligned history). */
   assets: string[];
   /** Tradeable days measured (after warmup). */
@@ -284,6 +287,8 @@ const NO_SIGNIFICANCE: SignificanceReport = {
 /** ~60 daily returns is the floor for a Sharpe significance read worth reporting. */
 const MIN_SIGNIFICANCE_DAYS = 60;
 
+const NO_WALK_FORWARD = walkForwardSelection({}, { passive: [], hold: [] });
+
 /**
  * Overfitting check on the ACTIVE tracks (hold excluded — it's the benchmark, not a
  * searched strategy). Finds the leader by per-day Sharpe, then reports PSR (edge > 0?)
@@ -362,7 +367,7 @@ export function backtestStrategies(
   const assets = [...baseWeights.keys()].filter((id) => (closesById[id]?.length ?? 0) > 0);
   const empty: TrackResult = { equity: [], metrics: metricsFrom([]), costs: EMPTY_COSTS };
   if (assets.length === 0) {
-    return { hold: empty, passive: empty, signal: empty, momentum: empty, voltarget: empty, significance: NO_SIGNIFICANCE, assets: [], days: 0, rebalanceEveryDays: opts.rebalanceEveryDays };
+    return { hold: empty, passive: empty, signal: empty, momentum: empty, voltarget: empty, significance: NO_SIGNIFICANCE, walkForward: NO_WALK_FORWARD, assets: [], days: 0, rebalanceEveryDays: opts.rebalanceEveryDays };
   }
 
   // Align to the shortest series (most recent L closes of each).
@@ -370,7 +375,7 @@ export function backtestStrategies(
   const series = new Map<string, number[]>(assets.map((id) => [id, closesById[id]!.slice(-L)]));
   const start = opts.warmup;
   if (L - start < 2) {
-    return { hold: empty, passive: empty, signal: empty, momentum: empty, voltarget: empty, significance: NO_SIGNIFICANCE, assets, days: Math.max(0, L - start), rebalanceEveryDays: opts.rebalanceEveryDays };
+    return { hold: empty, passive: empty, signal: empty, momentum: empty, voltarget: empty, significance: NO_SIGNIFICANCE, walkForward: NO_WALK_FORWARD, assets, days: Math.max(0, L - start), rebalanceEveryDays: opts.rebalanceEveryDays };
   }
 
   // Re-normalize base weights over the assets we kept.
@@ -500,6 +505,16 @@ export function backtestStrategies(
       momentum: momentumEq,
       voltarget: voltargetEq,
     }),
+    // Out-of-sample: does picking the leader-so-far each period beat holding/passive?
+    walkForward: walkForwardSelection(
+      {
+        passive: equityReturns(passiveEq),
+        signal: equityReturns(signalEq),
+        momentum: equityReturns(momentumEq),
+        voltarget: equityReturns(voltargetEq),
+      },
+      { passive: equityReturns(passiveEq), hold: equityReturns(holdEq) },
+    ),
     assets,
     days: L - start,
     rebalanceEveryDays: opts.rebalanceEveryDays,

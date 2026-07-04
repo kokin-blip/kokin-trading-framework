@@ -45,6 +45,9 @@ import type {
   StrategyMetrics,
   SignificanceReport,
   SignificanceVerdict,
+  WalkForwardResult,
+  WalkForwardFold,
+  WalkForwardVerdict,
   StrategyCostSummary,
   TrackResult,
   EquityPoint,
@@ -93,7 +96,7 @@ export type {
   PaperBacktestPoint,
 };
 
-export type { TiltDetail, StrategyBacktestResult, StrategyMetrics, SignificanceReport, SignificanceVerdict, StrategyCostSummary, TrackResult, EquityPoint, TiltConfig };
+export type { TiltDetail, StrategyBacktestResult, StrategyMetrics, SignificanceReport, SignificanceVerdict, WalkForwardResult, WalkForwardFold, WalkForwardVerdict, StrategyCostSummary, TrackResult, EquityPoint, TiltConfig };
 export type { AlgorithmAction };
 
 /** Named risk-appetite presets for the signal strategy. */

@@ -82,6 +82,12 @@ export {
   type SignificanceVerdict,
 } from './strategy-backtest';
 export {
+  walkForwardSelection,
+  type WalkForwardResult,
+  type WalkForwardFold,
+  type WalkForwardVerdict,
+} from './walk-forward';
+export {
   evaluateMomentumResearch,
   type MomentumResearchCandidate,
   type MomentumResearchOptions,

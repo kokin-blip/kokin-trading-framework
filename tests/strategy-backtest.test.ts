@@ -159,6 +159,23 @@ describe('backtestStrategies', () => {
     }
   });
 
+  it('emits a walk-forward out-of-sample selection result', () => {
+    const saw = Array.from({ length: 160 }, (_, i) => 100 + (i % 2 === 0 ? i * 0.5 : i * 0.5 - 2));
+    const r = backtestStrategies({ BTC: saw, ETH: saw }, base, {
+      warmup: 5,
+      rebalanceEveryDays: 5,
+      commissionPct: 0,
+      evalSignal: holdAll,
+    });
+    const w = r.walkForward;
+    expect(w.folds).toBe(4);
+    expect(w.oosFolds).toBe(3);
+    expect(w.perFold).toHaveLength(3);
+    expect(['adds_value', 'matches_passive', 'lags_passive', 'insufficient_data']).toContain(w.verdict);
+    // Oracle is a hindsight upper bound on the walk-forward pick.
+    expect(w.oracleReturnPct).toBeGreaterThanOrEqual(w.walkForwardReturnPct - 1e-6);
+  });
+
   it('flags too-short samples as insufficient_data for significance', () => {
     // ~30 tradeable days after warmup — below the ~60-day floor.
     const r = backtestStrategies({ BTC: rising(100, 1, 45), ETH: rising(100, 1, 45) }, base, {

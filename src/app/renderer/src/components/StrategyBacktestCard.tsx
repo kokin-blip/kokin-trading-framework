@@ -197,6 +197,57 @@ function SignificanceBanner({ s }: { s: StrategyBacktestView['significance'] }) 
   );
 }
 
+const WF_VERDICT: Record<
+  StrategyBacktestView['walkForward']['verdict'],
+  { label: string; color: string; bg: string }
+> = {
+  adds_value: { label: 'ADDS VALUE', color: 'var(--tier-low)', bg: 'rgba(52,211,153,0.10)' },
+  matches_passive: { label: 'NO EDGE', color: '#fbbf24', bg: 'rgba(251,191,36,0.10)' },
+  lags_passive: { label: 'HURTS', color: 'var(--tier-high)', bg: 'rgba(248,113,113,0.10)' },
+  insufficient_data: { label: 'TOO SHORT', color: 'var(--text-muted)', bg: 'var(--surface-2)' },
+};
+
+function WalkForwardBanner({ w }: { w: StrategyBacktestView['walkForward'] }) {
+  if (w.verdict === 'insufficient_data' && w.oosFolds === 0) return null;
+  const v = WF_VERDICT[w.verdict];
+  const f1 = (x: number) => `${x >= 0 ? '+' : ''}${x.toFixed(1)}%`;
+  return (
+    <div
+      style={{
+        marginTop: '0.5rem',
+        padding: '0.7rem 0.85rem',
+        borderRadius: '0.6rem',
+        background: v.bg,
+        border: `1px solid ${v.color}`,
+      }}
+    >
+      <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', flexWrap: 'wrap' }}>
+        <span
+          style={{
+            fontSize: '0.58rem',
+            fontWeight: 750,
+            letterSpacing: '0.05em',
+            color: v.color,
+            border: `1px solid ${v.color}`,
+            borderRadius: '0.4rem',
+            padding: '0.1rem 0.4rem',
+          }}
+        >
+          {v.label}
+        </span>
+        <span style={{ fontSize: '0.62rem', fontWeight: 650, color: 'var(--text-muted)', display: 'flex', alignItems: 'center' }}>
+          Out-of-sample (walk-forward)
+          <InfoHint id="walkForward" align="left" />
+        </span>
+        <span style={{ marginLeft: 'auto', fontSize: '0.64rem', color: 'var(--text-dim)', fontVariantNumeric: 'tabular-nums' }}>
+          pick {f1(w.walkForwardReturnPct)} · hold {f1(w.holdReturnPct)} · passive {f1(w.passiveReturnPct)} · {w.oosFolds} folds
+        </span>
+      </div>
+      <p style={{ margin: '0.45rem 0 0', fontSize: '0.72rem', color: 'var(--text-muted)', lineHeight: 1.5 }}>{w.note}</p>
+    </div>
+  );
+}
+
 const CADENCES = [7, 14, 30];
 const BASED_ON_LABEL: Record<StrategyBacktestView['basedOn'], string> = {
   targets: 'your allocation targets',
@@ -270,6 +321,7 @@ export function StrategyBacktestCard() {
           </div>
           <MetricsTable view={view} />
           <SignificanceBanner s={view.significance} />
+          <WalkForwardBanner w={view.walkForward} />
           {(() => {
             const tracks = [
               { label: 'Hold', ret: view.hold.metrics.totalReturnPct },
