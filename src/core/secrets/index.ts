@@ -1,5 +1,9 @@
 /** Named secrets kokincrypto stores in the OS keychain. */
-export type SecretKey = 'coinbase-api-key' | 'coinbase-api-secret' | 'gemini-api-key';
+export type SecretKey =
+  | 'coinbase-api-key'
+  | 'coinbase-api-secret'
+  | 'gemini-api-key'
+  | 'lunarcrush-key';
 
 /** Abstraction over keytar — injectable so tests use an in-memory fake. */
 export interface SecretStore {

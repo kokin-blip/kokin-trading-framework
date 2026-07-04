@@ -51,6 +51,7 @@ import type {
 } from '../core/execution';
 import type { WalletChain, TrackedWallet, WatchEntry, WatchEntryInput, WatchCategory } from '../core/market';
 import type { AdvisorTurn, TtsAudio } from '../core/advisor';
+import type { SocialSignal, SocialJudgment, SocialConsensus, ConsensusVerdict } from '../core/social';
 import type { Alert, AlertKind, AlertSeverity, AlertRulesConfig, PriceTarget } from '../core/alerts';
 
 export type {
@@ -198,7 +199,7 @@ export interface PaperMonitorView {
   enabled: boolean;
   baselineUsd: number | null;
   baselineAt: number | null;
-  source: 'manual' | 'portfolio';
+  source: 'manual' | 'portfolio' | 'budget';
   currentValueUsd: number;
   returnPct: number | null;
   holdValueUsd: number | null;
@@ -284,6 +285,25 @@ export interface PaperPositionInput {
   quantity: number;
 }
 
+export type PaperBudgetSeedSource = 'portfolio' | 'tracked';
+
+/** Seed the pretend wallet by spreading a fake USD budget evenly across coins. */
+export interface PaperBudgetSeedInput {
+  budgetUsd: number;
+  /** `portfolio` = currently imported holdings, `tracked` = coins selected in the app. */
+  source?: PaperBudgetSeedSource;
+}
+
+/** Result of spreading a paper budget into equal-dollar coin positions. */
+export interface PaperBudgetSeedResult {
+  wallet: PaperWalletView;
+  budgetUsd: number;
+  perCoinUsd: number;
+  source: PaperBudgetSeedSource;
+  usedSymbols: string[];
+  skippedSymbols: string[];
+}
+
 export type { BuyCandidateScore };
 
 /** Algorithm-ranked buy candidates + the paper-apply context. */
@@ -327,7 +347,21 @@ export interface PaperBacktestInput {
 }
 
 export type { WalletChain, TrackedWallet, WatchEntry, WatchEntryInput, WatchCategory, AdvisorTurn, TtsAudio };
+export type { SocialSignal, SocialJudgment, SocialConsensus, ConsensusVerdict };
 export type { Alert, AlertKind, AlertSeverity, AlertRulesConfig, PriceTarget };
+
+/** The social "intuition" layer view: per-coin consensus + which sources are connected. */
+export interface SocialView {
+  /** Per-coin social consensus (majors + held), best/most-actionable first. */
+  consensus: SocialConsensus[];
+  /** Whether the Gemini (qualitative) read is available. */
+  geminiConnected: boolean;
+  /** Whether LunarCrush (quantitative) is connected (opt-in, paid). */
+  lunarConnected: boolean;
+  /** Where the LunarCrush key came from, so Settings can explain disconnect behavior. */
+  lunarSource: 'keychain' | 'env' | null;
+  asOf: number;
+}
 
 /** Input for creating a price target — the app fills id/createdAt/enabled/triggeredAt. */
 export interface PriceTargetInput {
@@ -644,6 +678,7 @@ export const IPC = {
   PAPER_WALLET_SET: 'kokincrypto:paper:set',
   PAPER_WALLET_CLEAR: 'kokincrypto:paper:clear',
   PAPER_WALLET_SEED_PORTFOLIO: 'kokincrypto:paper:seed-portfolio',
+  PAPER_WALLET_SEED_BUDGET: 'kokincrypto:paper:seed-budget',
   PAPER_MONITOR_GET: 'kokincrypto:paper:monitor:get',
   PAPER_MONITOR_SET: 'kokincrypto:paper:monitor:set',
   PAPER_RUN_START: 'kokincrypto:paper:run:start',
@@ -668,6 +703,10 @@ export const IPC = {
   ADVISOR_ASK: 'kokincrypto:advisor:ask',
   ADVISOR_MARK_WELCOME: 'kokincrypto:advisor:mark-welcome',
   ADVISOR_TTS: 'kokincrypto:advisor:tts',
+  SOCIAL_GET: 'kokincrypto:social:get',
+  SOCIAL_STATUS: 'kokincrypto:social:status',
+  LUNARCRUSH_CONNECT: 'kokincrypto:social:lunarcrush-connect',
+  LUNARCRUSH_DISCONNECT: 'kokincrypto:social:lunarcrush-disconnect',
   COINS_GET: 'kokincrypto:coins:get',
   COINS_SET: 'kokincrypto:coins:set',
   COINS_SEARCH: 'kokincrypto:coins:search',
@@ -763,6 +802,8 @@ export interface KokinCryptoAPI {
   clearPaperWallet(): Promise<PaperWalletView>;
   /** Copy current real/imported holdings into the pretend wallet and start monitoring. */
   seedPaperWalletFromPortfolio(): Promise<PaperWalletView>;
+  /** Spread a fake USD budget equally across current holdings or tracked coins. */
+  seedPaperWalletEvenBudget(input: PaperBudgetSeedInput): Promise<PaperBudgetSeedResult>;
   /** Current paper-wallet monitor state. */
   getPaperMonitor(): Promise<PaperMonitorView>;
   /** Enable/disable paper-wallet notifications. */
@@ -811,6 +852,14 @@ export interface KokinCryptoAPI {
   markAdvisorWelcomeSeen(): Promise<void>;
   /** Synthesize speech via Gemini TTS (AI voice); null → caller uses system voice. */
   synthesizeSpeech(input: SynthSpeechInput): Promise<TtsAudio | null>;
+  /** Social "intuition" consensus (Gemini + optional LunarCrush) for majors + held coins. */
+  getSocialConsensus(): Promise<SocialView>;
+  /** Which social sources are connected (Gemini reuses the advisor key). */
+  getSocialStatus(): Promise<{ geminiConnected: boolean; lunarConnected: boolean; lunarSource: 'keychain' | 'env' | null }>;
+  /** Connect LunarCrush (opt-in, paid) via API key; returns fresh status. */
+  connectLunarCrush(key: string): Promise<{ geminiConnected: boolean; lunarConnected: boolean; lunarSource: 'keychain' | 'env' | null }>;
+  /** Disconnect LunarCrush; returns fresh status. */
+  disconnectLunarCrush(): Promise<{ geminiConnected: boolean; lunarConnected: boolean; lunarSource: 'keychain' | 'env' | null }>;
   /** Best earn/staking APY per token symbol (DefiLlama). */
   getYields(): Promise<Record<string, CoinYield>>;
   /** DCA backtest for a coin: $`contribUsd` every `everyNDays` over its history. */

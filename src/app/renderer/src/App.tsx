@@ -15,6 +15,7 @@ import { AutoTradeControl } from './components/AutoTradeControl';
 import { AlertsBell } from './components/AlertsBell';
 import { AlertsPanel } from './components/AlertsPanel';
 import { RecommendationsPanel } from './components/RecommendationsPanel';
+import { SocialPanel } from './components/SocialPanel';
 import { Advisor } from './components/Advisor';
 
 export type Tab =
@@ -28,6 +29,7 @@ export type Tab =
   | 'longterm'
   | 'paper'
   | 'recommend'
+  | 'social'
   | 'watch'
   | 'alerts'
   | 'settings';
@@ -43,6 +45,7 @@ const ORDER: Tab[] = [
   'longterm',
   'paper',
   'recommend',
+  'social',
   'watch',
   'alerts',
   'settings',
@@ -145,6 +148,15 @@ function Icon({ id }: { id: Tab }) {
         <path d="M12 3l2.5 5 5.5.8-4 3.9.9 5.5L12 21l-4.9 2.6.9-5.5-4-3.9 5.5-.8Z" transform="scale(0.85) translate(2 1)" />
       </svg>
     );
+  if (id === 'social')
+    return (
+      <svg {...common}>
+        <circle cx="7" cy="8" r="2.4" />
+        <circle cx="17" cy="8" r="2.4" />
+        <circle cx="12" cy="17" r="2.4" />
+        <path d="M9 9.8l2 4.8M15 9.8l-2 4.8M9.4 8h5.2" />
+      </svg>
+    );
   // charts (and fallback)
   return (
     <svg {...common}>
@@ -165,6 +177,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'longterm', label: 'Long-term' },
   { id: 'paper', label: 'Paper' },
   { id: 'recommend', label: 'Buys' },
+  { id: 'social', label: 'Social' },
   { id: 'watch', label: 'Watch' },
   { id: 'alerts', label: 'Alerts' },
 ];
@@ -441,6 +454,7 @@ export function App() {
             {tab === 'longterm' && <LongTermPanel />}
             {tab === 'paper' && <PaperWalletPanel />}
             {tab === 'recommend' && <RecommendationsPanel />}
+            {tab === 'social' && <SocialPanel />}
             {tab === 'watch' && <WatchlistPanel />}
             {tab === 'alerts' && <AlertsPanel />}
             {tab === 'settings' && <SettingsPanel />}

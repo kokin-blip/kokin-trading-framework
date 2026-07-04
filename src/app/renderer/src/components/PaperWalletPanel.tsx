@@ -1,5 +1,16 @@
 import { useState, useEffect, useRef, useCallback, type CSSProperties } from 'react';
-import type { AlertsView, AutoTradeState, PaperActivityView, PaperWalletView, PaperMonitorView, AssetRef, PaperBacktest, PortfolioView } from '../../../ipc-types';
+import type {
+  AlertsView,
+  AutoTradeState,
+  PaperActivityView,
+  PaperWalletView,
+  PaperMonitorView,
+  AssetRef,
+  PaperBacktest,
+  PaperBudgetSeedResult,
+  PaperBudgetSeedSource,
+  PortfolioView,
+} from '../../../ipc-types';
 import { actionNotice, reasonLabel, type AlgorithmAction } from '../../../../core/execution';
 import { InfoHint } from './InfoHint';
 import { PaperAutoCard } from './PaperAutoCard';
@@ -182,6 +193,95 @@ function AddCoin({ onAdded }: { onAdded: (v: PaperWalletView) => void }) {
             </div>
           )}
         </div>
+      )}
+    </div>
+  );
+}
+
+function BudgetSeeder({
+  portfolio,
+  onSeed,
+}: {
+  portfolio: PortfolioView | null;
+  onSeed: (result: PaperBudgetSeedResult) => void | Promise<void>;
+}) {
+  const hasPortfolio = (portfolio?.holdings.length ?? 0) > 0;
+  const [budget, setBudget] = useState('1000');
+  const [source, setSource] = useState<PaperBudgetSeedSource>('tracked');
+  const [sourceTouched, setSourceTouched] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const effectiveSource: PaperBudgetSeedSource = hasPortfolio && !sourceTouched ? 'portfolio' : source;
+
+  useEffect(() => {
+    if (!hasPortfolio && source === 'portfolio') setSource('tracked');
+    if (hasPortfolio && !sourceTouched) setSource('portfolio');
+  }, [hasPortfolio, source, sourceTouched]);
+
+  async function submit() {
+    const budgetUsd = Number(budget);
+    if (!Number.isFinite(budgetUsd) || budgetUsd <= 0 || busy) return;
+    setBusy(true);
+    setMessage(null);
+    try {
+      const result = await window.kokincrypto.seedPaperWalletEvenBudget({ budgetUsd, source: effectiveSource });
+      await onSeed(result);
+      if (result.usedSymbols.length === 0) {
+        setMessage('No live prices were available for that coin set, so the paper wallet was left unchanged.');
+      } else {
+        const skipped = result.skippedSymbols.length > 0
+          ? ` Skipped ${result.skippedSymbols.slice(0, 5).join(', ')}${result.skippedSymbols.length > 5 ? '…' : ''}.`
+          : '';
+        setMessage(`Spread ${fmtUsd(result.budgetUsd, 0)} across ${result.usedSymbols.length} coin${result.usedSymbols.length === 1 ? '' : 's'} at ${fmtUsd(result.perCoinUsd, 0)} each.${skipped}`);
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const chip: CSSProperties = { padding: '0.3rem 0.6rem', borderRadius: '0.5rem', border: '1px solid var(--border)', background: 'var(--surface-2)', color: 'var(--text-muted)', cursor: 'pointer', fontSize: '0.74rem' };
+  const chipOn: CSSProperties = { ...chip, border: '1px solid var(--accent)', color: 'var(--accent)' };
+
+  return (
+    <div className="glass-card" style={{ padding: '1rem 1.25rem', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.75rem', alignItems: 'flex-start', flexWrap: 'wrap' }}>
+        <div style={{ minWidth: 240, flex: '1 1 360px' }}>
+          <span className="eyebrow">Budget spread<InfoHint id="paperBudgetSeed" /></span>
+          <p style={{ margin: '0.35rem 0 0', fontSize: '0.78rem', color: 'var(--text-muted)', lineHeight: 1.45 }}>
+            Pick a pretend dollar budget and let the algorithm split it evenly across your coins. This overwrites the paper wallet only; real holdings stay untouched.
+          </p>
+        </div>
+        <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+          <button style={effectiveSource === 'portfolio' ? chipOn : chip} disabled={!hasPortfolio || busy} onClick={() => { setSource('portfolio'); setSourceTouched(true); }}>
+            Current holdings
+          </button>
+          <button style={effectiveSource === 'tracked' ? chipOn : chip} disabled={busy} onClick={() => { setSource('tracked'); setSourceTouched(true); }}>
+            Tracked coins
+          </button>
+        </div>
+      </div>
+      <div style={{ display: 'flex', gap: '0.55rem', alignItems: 'center', flexWrap: 'wrap' }}>
+        <input
+          type="number"
+          min="1"
+          step="50"
+          value={budget}
+          onChange={(e) => setBudget(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter') void submit(); }}
+          aria-label="Paper budget in dollars"
+          style={{ width: 150 }}
+        />
+        <button className="btn-primary" disabled={busy || !(Number(budget) > 0)} onClick={() => void submit()}>
+          {busy ? 'Spreading…' : 'Spread budget'}
+        </button>
+        <span style={{ color: 'var(--text-dim)', fontSize: '0.72rem' }}>
+          {effectiveSource === 'portfolio' ? `${portfolio?.holdings.length ?? 0} imported coin${(portfolio?.holdings.length ?? 0) === 1 ? '' : 's'}` : 'Uses the tracked coin list'}
+        </span>
+      </div>
+      {message && (
+        <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: '0.74rem', lineHeight: 1.45 }}>
+          {message}
+        </p>
       )}
     </div>
   );
@@ -457,6 +557,14 @@ export function PaperWalletPanel() {
     setBt(null);
   }
 
+  async function seedFromBudget(result: PaperBudgetSeedResult) {
+    setWallet(result.wallet);
+    setPortfolio(await window.kokincrypto.getPortfolioView());
+    setMonitor(await window.kokincrypto.getPaperMonitor());
+    setActivity(await window.kokincrypto.getPaperActivity());
+    setBt(null);
+  }
+
   async function clearActivity() {
     setActivity(await window.kokincrypto.clearPaperActivity());
   }
@@ -520,6 +628,8 @@ export function PaperWalletPanel() {
       </div>
 
       <AddCoin onAdded={(v) => { setWallet(v); void window.kokincrypto.getPaperMonitor().then(setMonitor); void window.kokincrypto.getPaperActivity().then(setActivity); setBt(null); }} />
+
+      <BudgetSeeder portfolio={portfolio} onSeed={seedFromBudget} />
 
       <div className="glass-card" style={{ padding: '1rem 1.25rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
         <div style={{ minWidth: 240, flex: '1 1 360px' }}>

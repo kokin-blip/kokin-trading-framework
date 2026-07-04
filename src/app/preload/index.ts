@@ -130,6 +130,11 @@ const api: KokinCryptoAPI = {
       KokinCryptoAPI['seedPaperWalletFromPortfolio']
     >,
 
+  seedPaperWalletEvenBudget: (input) =>
+    ipcRenderer.invoke(IPC.PAPER_WALLET_SEED_BUDGET, input) as ReturnType<
+      KokinCryptoAPI['seedPaperWalletEvenBudget']
+    >,
+
   getPaperMonitor: () =>
     ipcRenderer.invoke(IPC.PAPER_MONITOR_GET) as ReturnType<KokinCryptoAPI['getPaperMonitor']>,
 
@@ -195,6 +200,22 @@ const api: KokinCryptoAPI = {
 
   synthesizeSpeech: (input) =>
     ipcRenderer.invoke(IPC.ADVISOR_TTS, input) as ReturnType<KokinCryptoAPI['synthesizeSpeech']>,
+
+  getSocialConsensus: () =>
+    ipcRenderer.invoke(IPC.SOCIAL_GET) as ReturnType<KokinCryptoAPI['getSocialConsensus']>,
+
+  getSocialStatus: () =>
+    ipcRenderer.invoke(IPC.SOCIAL_STATUS) as ReturnType<KokinCryptoAPI['getSocialStatus']>,
+
+  connectLunarCrush: (key) =>
+    ipcRenderer.invoke(IPC.LUNARCRUSH_CONNECT, key) as ReturnType<
+      KokinCryptoAPI['connectLunarCrush']
+    >,
+
+  disconnectLunarCrush: () =>
+    ipcRenderer.invoke(IPC.LUNARCRUSH_DISCONNECT) as ReturnType<
+      KokinCryptoAPI['disconnectLunarCrush']
+    >,
 
   getYields: () => ipcRenderer.invoke(IPC.YIELDS) as ReturnType<KokinCryptoAPI['getYields']>,
 

@@ -24,6 +24,14 @@ export const HELP: Record<string, HelpEntry> = {
     title: 'Where the profit came from',
     body: 'Your paper P&L split two ways: “Market” is what simply holding the starting bag would have earned (natural market movement), and “Algorithm” is what the strategy’s trades added or subtracted on top of that (its alpha). Market + Algorithm = total. If Algorithm is negative, the trades trailed a plain buy-and-hold.',
   },
+  paperBudgetSeed: {
+    title: 'Budget spread',
+    body: 'Takes a pretend dollar budget and divides it evenly across either your imported holdings or the tracked coin list. The app uses live prices to calculate paper quantities, replaces the pretend wallet, and starts a new paper baseline. No real holdings, lots, or orders are touched.',
+  },
+  socialConsensus: {
+    title: 'Social consensus',
+    body: 'An optional confluence check where LunarCrush social metrics are the primary read and Gemini is the secondary sanity-check. Together they produce one conclusion and a small conviction modifier only; it is not a trade trigger and never overrides trend, regime, cost, or paper-scoreboard evidence.',
+  },
   // ── Alerts ──
   priceTarget: {
     title: 'Price alert',

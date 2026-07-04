@@ -25,6 +25,8 @@ import {
 } from '../../core/storage';
 import { createKeytarStore, readSecret, type SecretStore } from '../../core/secrets';
 import { askGemini, synthesizeSpeech, DEFAULT_AI_VOICE, DEFAULT_GEMINI_MODEL, type AdvisorTurn } from '../../core/advisor';
+import { combineSocialConsensus, type SocialSignal, type SocialJudgment } from '../../core/social';
+import { askGeminiSocialJudge } from '../../core/social/judge';
 import {
   canExecute,
   planAutoRebalance,
@@ -98,6 +100,8 @@ import {
   createCoinbasePriceSource,
   createCoinGeckoPriceSource,
   createCoinbaseSignedFetch,
+  createLunarCrushFetch,
+  fetchLunarCrushSignal,
   importCoinbaseLedger,
   COINBASE_API_HOST,
   fetchWalletBalance,
@@ -168,11 +172,15 @@ import {
   type PaperEquityPoint,
   type PaperTradeJournalEntry,
   type PaperPositionInput,
+  type PaperBudgetSeedInput,
+  type PaperBudgetSeedResult,
+  type PaperBudgetSeedSource,
   type PaperBacktestInput,
   type PaperBacktest,
   type RecommendationsView,
   type ApplyRecommendationInput,
   type ApplyRecommendationResult,
+  type SocialView,
   type WalletAddInput,
   type WalletSyncResult,
   type WatchlistView,
@@ -1451,7 +1459,7 @@ interface StoredPaperMonitor {
   enabled: boolean;
   baselineUsd: number | null;
   baselineAt: number | null;
-  source: 'manual' | 'portfolio';
+  source: 'manual' | 'portfolio' | 'budget';
   baselinePositions: StoredPaperPosition[];
 }
 
@@ -1534,7 +1542,7 @@ function readPaperMonitor(): StoredPaperMonitor {
     enabled: raw.enabled === true,
     baselineUsd: typeof raw.baselineUsd === 'number' && Number.isFinite(raw.baselineUsd) ? raw.baselineUsd : null,
     baselineAt: typeof raw.baselineAt === 'number' && Number.isFinite(raw.baselineAt) ? raw.baselineAt : null,
-    source: raw.source === 'portfolio' ? 'portfolio' : 'manual',
+    source: raw.source === 'portfolio' || raw.source === 'budget' ? raw.source : 'manual',
     baselinePositions: sanitizePaperPositions(raw.baselinePositions),
   };
 }
@@ -1626,6 +1634,32 @@ function paperPositionsFromHoldings(holdings: Holding[]): StoredPaperPosition[] 
   return holdings
     .filter((h) => h.quantity > 0)
     .map((h) => ({ asset: h.asset, quantity: h.quantity }));
+}
+
+function uniquePaperAssets(assets: AssetRef[]): AssetRef[] {
+  const byId = new Map<string, AssetRef>();
+  for (const asset of assets) {
+    const clean = sanitizeAssetRef(asset);
+    if (clean && !byId.has(clean.id)) byId.set(clean.id, enrichAssetRef(clean));
+  }
+  return [...byId.values()];
+}
+
+async function paperBudgetSeedAssets(
+  source: PaperBudgetSeedSource | undefined,
+): Promise<{ source: PaperBudgetSeedSource; assets: AssetRef[] }> {
+  if (source === 'tracked') {
+    return { source, assets: uniquePaperAssets(trackedCoins.map(coinMetaToAssetRef)) };
+  }
+
+  const holdings = await pricedHoldings();
+  const portfolioAssets = uniquePaperAssets(
+    holdings.filter((h) => h.quantity > 0).map((h) => h.asset),
+  );
+  if (source === 'portfolio' || portfolioAssets.length > 0) {
+    return { source: 'portfolio', assets: portfolioAssets };
+  }
+  return { source: 'tracked', assets: uniquePaperAssets(trackedCoins.map(coinMetaToAssetRef)) };
 }
 
 async function paperHoldingsFromStoredPositions(stored: StoredPaperPosition[]): Promise<Holding[]> {
@@ -1946,6 +1980,64 @@ async function seedPaperWalletFromPortfolio(): Promise<PaperWalletView> {
     equity: point ? [point] : [],
   });
   return wallet;
+}
+
+async function seedPaperWalletEvenBudget(input: PaperBudgetSeedInput): Promise<PaperBudgetSeedResult> {
+  const budgetUsd = Number(input?.budgetUsd);
+  const requestedSource = input?.source === 'tracked' || input?.source === 'portfolio' ? input.source : undefined;
+  const { source, assets } = await paperBudgetSeedAssets(requestedSource);
+  const emptyResult = async (): Promise<PaperBudgetSeedResult> => ({
+    wallet: await getPaperWallet(),
+    budgetUsd: Number.isFinite(budgetUsd) ? Math.max(0, budgetUsd) : 0,
+    perCoinUsd: 0,
+    source,
+    usedSymbols: [],
+    skippedSymbols: assets.map((a) => a.symbol),
+  });
+  if (!Number.isFinite(budgetUsd) || budgetUsd <= 0 || assets.length === 0) return emptyResult();
+
+  const prices = await priceAssets(assets);
+  const priced = assets.flatMap((asset) => {
+    const priceUsd = prices[asset.id];
+    return typeof priceUsd === 'number' && Number.isFinite(priceUsd) && priceUsd > 0
+      ? [{ asset, priceUsd }]
+      : [];
+  });
+  if (priced.length === 0) return emptyResult();
+
+  const perCoinUsd = budgetUsd / priced.length;
+  const positions: StoredPaperPosition[] = priced.map(({ asset, priceUsd }) => ({
+    asset,
+    quantity: perCoinUsd / priceUsd,
+  }));
+  savePaperPositions(positions);
+  const wallet = await getPaperWallet();
+  const canMonitor = wallet.positions.length > 0 && wallet.totalUsd > 0;
+  const now = Date.now();
+  savePaperMonitor({
+    enabled: canMonitor,
+    baselineUsd: canMonitor ? wallet.totalUsd : null,
+    baselineAt: canMonitor ? now : null,
+    source: 'budget',
+    baselinePositions: canMonitor ? positions : [],
+  });
+  const monitor = readPaperMonitor();
+  const point = canMonitor ? await buildPaperEquityPoint(wallet, monitor, now) : null;
+  savePaperActivity({
+    trades: [],
+    events: [],
+    equity: point ? [point] : [],
+  });
+  return {
+    wallet,
+    budgetUsd,
+    perCoinUsd,
+    source,
+    usedSymbols: priced.map((p) => p.asset.symbol),
+    skippedSymbols: assets
+      .filter((asset) => !priced.some((p) => p.asset.id === asset.id))
+      .map((asset) => asset.symbol),
+  };
 }
 
 /** Add/update a pretend position; quantity ≤ 0 removes it. Returns the view. */
@@ -2516,6 +2608,126 @@ async function askAdvisor(input: AdvisorAskInput): Promise<string | null> {
 }
 
 // ---------------------------------------------------------------------------
+// Social "intuition" layer — opt-in confluence modifier (§1A / [[17]] Phase E).
+// Two independent reads per coin → consensus: LunarCrush (quantitative, opt-in
+// paid) + Gemini (qualitative, reuses the advisor key). Both fail-safe/off by
+// default; a MODIFIER only, never a trigger, never overrides trend/regime.
+// ---------------------------------------------------------------------------
+
+type LunarCrushSource = 'keychain' | 'env';
+
+function lunarCrushEnvKey(): string | null {
+  const key = process.env.LUNARCRUSH_API_KEY ?? process.env.KOKINCRYPTO_LUNARCRUSH_API_KEY;
+  return typeof key === 'string' && key.trim() ? key.trim() : null;
+}
+
+async function lunarCrushCredential(): Promise<{ key: string; source: LunarCrushSource } | null> {
+  if (secretStore) {
+    const r = await readSecret(secretStore, 'lunarcrush-key');
+    if (r.found) return { key: r.value, source: 'keychain' };
+  }
+  const envKey = lunarCrushEnvKey();
+  return envKey ? { key: envKey, source: 'env' } : null;
+}
+
+let lunarCrushHttp: HttpClient | null = null;
+let lunarCrushHttpKey: string | null = null;
+function getLunarCrushHttp(key: string): HttpClient {
+  if (lunarCrushHttp && lunarCrushHttpKey === key) return lunarCrushHttp;
+  lunarCrushHttp = createFullHttpClient({ fetch: createLunarCrushFetch(key) });
+  lunarCrushHttpKey = key;
+  return lunarCrushHttp;
+}
+
+async function getSocialStatus(): Promise<{ geminiConnected: boolean; lunarConnected: boolean; lunarSource: LunarCrushSource | null }> {
+  const lunar = await lunarCrushCredential();
+  return {
+    geminiConnected: (await advisorKey()) !== null,
+    lunarConnected: lunar !== null,
+    lunarSource: lunar?.source ?? null,
+  };
+}
+
+async function connectLunarCrush(key: string): Promise<{ geminiConnected: boolean; lunarConnected: boolean; lunarSource: LunarCrushSource | null }> {
+  if (secretStore && typeof key === 'string' && key.trim()) {
+    await secretStore.set('lunarcrush-key', key.trim());
+    lunarCrushHttp = null; // rebuild with the new key on next use
+  }
+  return getSocialStatus();
+}
+
+async function disconnectLunarCrush(): Promise<{ geminiConnected: boolean; lunarConnected: boolean; lunarSource: LunarCrushSource | null }> {
+  if (secretStore) await secretStore.delete('lunarcrush-key');
+  lunarCrushHttp = null;
+  lunarCrushHttpKey = null;
+  return getSocialStatus();
+}
+
+/**
+ * Build the social consensus for the majors (+ any held coins), on demand. For each
+ * coin: fetch LunarCrush quant metrics (if connected) + ask Gemini for a directional
+ * read over the coin's PUBLIC market context (if connected), then combine. Slow
+ * (one Gemini call per coin) so it's caller-triggered, not polled. Degrade-safe.
+ */
+async function getSocialConsensus(): Promise<SocialView> {
+  const geminiK = await advisorKey();
+  const lunar = await lunarCrushCredential();
+  const lunarK = lunar?.key ?? null;
+  const now = Date.now();
+  const status = {
+    geminiConnected: geminiK !== null,
+    lunarConnected: lunarK !== null,
+    lunarSource: lunar?.source ?? null,
+  };
+  if (!geminiK && !lunarK) return { consensus: [], ...status, asOf: now };
+
+  // Warm long-term reads (cached) for per-coin context; global Fear & Greed.
+  await getLongTermSignals().catch(() => []);
+  const signals = longTermCache?.signals ?? [];
+  const fg = await getFearGreed();
+  const held = new Set((await pricedHoldings()).map((h) => h.asset.symbol.toUpperCase()));
+
+  // Rank: held coins first, then the rest of the majors; cap to keep AI calls bounded.
+  const ranked = [...signals].sort(
+    (a, b) => Number(held.has(b.symbol.toUpperCase())) - Number(held.has(a.symbol.toUpperCase())),
+  );
+  const picked = ranked.slice(0, 8);
+  const lunarHttp = lunarK ? getLunarCrushHttp(lunarK) : null;
+
+  const out: SocialView['consensus'] = [];
+  for (const s of picked) {
+    const signal: SocialSignal | null = lunarHttp
+      ? await fetchLunarCrushSignal(lunarHttp, s.symbol).catch(() => null)
+      : null;
+    let judgment: SocialJudgment | null = null;
+    if (geminiK && geminiHttp) {
+      const context = {
+        priceUsd: s.priceUsd,
+        change24hPct: s.change24hPct,
+        rsi: s.rsi,
+        longTermAction: s.action,
+        fearGreed: fg?.value ?? null,
+        galaxyScore: signal?.galaxyScore ?? null,
+        socialSentiment: signal?.sentiment ?? null,
+        ...(s.pctFromTrend != null
+          ? { trend: s.pctFromTrend >= 0 ? 'above 200-day trend' : 'below 200-day trend' }
+          : {}),
+      };
+      judgment = await askGeminiSocialJudge(geminiHttp, geminiK, {
+        symbol: s.symbol,
+        name: s.name,
+        context,
+      }).catch(() => null);
+    }
+    out.push(combineSocialConsensus(s.symbol.toUpperCase(), signal, judgment));
+  }
+
+  // Most actionable first: strongest |modifier| with meaningful confidence.
+  out.sort((a, b) => Math.abs(b.modifier) * b.confidence - Math.abs(a.modifier) * a.confidence);
+  return { consensus: out, ...status, asOf: now };
+}
+
+// ---------------------------------------------------------------------------
 // Charts (Coinbase candles primary, CoinGecko OHLC fallback)
 // ---------------------------------------------------------------------------
 
@@ -2801,7 +3013,7 @@ async function paperAlertCandidates(config: AlertRulesConfig, now: number): Prom
             kind: 'paper_profit',
             severity: 'info',
             title: `Paper wallet +${milestone}%`,
-            body: `Paper wallet is up ${returnPct.toFixed(1)}% since the ${monitor.source === 'portfolio' ? 'portfolio snapshot' : 'paper baseline'} (${formatUsd(wallet.totalUsd)} now).`,
+            body: `Paper wallet is up ${returnPct.toFixed(1)}% since the ${monitor.source === 'portfolio' ? 'portfolio snapshot' : monitor.source === 'budget' ? 'budget spread' : 'paper baseline'} (${formatUsd(wallet.totalUsd)} now).`,
             at: now,
           });
         }
@@ -3230,6 +3442,9 @@ function registerIpc(): void {
   ipcMain.handle(IPC.PAPER_WALLET_SET, (_event, input: PaperPositionInput) => setPaperPosition(input));
   ipcMain.handle(IPC.PAPER_WALLET_CLEAR, () => clearPaperWallet());
   ipcMain.handle(IPC.PAPER_WALLET_SEED_PORTFOLIO, () => seedPaperWalletFromPortfolio());
+  ipcMain.handle(IPC.PAPER_WALLET_SEED_BUDGET, (_event, input: PaperBudgetSeedInput) =>
+    seedPaperWalletEvenBudget(input),
+  );
   ipcMain.handle(IPC.PAPER_MONITOR_GET, () => getPaperMonitor());
   ipcMain.handle(IPC.PAPER_MONITOR_SET, (_event, enabled: boolean) => setPaperMonitor(enabled));
   ipcMain.handle(IPC.PAPER_RUN_START, () => startPaperRun());
@@ -3256,6 +3471,10 @@ function registerIpc(): void {
   ipcMain.handle(IPC.ADVISOR_ASK, (_event, input: AdvisorAskInput) => askAdvisor(input));
   ipcMain.handle(IPC.ADVISOR_MARK_WELCOME, () => markAdvisorWelcomeSeen());
   ipcMain.handle(IPC.ADVISOR_TTS, (_event, input: SynthSpeechInput) => synthSpeech(input));
+  ipcMain.handle(IPC.SOCIAL_STATUS, () => getSocialStatus());
+  ipcMain.handle(IPC.SOCIAL_GET, () => getSocialConsensus());
+  ipcMain.handle(IPC.LUNARCRUSH_CONNECT, (_event, key: string) => connectLunarCrush(key));
+  ipcMain.handle(IPC.LUNARCRUSH_DISCONNECT, () => disconnectLunarCrush());
 
   ipcMain.handle(IPC.COINS_GET, async () => ({
     catalog: await getFullCatalog(),
