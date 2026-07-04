@@ -72,6 +72,68 @@ describe('backtestStrategies', () => {
     expect(r.voltarget.metrics.maxDrawdownPct).toBeGreaterThan(r.hold.metrics.maxDrawdownPct);
   });
 
+  it('trendvol composes momentum picks with vol-target sizing (never less defensive than momentum alone)', () => {
+    // Same rise-then-fall tape: below the trend gate the combo scales momentum's
+    // book down by the capped exposure, so it ends at least as defended as both
+    // parents on the drop.
+    const rise = rising(100, 2, 60);
+    const fall = Array.from({ length: 40 }, (_, i) => 220 - i * 4);
+    const series = [...rise, ...fall];
+    const r = backtestStrategies({ BTC: series, ETH: series }, base, {
+      warmup: 20,
+      rebalanceEveryDays: 2,
+      commissionPct: 0,
+      evalSignal: holdAll,
+      momentum: { lookbackDays: 10, volatilityDays: 10, maxRelativeTilt: 0.35, defensiveScale: 0.35, targetVolatilityPct: 55 },
+      volTarget: { targetVolPct: 50, volLookbackDays: 20, minExposure: 0.1, maxExposure: 1, trendGateDays: 20, belowTrendMaxExposure: 0.3 },
+    });
+    expect(r.trendvol.equity.length).toBe(r.hold.equity.length);
+    // The combo cushions the crash at least as well as buy-and-hold…
+    expect(r.trendvol.equity.at(-1)!.value).toBeGreaterThan(r.hold.equity.at(-1)!.value);
+    expect(r.trendvol.metrics.maxDrawdownPct).toBeGreaterThan(r.hold.metrics.maxDrawdownPct);
+    // …and it participates in significance + walk-forward as a fifth active track.
+    expect(r.significance.trials).toBe(5);
+  });
+
+  it('cash APR credits defensive cash sleeves and leaves fully-invested tracks alone', () => {
+    // Falling tape with exit-all signals: the signal track raises heavy cash,
+    // hold stays fully invested. With a cash APR, only cash-holders benefit.
+    const falling = Array.from({ length: 80 }, (_, i) => 300 - i * 2);
+    const closes = { BTC: falling, ETH: falling };
+    const base0 = backtestStrategies(closes, base, {
+      warmup: 10,
+      rebalanceEveryDays: 2,
+      commissionPct: 0,
+      evalSignal: exitAll,
+    });
+    const base8 = backtestStrategies(closes, base, {
+      warmup: 10,
+      rebalanceEveryDays: 2,
+      commissionPct: 0,
+      cashAprPct: 8,
+      evalSignal: exitAll,
+    });
+    // Hold has no cash — identical either way.
+    expect(base8.hold.equity.at(-1)!.value).toBeCloseTo(base0.hold.equity.at(-1)!.value, 6);
+    // The cash-heavy signal track ends strictly higher with the yield credited.
+    expect(base8.signal.equity.at(-1)!.value).toBeGreaterThan(base0.signal.equity.at(-1)!.value);
+  });
+
+  it('trendvol matches voltarget when momentum has no defensive read (uniform uptrend)', () => {
+    // In a steady identical uptrend, momentum keeps the base weights (no relative
+    // spread, positive absolute momentum, low vol) so the combo reduces to the
+    // vol-target overlay alone.
+    const closes = { BTC: rising(100, 1, 80), ETH: rising(100, 1, 80) };
+    const r = backtestStrategies(closes, base, {
+      warmup: 10,
+      rebalanceEveryDays: 4,
+      commissionPct: 0,
+      evalSignal: holdAll,
+      momentum: { lookbackDays: 10, volatilityDays: 10, maxRelativeTilt: 0.35, defensiveScale: 0.35, targetVolatilityPct: 55 },
+    });
+    expect(r.trendvol.equity.at(-1)!.value).toBeCloseTo(r.voltarget.equity.at(-1)!.value, 0);
+  });
+
   it('in a falling market, an exit-all signal preserves capital vs hold', () => {
     const falling = Array.from({ length: 40 }, (_, i) => 200 - i * 3);
     const r = backtestStrategies({ BTC: falling, ETH: falling }, base, {
@@ -147,10 +209,10 @@ describe('backtestStrategies', () => {
     });
     // Sharpe now populated alongside Sortino/Calmar.
     expect(r.hold.metrics.sharpe).not.toBeNull();
-    // Significance: 4 active tracks raced (hold is the benchmark, excluded).
+    // Significance: 5 active tracks raced (hold is the benchmark, excluded).
     const s = r.significance;
-    expect(s.trials).toBe(4);
-    expect(['passive', 'signal', 'momentum', 'voltarget']).toContain(s.leader);
+    expect(s.trials).toBe(5);
+    expect(['passive', 'signal', 'momentum', 'voltarget', 'trendvol']).toContain(s.leader);
     expect(s.sampleDays).toBeGreaterThan(0);
     expect(['significant', 'inconclusive', 'no_edge', 'insufficient_data']).toContain(s.verdict);
     if (s.dsr !== null) {

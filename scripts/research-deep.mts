@@ -1,0 +1,311 @@
+/**
+ * Deep-history strategy validation (offline research, never drives trading).
+ *
+ * Pulls multi-year daily closes for the majors straight from Coinbase's free
+ * paginated /candles API, then:
+ *   1. races the six scoreboard tracks (hold/passive/signal/momentum/voltarget/
+ *      trendvol) over the full window, with DSR significance + walk-forward;
+ *   2. sweeps momentum/vol-target parameters over rolling windows to see which
+ *      configs win robustly (not one-window luck);
+ *   3. runs the purged-CV meta-label study on the mix index.
+ *
+ * Run: pnpm exec tsx scripts/research-deep.mts [--days 3000]
+ */
+
+import { backtestStrategies, type StrategyBacktestOptions } from '../src/core/execution/strategy-backtest';
+import { backtestRotation, type RotationConfig } from '../src/core/execution/rotation';
+import { runMetaLabelStudy } from '../src/core/execution/ml-meta-label';
+import { fetchCoinbaseDailyHistory, type DailyClose } from '../src/core/market/coinbase';
+import { evaluateLongTerm, DEFAULT_LONG_TERM_PARAMS } from '../src/core/market/longterm';
+import type { CoinMeta } from '../src/core/market/prices';
+import type { HttpClient, HttpResult } from '../src/core/http';
+
+const DAYS = Number(process.argv.find((a, i) => process.argv[i - 1] === '--days') ?? 3000);
+const CASH_APR = Number(process.argv.find((a, i) => process.argv[i - 1] === '--cash-apr') ?? 0);
+
+// Minimal HttpClient over global fetch (script-only; the app uses core/http).
+const http: HttpClient = {
+  async getJson<T>(url: string): Promise<HttpResult<T>> {
+    try {
+      const res = await fetch(url, { headers: { 'User-Agent': 'kokincrypto-research' } });
+      if (!res.ok) return { ok: false, status: res.status, reason: 'http', retried: 0 } as HttpResult<T>;
+      return { ok: true, data: (await res.json()) as T, status: res.status } as HttpResult<T>;
+    } catch {
+      return { ok: false, status: 0, reason: 'network', retried: 0 } as HttpResult<T>;
+    }
+  },
+};
+
+const MAJORS: CoinMeta[] = [
+  { id: 'bitcoin', symbol: 'BTC', name: 'Bitcoin', kind: 'major' },
+  { id: 'ethereum', symbol: 'ETH', name: 'Ethereum', kind: 'major' },
+  { id: 'solana', symbol: 'SOL', name: 'Solana', kind: 'major' },
+  { id: 'chainlink', symbol: 'LINK', name: 'Chainlink', kind: 'major' },
+  { id: 'litecoin', symbol: 'LTC', name: 'Litecoin', kind: 'major' },
+];
+
+/** ~24 liquid Coinbase USD pairs for the rotation study (kind 'custom' maps SYMBOL-USD). */
+const UNIVERSE: CoinMeta[] = [
+  ...MAJORS,
+  { id: 'ripple', symbol: 'XRP', name: 'XRP', kind: 'major' },
+  { id: 'cardano', symbol: 'ADA', name: 'Cardano', kind: 'major' },
+  { id: 'avalanche-2', symbol: 'AVAX', name: 'Avalanche', kind: 'major' },
+  { id: 'polkadot', symbol: 'DOT', name: 'Polkadot', kind: 'major' },
+  { id: 'bitcoin-cash', symbol: 'BCH', name: 'Bitcoin Cash', kind: 'major' },
+  { id: 'stellar', symbol: 'XLM', name: 'Stellar', kind: 'major' },
+  { id: 'dogecoin', symbol: 'DOGE', name: 'Dogecoin', kind: 'major' },
+  { id: 'uni', symbol: 'UNI', name: 'Uniswap', kind: 'custom' },
+  { id: 'aave', symbol: 'AAVE', name: 'Aave', kind: 'custom' },
+  { id: 'atom', symbol: 'ATOM', name: 'Cosmos', kind: 'custom' },
+  { id: 'algo', symbol: 'ALGO', name: 'Algorand', kind: 'custom' },
+  { id: 'fil', symbol: 'FIL', name: 'Filecoin', kind: 'custom' },
+  { id: 'etc', symbol: 'ETC', name: 'Ethereum Classic', kind: 'custom' },
+  { id: 'near', symbol: 'NEAR', name: 'NEAR', kind: 'custom' },
+  { id: 'icp', symbol: 'ICP', name: 'Internet Computer', kind: 'custom' },
+  { id: 'hbar', symbol: 'HBAR', name: 'Hedera', kind: 'custom' },
+  { id: 'crv', symbol: 'CRV', name: 'Curve', kind: 'custom' },
+  { id: 'mkr', symbol: 'MKR', name: 'Maker', kind: 'custom' },
+  { id: 'grt', symbol: 'GRT', name: 'The Graph', kind: 'custom' },
+];
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+const evalSignal = (closes: number[]) => {
+  const a = evaluateLongTerm(closes, DEFAULT_LONG_TERM_PARAMS);
+  return { action: a.action, rsi: a.rsi, regime: a.regime };
+};
+
+function fmt(n: number | null, dp = 2): string {
+  return n === null || !Number.isFinite(n) ? '   —' : n.toFixed(dp).padStart(7);
+}
+
+function printTracks(r: ReturnType<typeof backtestStrategies>): void {
+  const rows = ['hold', 'passive', 'signal', 'momentum', 'voltarget', 'trendvol'] as const;
+  console.log('  track      totRet%   annRet%   maxDD%    vol%   Sharpe  Sortino   Calmar   cost$');
+  for (const k of rows) {
+    const t = r[k];
+    const m = t.metrics;
+    console.log(
+      `  ${k.padEnd(9)}${fmt(m.totalReturnPct, 1)}  ${fmt(m.annualizedReturnPct, 1)}  ${fmt(m.maxDrawdownPct, 1)}  ${fmt(m.volatilityPct, 0)}  ${fmt(m.sharpe)}  ${fmt(m.sortino)}  ${fmt(m.calmar)}  ${t.costs.totalCostUsd.toFixed(0).padStart(6)}`,
+    );
+  }
+  console.log(`  significance: ${r.significance.verdict} — ${r.significance.note}`);
+  console.log(`  walk-forward: ${r.walkForward.verdict} — ${r.walkForward.note}`);
+}
+
+async function main(): Promise<void> {
+  console.log(`Fetching up to ${DAYS} days of Coinbase daily closes for ${MAJORS.length} majors…`);
+  const closesById: Record<string, number[]> = {};
+  const histories: Record<string, DailyClose[]> = {};
+  for (const coin of MAJORS) {
+    const hist = await fetchCoinbaseDailyHistory(http, coin, { maxDays: DAYS });
+    if (hist.length > 0) {
+      histories[coin.symbol] = hist;
+      closesById[coin.symbol] = hist.map((h) => h.close);
+    }
+    console.log(`  ${coin.symbol}: ${hist.length} days`);
+    await sleep(350); // stay well under the public 10 req/s cap
+  }
+  const symbols = Object.keys(closesById);
+  const base = symbols.map((s) => ({ assetId: s, weight: 1 / symbols.length }));
+
+  const baseOpts: StrategyBacktestOptions = {
+    warmup: DEFAULT_LONG_TERM_PARAMS.trendPeriod,
+    rebalanceEveryDays: 7,
+    commissionPct: 0.1,
+    ...(CASH_APR > 0 ? { cashAprPct: CASH_APR } : {}),
+    evalSignal,
+  };
+
+  console.log(`\n=== Full-window scoreboard (equal-weight ${symbols.join('/')}, 7d cadence, defaults${CASH_APR > 0 ? `, cash APR ${CASH_APR}%` : ''}) ===`);
+  const full = backtestStrategies(closesById, base, baseOpts);
+  console.log(`  window: ${full.days} tradeable days (${(full.days / 365).toFixed(1)}y)`);
+  printTracks(full);
+
+  // --- Rolling-window parameter sweep (reject one-window luck) -------------
+  // Score = mean Sortino across windows; also track worst-window drawdown.
+  console.log('\n=== Rolling-window sweep (2y windows, 6mo step) ===');
+  const L = Math.min(...symbols.map((s) => closesById[s]!.length));
+  const windowDays = 730 + baseOpts.warmup;
+  const stepDays = 182;
+  const starts: number[] = [];
+  for (let s = 0; s + windowDays <= L; s += stepDays) starts.push(s);
+  if (starts.length === 0) starts.push(0);
+  console.log(`  ${starts.length} windows of ${windowDays}d over ${L}d of aligned history`);
+
+  interface Cand {
+    id: string;
+    cadence: number;
+    momentum?: { lookbackDays: number; volatilityDays: number; maxRelativeTilt: number; defensiveScale: number; targetVolatilityPct: number };
+    volTarget?: { targetVolPct: number; volLookbackDays: number; minExposure: number; maxExposure: number; trendGateDays: number; belowTrendMaxExposure: number };
+  }
+  const cands: Cand[] = [];
+  for (const cadence of [7, 14, 30]) {
+    for (const lookbackDays of [60, 90, 120, 180]) {
+      for (const targetVolPct of [40, 50, 60]) {
+        for (const trendGateDays of [100, 200]) {
+          cands.push({
+            id: `c${cadence}-lb${lookbackDays}-tv${targetVolPct}-tg${trendGateDays}`,
+            cadence,
+            momentum: { lookbackDays, volatilityDays: 30, maxRelativeTilt: 0.35, defensiveScale: 0.35, targetVolatilityPct: 55 },
+            volTarget: { targetVolPct, volLookbackDays: 30, minExposure: 0.1, maxExposure: 1, trendGateDays, belowTrendMaxExposure: 0.5 },
+          });
+        }
+      }
+    }
+  }
+
+  interface Score {
+    id: string;
+    track: string;
+    meanSortino: number;
+    meanRet: number;
+    worstDd: number;
+    winsVsHold: number;
+    n: number;
+  }
+  const scores: Score[] = [];
+  for (const cand of cands) {
+    const perTrack: Record<string, { sortinos: number[]; rets: number[]; dds: number[]; wins: number }> = {};
+    for (const s of starts) {
+      const slice: Record<string, number[]> = {};
+      for (const sym of symbols) slice[sym] = closesById[sym]!.slice(s, s + windowDays);
+      const r = backtestStrategies(slice, base, {
+        ...baseOpts,
+        rebalanceEveryDays: cand.cadence,
+        momentum: cand.momentum,
+        volTarget: cand.volTarget,
+      });
+      for (const k of ['momentum', 'voltarget', 'trendvol'] as const) {
+        const bucket = (perTrack[k] ??= { sortinos: [], rets: [], dds: [], wins: 0 });
+        bucket.sortinos.push(r[k].metrics.sortino ?? 0);
+        bucket.rets.push(r[k].metrics.totalReturnPct);
+        bucket.dds.push(r[k].metrics.maxDrawdownPct);
+        if (r[k].metrics.totalReturnPct > r.hold.metrics.totalReturnPct) bucket.wins += 1;
+      }
+    }
+    for (const [track, b] of Object.entries(perTrack)) {
+      const mean = (xs: number[]) => xs.reduce((a, x) => a + x, 0) / Math.max(1, xs.length);
+      scores.push({
+        id: cand.id,
+        track,
+        meanSortino: mean(b.sortinos),
+        meanRet: mean(b.rets),
+        worstDd: Math.min(...b.dds),
+        winsVsHold: (b.wins / Math.max(1, starts.length)) * 100,
+        n: starts.length,
+      });
+    }
+  }
+  scores.sort((a, b) => b.meanSortino - a.meanSortino);
+  console.log('  top 12 by mean Sortino across windows:');
+  console.log('  config                    track      mSortino  mRet%   worstDD%  win%vsHold');
+  for (const s of scores.slice(0, 12)) {
+    console.log(
+      `  ${s.id.padEnd(25)}${s.track.padEnd(10)}${fmt(s.meanSortino)}  ${fmt(s.meanRet, 1)}  ${fmt(s.worstDd, 1)}   ${s.winsVsHold.toFixed(0).padStart(5)}`,
+    );
+  }
+  // Where do the defaults land?
+  const def = scores.filter((s) => s.id === 'c7-lb90-tv50-tg100');
+  console.log('  current defaults (c7-lb90-tv50-tg100):');
+  for (const s of def) {
+    console.log(
+      `  ${s.id.padEnd(25)}${s.track.padEnd(10)}${fmt(s.meanSortino)}  ${fmt(s.meanRet, 1)}  ${fmt(s.worstDd, 1)}   ${s.winsVsHold.toFixed(0).padStart(5)}  (rank ${scores.indexOf(s) + 1}/${scores.length})`,
+    );
+  }
+
+  // --- Meta-label study on the deep mix index ------------------------------
+  console.log('\n=== Meta-label study (purged CV) on the equal-weight mix index ===');
+  const mixIndex: number[] = [];
+  for (let j = 0; j < L; j++) {
+    let v = 0;
+    for (const sym of symbols) {
+      const arr = closesById[sym]!.slice(-L);
+      const p0 = arr[0]!;
+      if (p0 > 0) v += (1 / symbols.length) * (arr[j]! / p0);
+    }
+    mixIndex.push(v * 100);
+  }
+  const ml = runMetaLabelStudy(mixIndex);
+  console.log(`  samples=${ml.samples} folds=${ml.folds} baseRate=${ml.baseRatePct.toFixed(0)}% AUC=${ml.aucOos?.toFixed(3) ?? '—'} precision=${ml.precisionOos === null ? '—' : (ml.precisionOos * 100).toFixed(0) + '%'} uplift=${ml.upliftPp === null ? '—' : ml.upliftPp.toFixed(1) + 'pp'}`);
+  console.log(`  verdict: ${ml.verdict} — ${ml.note}`);
+  const topW = [...ml.weights].sort((a, b) => Math.abs(b.weight) - Math.abs(a.weight)).slice(0, 5);
+  console.log(`  top features: ${topW.map((w) => `${w.name}=${w.weight.toFixed(2)}`).join('  ')}`);
+}
+
+/**
+ * Cross-sectional rotation study over the ragged ~24-coin universe: does
+ * rotating into risk-adjusted strength beat holding BTC / equal-weighting the
+ * same investable set, net of costs?
+ */
+async function rotationStudy(): Promise<void> {
+  console.log(`\n=== Rotation study: fetching up to ${DAYS}d for ${UNIVERSE.length} coins ===`);
+  const closesById: Record<string, number[]> = {};
+  for (const coin of UNIVERSE) {
+    const hist = await fetchCoinbaseDailyHistory(http, coin, { maxDays: DAYS });
+    if (hist.length > 0) closesById[coin.symbol] = hist.map((h) => h.close);
+    console.log(`  ${coin.symbol}: ${hist.length}d`);
+    await sleep(350);
+  }
+  const universeN = Object.keys(closesById).length;
+  console.log(`  ${universeN} coins with history\n`);
+
+  // lb120 + inverse-vol won round 1 (and everything lost to costs) — round 2
+  // attacks turnover: hold-buffer hysteresis × slower cadences.
+  const grid: { id: string; config: RotationConfig; cadence: number }[] = [];
+  for (const topN of [3, 5, 8]) {
+    for (const cadence of [7, 14, 30]) {
+      for (const holdBufferMultiple of [1, 2, 3]) {
+        grid.push({
+          id: `top${topN}-c${cadence}-buf${holdBufferMultiple}`,
+          cadence,
+          config: {
+            topN,
+            lookbackDays: 120,
+            volatilityDays: 30,
+            absoluteFilter: true,
+            weighting: 'inverse_vol',
+            holdBufferMultiple,
+          },
+        });
+      }
+    }
+  }
+
+  console.log('  config              totRet%   annRet%   maxDD%  Sharpe  Sortino   cost$');
+  let benchmarksShown = false;
+  const rows: { id: string; sortino: number; line: string }[] = [];
+  for (const g of grid) {
+    const r = backtestRotation(closesById, {
+      rebalanceEveryDays: g.cadence,
+      warmup: 200,
+      config: g.config,
+    });
+    if (!benchmarksShown) {
+      const b = r.holdAnchor;
+      const e = r.equalWeight;
+      console.log(`  hold ${r.anchorId?.padEnd(14) ?? ''}${fmt(b.totalReturnPct, 1)}  ${fmt(b.annualizedReturnPct, 1)}  ${fmt(b.maxDrawdownPct, 1)}  ${fmt(b.sharpe)}  ${fmt(b.sortino)}  ${b.totalCostUsd.toFixed(0).padStart(6)}`);
+      console.log(`  equal-weight       ${fmt(e.totalReturnPct, 1)}  ${fmt(e.annualizedReturnPct, 1)}  ${fmt(e.maxDrawdownPct, 1)}  ${fmt(e.sharpe)}  ${fmt(e.sortino)}  ${e.totalCostUsd.toFixed(0).padStart(6)}`);
+      console.log(`  (window ${r.days}d ≈ ${(r.days / 365).toFixed(1)}y, ${r.universe} coins)`);
+      benchmarksShown = true;
+    }
+    const m = r.rotation;
+    rows.push({
+      id: g.id,
+      sortino: m.sortino ?? -Infinity,
+      line: `  ${g.id.padEnd(19)}${fmt(m.totalReturnPct, 1)}  ${fmt(m.annualizedReturnPct, 1)}  ${fmt(m.maxDrawdownPct, 1)}  ${fmt(m.sharpe)}  ${fmt(m.sortino)}  ${m.totalCostUsd.toFixed(0).padStart(6)}`,
+    });
+  }
+  rows.sort((a, b) => b.sortino - a.sortino);
+  for (const row of rows) console.log(row.line);
+}
+
+const ONLY_ROTATION = process.argv.includes('--only-rotation');
+const WITH_ROTATION = ONLY_ROTATION || process.argv.includes('--rotation');
+
+async function run(): Promise<void> {
+  if (!ONLY_ROTATION) await main();
+  if (WITH_ROTATION) await rotationStudy();
+}
+
+void run();

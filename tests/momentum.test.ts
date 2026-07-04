@@ -24,7 +24,7 @@ describe('momentumStat', () => {
   });
 
   it('computes lookback return and annualized volatility', () => {
-    const stat = momentumStat('BTC', linear(100, 1, 120));
+    const stat = momentumStat('BTC', linear(100, 1, 160));
     expect(stat).not.toBeNull();
     expect(stat!.returnPct).toBeGreaterThan(0);
     expect(stat!.volatilityPct).toBeGreaterThanOrEqual(0);

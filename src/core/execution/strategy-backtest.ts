@@ -15,6 +15,10 @@
  *  - voltarget: every N days, scale the base mix's total exposure to hit a target
  *               portfolio volatility (raise cash when hot), with an absolute trend
  *               gate — the strongest-evidenced risk-adjusted lever (vault note 25).
+ *  - trendvol : momentum's weights scaled by voltarget's exposure — the research-
+ *               backed pairing: trend/momentum picks WHAT to hold, vol targeting
+ *               sizes HOW MUCH is invested (both deep-research reports converge
+ *               on this combo as the solo-builder default).
  *
  * The per-asset read is INJECTED (`evalSignal`) so this engine never imports the
  * market module — it stays trivially testable with a stub.
@@ -101,6 +105,8 @@ export interface StrategyBacktestResult {
   signal: TrackResult;
   momentum: TrackResult;
   voltarget: TrackResult;
+  /** Momentum weights × vol-target exposure — the combined trend+vol strategy. */
+  trendvol: TrackResult;
   /** Overfitting/multiple-testing check on the leading active strategy. */
   significance: SignificanceReport;
   /** Out-of-sample test: does adaptively picking the leader beat holding/passive? */
@@ -128,6 +134,13 @@ export interface StrategyBacktestOptions {
   tilt?: TiltConfig;
   momentum?: MomentumConfig;
   volTarget?: VolTargetConfig;
+  /**
+   * APR (%) accrued daily on each book's CASH sleeve (e.g. ~4 for USDC
+   * rewards). Defaults to 0 — the conservative "idle cash earns nothing"
+   * assumption. Applied to every track equally, so fully-invested tracks are
+   * unaffected and defensive tracks are only credited for cash they hold.
+   */
+  cashAprPct?: number;
   /** Per-asset read for the signal track; same fn applied to each asset's closes. */
   evalSignal: SignalEvaluator;
 }
@@ -367,7 +380,7 @@ export function backtestStrategies(
   const assets = [...baseWeights.keys()].filter((id) => (closesById[id]?.length ?? 0) > 0);
   const empty: TrackResult = { equity: [], metrics: metricsFrom([]), costs: EMPTY_COSTS };
   if (assets.length === 0) {
-    return { hold: empty, passive: empty, signal: empty, momentum: empty, voltarget: empty, significance: NO_SIGNIFICANCE, walkForward: NO_WALK_FORWARD, assets: [], days: 0, rebalanceEveryDays: opts.rebalanceEveryDays };
+    return { hold: empty, passive: empty, signal: empty, momentum: empty, voltarget: empty, trendvol: empty, significance: NO_SIGNIFICANCE, walkForward: NO_WALK_FORWARD, assets: [], days: 0, rebalanceEveryDays: opts.rebalanceEveryDays };
   }
 
   // Align to the shortest series (most recent L closes of each).
@@ -375,7 +388,7 @@ export function backtestStrategies(
   const series = new Map<string, number[]>(assets.map((id) => [id, closesById[id]!.slice(-L)]));
   const start = opts.warmup;
   if (L - start < 2) {
-    return { hold: empty, passive: empty, signal: empty, momentum: empty, voltarget: empty, significance: NO_SIGNIFICANCE, walkForward: NO_WALK_FORWARD, assets, days: Math.max(0, L - start), rebalanceEveryDays: opts.rebalanceEveryDays };
+    return { hold: empty, passive: empty, signal: empty, momentum: empty, voltarget: empty, trendvol: empty, significance: NO_SIGNIFICANCE, walkForward: NO_WALK_FORWARD, assets, days: Math.max(0, L - start), rebalanceEveryDays: opts.rebalanceEveryDays };
   }
 
   // Re-normalize base weights over the assets we kept.
@@ -404,51 +417,48 @@ export function backtestStrategies(
     const r = rebalance(cash, new Map(), pricesAt(start), keptBase, tradeCosts);
     return r;
   };
+  const initialCosts = (r: { turnoverUsd: number; costUsd: number }): StrategyCostSummary => ({
+    turnoverUsd: r.turnoverUsd,
+    totalCostUsd: r.costUsd,
+    costPctOfStart: (r.costUsd / START_VALUE) * 100,
+    events: r.turnoverUsd > 0 ? 1 : 0,
+  });
   const hold = init();
   let passive = init();
   let signal = init();
   let momentum = init();
   let voltarget = init();
-  const holdCosts: StrategyCostSummary = {
-    turnoverUsd: hold.turnoverUsd,
-    totalCostUsd: hold.costUsd,
-    costPctOfStart: (hold.costUsd / START_VALUE) * 100,
-    events: hold.turnoverUsd > 0 ? 1 : 0,
-  };
-  let passiveCosts: StrategyCostSummary = {
-    turnoverUsd: passive.turnoverUsd,
-    totalCostUsd: passive.costUsd,
-    costPctOfStart: (passive.costUsd / START_VALUE) * 100,
-    events: passive.turnoverUsd > 0 ? 1 : 0,
-  };
-  let signalCosts: StrategyCostSummary = {
-    turnoverUsd: signal.turnoverUsd,
-    totalCostUsd: signal.costUsd,
-    costPctOfStart: (signal.costUsd / START_VALUE) * 100,
-    events: signal.turnoverUsd > 0 ? 1 : 0,
-  };
-  let momentumCosts: StrategyCostSummary = {
-    turnoverUsd: momentum.turnoverUsd,
-    totalCostUsd: momentum.costUsd,
-    costPctOfStart: (momentum.costUsd / START_VALUE) * 100,
-    events: momentum.turnoverUsd > 0 ? 1 : 0,
-  };
-  let voltargetCosts: StrategyCostSummary = {
-    turnoverUsd: voltarget.turnoverUsd,
-    totalCostUsd: voltarget.costUsd,
-    costPctOfStart: (voltarget.costUsd / START_VALUE) * 100,
-    events: voltarget.turnoverUsd > 0 ? 1 : 0,
-  };
+  let trendvol = init();
+  const holdCosts = initialCosts(hold);
+  let passiveCosts = initialCosts(passive);
+  let signalCosts = initialCosts(signal);
+  let momentumCosts = initialCosts(momentum);
+  let voltargetCosts = initialCosts(voltarget);
+  let trendvolCosts = initialCosts(trendvol);
 
   const holdEq: EquityPoint[] = [];
   const passiveEq: EquityPoint[] = [];
   const signalEq: EquityPoint[] = [];
   const momentumEq: EquityPoint[] = [];
   const voltargetEq: EquityPoint[] = [];
+  const trendvolEq: EquityPoint[] = [];
+
+  const cashGrowthDaily =
+    opts.cashAprPct && opts.cashAprPct > 0 ? Math.pow(1 + opts.cashAprPct / 100, 1 / YEAR) : 1;
 
   for (let i = start; i < L; i++) {
     const tIdx = i - start;
     const prices = pricesAt(i);
+
+    // Accrue yield on each book's cash sleeve (no-op at the default 0% APR).
+    if (cashGrowthDaily !== 1 && tIdx > 0) {
+      hold.cash *= cashGrowthDaily;
+      passive.cash *= cashGrowthDaily;
+      signal.cash *= cashGrowthDaily;
+      momentum.cash *= cashGrowthDaily;
+      voltarget.cash *= cashGrowthDaily;
+      trendvol.cash *= cashGrowthDaily;
+    }
 
     // Rebalance on cadence (not on the first day — already allocated).
     if (tIdx > 0 && tIdx % opts.rebalanceEveryDays === 0) {
@@ -483,6 +493,14 @@ export function backtestStrategies(
       const voltargetWeights = new Map(vt.targets.map((t) => [t.assetId, t.weight]));
       voltarget = rebalance(voltarget.cash, voltarget.units, prices, voltargetWeights, tradeCosts);
       voltargetCosts = addCost(voltargetCosts, voltarget);
+
+      // Trend+Vol combo: momentum decides WHAT to hold, the vol-target exposure
+      // decides HOW MUCH is invested. Momentum weights already sum ≤ 1 (its own
+      // defensive cash), so scaling by exposure only ever gets more defensive.
+      const trendvolWeights = new Map<string, number>();
+      for (const [id, w] of momentumWeights) trendvolWeights.set(id, w * vt.exposure);
+      trendvol = rebalance(trendvol.cash, trendvol.units, prices, trendvolWeights, tradeCosts);
+      trendvolCosts = addCost(trendvolCosts, trendvol);
     }
 
     holdEq.push({ t: tIdx, value: bookValue(hold.cash, hold.units, prices) });
@@ -490,6 +508,7 @@ export function backtestStrategies(
     signalEq.push({ t: tIdx, value: bookValue(signal.cash, signal.units, prices) });
     momentumEq.push({ t: tIdx, value: bookValue(momentum.cash, momentum.units, prices) });
     voltargetEq.push({ t: tIdx, value: bookValue(voltarget.cash, voltarget.units, prices) });
+    trendvolEq.push({ t: tIdx, value: bookValue(trendvol.cash, trendvol.units, prices) });
   }
 
   return {
@@ -498,12 +517,14 @@ export function backtestStrategies(
     signal: { equity: signalEq, metrics: metricsFrom(signalEq), costs: signalCosts },
     momentum: { equity: momentumEq, metrics: metricsFrom(momentumEq), costs: momentumCosts },
     voltarget: { equity: voltargetEq, metrics: metricsFrom(voltargetEq), costs: voltargetCosts },
+    trendvol: { equity: trendvolEq, metrics: metricsFrom(trendvolEq), costs: trendvolCosts },
     // Hold is the benchmark, not a searched strategy — deflate over the active tracks only.
     significance: computeSignificance({
       passive: passiveEq,
       signal: signalEq,
       momentum: momentumEq,
       voltarget: voltargetEq,
+      trendvol: trendvolEq,
     }),
     // Out-of-sample: does picking the leader-so-far each period beat holding/passive?
     walkForward: walkForwardSelection(
@@ -512,6 +533,7 @@ export function backtestStrategies(
         signal: equityReturns(signalEq),
         momentum: equityReturns(momentumEq),
         voltarget: equityReturns(voltargetEq),
+        trendvol: equityReturns(trendvolEq),
       },
       { passive: equityReturns(passiveEq), hold: equityReturns(holdEq) },
     ),
