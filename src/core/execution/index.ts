@@ -78,6 +78,8 @@ export {
   type StrategyBacktestResult,
   type StrategyBacktestOptions,
   type SignalEvaluator,
+  type SignificanceReport,
+  type SignificanceVerdict,
 } from './strategy-backtest';
 export {
   evaluateMomentumResearch,

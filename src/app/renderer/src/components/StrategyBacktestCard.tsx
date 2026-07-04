@@ -107,13 +107,16 @@ function MetricsTable({ view }: { view: StrategyBacktestView }) {
   const cell: React.CSSProperties = { fontSize: '0.78rem', textAlign: 'right', fontVariantNumeric: 'tabular-nums' };
 
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: '1fr repeat(5, minmax(58px, auto))', gap: '0.4rem 0.9rem', alignItems: 'center', marginTop: '0.5rem' }}>
+    <div style={{ display: 'grid', gridTemplateColumns: '1fr repeat(6, minmax(54px, auto))', gap: '0.4rem 0.9rem', alignItems: 'center', marginTop: '0.5rem' }}>
       <span />
       <span style={head}>
         Return
       </span>
       <span style={head}>Max DD</span>
       <span style={head}>Est. cost</span>
+      <span style={{ ...head, display: 'flex', justifyContent: 'flex-end', alignItems: 'center' }}>
+        Sharpe<InfoHint id="sharpe" align="right" />
+      </span>
       <span style={{ ...head, display: 'flex', justifyContent: 'flex-end', alignItems: 'center' }}>
         Sortino<InfoHint id="sortino" align="right" />
       </span>
@@ -134,11 +137,62 @@ function MetricsTable({ view }: { view: StrategyBacktestView }) {
             <span style={{ ...cell, color: t.r.costs.totalCostUsd > 0 ? 'var(--text-muted)' : 'var(--text-dim)' }}>
               {usd(t.r.costs.totalCostUsd)}
             </span>
+            <span style={cell}>{ratio(t.r.metrics.sharpe)}</span>
             <span style={{ ...cell, fontWeight: wins ? 700 : 500, color: wins ? 'var(--accent)' : 'var(--text)' }}>{ratio(t.r.metrics.sortino)}</span>
             <span style={cell}>{ratio(t.r.metrics.calmar)}</span>
           </div>
         );
       })}
+    </div>
+  );
+}
+
+const VERDICT: Record<
+  StrategyBacktestView['significance']['verdict'],
+  { label: string; color: string; bg: string }
+> = {
+  significant: { label: 'REAL EDGE', color: 'var(--tier-low)', bg: 'rgba(52,211,153,0.10)' },
+  inconclusive: { label: 'UNPROVEN', color: '#fbbf24', bg: 'rgba(251,191,36,0.10)' },
+  no_edge: { label: 'NO EDGE', color: 'var(--text-muted)', bg: 'var(--surface-2)' },
+  insufficient_data: { label: 'TOO SHORT', color: 'var(--text-muted)', bg: 'var(--surface-2)' },
+};
+
+function SignificanceBanner({ s }: { s: StrategyBacktestView['significance'] }) {
+  const v = VERDICT[s.verdict];
+  const pctv = (x: number | null) => (x === null || !Number.isFinite(x) ? '—' : `${Math.round(x * 100)}%`);
+  return (
+    <div
+      style={{
+        marginTop: '0.7rem',
+        padding: '0.7rem 0.85rem',
+        borderRadius: '0.6rem',
+        background: v.bg,
+        border: `1px solid ${v.color}`,
+      }}
+    >
+      <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', flexWrap: 'wrap' }}>
+        <span
+          style={{
+            fontSize: '0.58rem',
+            fontWeight: 750,
+            letterSpacing: '0.05em',
+            color: v.color,
+            border: `1px solid ${v.color}`,
+            borderRadius: '0.4rem',
+            padding: '0.1rem 0.4rem',
+          }}
+        >
+          {v.label}
+        </span>
+        <span style={{ fontSize: '0.62rem', fontWeight: 650, color: 'var(--text-muted)', display: 'flex', alignItems: 'center' }}>
+          Significance
+          <InfoHint id="significance" align="left" />
+        </span>
+        <span style={{ marginLeft: 'auto', fontSize: '0.64rem', color: 'var(--text-dim)', fontVariantNumeric: 'tabular-nums' }}>
+          DSR {pctv(s.dsr)} · PSR {pctv(s.psr)} · {s.trials} tracks · {s.sampleDays}d
+        </span>
+      </div>
+      <p style={{ margin: '0.45rem 0 0', fontSize: '0.72rem', color: 'var(--text-muted)', lineHeight: 1.5 }}>{s.note}</p>
     </div>
   );
 }
@@ -215,6 +269,7 @@ export function StrategyBacktestCard() {
             <Chart view={view} />
           </div>
           <MetricsTable view={view} />
+          <SignificanceBanner s={view.significance} />
           {(() => {
             const tracks = [
               { label: 'Hold', ret: view.hold.metrics.totalReturnPct },

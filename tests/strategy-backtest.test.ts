@@ -137,6 +137,39 @@ describe('backtestStrategies', () => {
     expect(Number.isFinite(r.hold.metrics.sortino as number)).toBe(true);
   });
 
+  it('emits a Sharpe metric and a significance report over the active tracks', () => {
+    const saw = Array.from({ length: 120 }, (_, i) => 100 + (i % 2 === 0 ? i * 0.5 : i * 0.5 - 2));
+    const r = backtestStrategies({ BTC: saw, ETH: saw }, base, {
+      warmup: 5,
+      rebalanceEveryDays: 4,
+      commissionPct: 0,
+      evalSignal: holdAll,
+    });
+    // Sharpe now populated alongside Sortino/Calmar.
+    expect(r.hold.metrics.sharpe).not.toBeNull();
+    // Significance: 4 active tracks raced (hold is the benchmark, excluded).
+    const s = r.significance;
+    expect(s.trials).toBe(4);
+    expect(['passive', 'signal', 'momentum', 'voltarget']).toContain(s.leader);
+    expect(s.sampleDays).toBeGreaterThan(0);
+    expect(['significant', 'inconclusive', 'no_edge', 'insufficient_data']).toContain(s.verdict);
+    if (s.dsr !== null) {
+      expect(s.dsr).toBeGreaterThanOrEqual(0);
+      expect(s.dsr).toBeLessThanOrEqual(1);
+    }
+  });
+
+  it('flags too-short samples as insufficient_data for significance', () => {
+    // ~30 tradeable days after warmup — below the ~60-day floor.
+    const r = backtestStrategies({ BTC: rising(100, 1, 45), ETH: rising(100, 1, 45) }, base, {
+      warmup: 10,
+      rebalanceEveryDays: 5,
+      commissionPct: 0,
+      evalSignal: holdAll,
+    });
+    expect(r.significance.verdict).toBe('insufficient_data');
+  });
+
   it('drops assets without history and renormalizes', () => {
     const closes = { BTC: rising(100, 1, 30) }; // ETH missing
     const r = backtestStrategies(closes, base, {

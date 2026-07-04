@@ -182,9 +182,17 @@ export const HELP: Record<string, HelpEntry> = {
     title: 'Max drawdown',
     body: 'The deepest drop from a peak to a later low over the tracked window. A read on how rough the ride got.',
   },
+  sharpe: {
+    title: 'Sharpe ratio',
+    body: 'Return earned per unit of TOTAL risk (volatility, up and down). Higher is better. It’s the classic risk-adjusted score and the one the significance test below is built on.',
+  },
   sortino: {
     title: 'Sortino ratio',
     body: 'Return earned per unit of DOWNSIDE risk (it ignores upside swings). Higher is better — it rewards strategies that grow without deep losses. The fairest single score to rank strategies on.',
+  },
+  significance: {
+    title: 'Significance (is the leader real?)',
+    body: 'When you race several strategies over a short window and crown the winner, its score is flattered by luck — someone always looks best. Two stats push back. PSR (Probabilistic Sharpe) is the chance the leader’s TRUE Sharpe is above zero given the sample size, skew, and fat tails. DSR (Deflated Sharpe) is stricter: the chance the leader beats what the LUCKIEST of this many tracks would score by chance alone. REAL EDGE = DSR ≥ 95%. UNPROVEN = leading but not yet distinguishable from search luck (usually just needs more out-of-sample time). This is the guard against fooling yourself before ever trusting a strategy with money.',
   },
   calmar: {
     title: 'Calmar ratio',

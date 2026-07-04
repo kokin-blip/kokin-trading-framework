@@ -28,6 +28,7 @@ import {
   estimateTurnoverCostUsd,
   type TradeCostConfig,
 } from './trade-costs';
+import { deflatedSharpe, moments, periodSharpe, probabilisticSharpe } from './significance';
 
 /** A point on a strategy's equity curve. */
 export interface EquityPoint {
@@ -44,6 +45,8 @@ export interface StrategyMetrics {
   maxDrawdownPct: number;
   /** Annualized volatility of daily returns, percent. */
   volatilityPct: number;
+  /** Annualized Sharpe (mean ÷ σ of daily returns, rf = 0); null when σ is 0. */
+  sharpe: number | null;
   /** Annualized return ÷ downside deviation; null when there's no downside. */
   sortino: number | null;
   /** Annualized return ÷ |max drawdown|; null when there's no drawdown. */
@@ -67,12 +70,38 @@ export interface TrackResult {
   costs: StrategyCostSummary;
 }
 
+export type SignificanceVerdict = 'significant' | 'inconclusive' | 'no_edge' | 'insufficient_data';
+
+/**
+ * Is the leading active strategy a real edge, or the luckiest of the tracks we raced?
+ * PSR asks "is its true Sharpe > 0?"; DSR deflates that for having searched N tracks.
+ */
+export interface SignificanceReport {
+  /** Number of active strategies raced (hold is the benchmark, not counted). */
+  trials: number;
+  /** Return observations the test used. */
+  sampleDays: number;
+  /** Best active track by Sharpe. */
+  leader: string;
+  /** Leader's annualized Sharpe (display). */
+  leaderSharpe: number | null;
+  /** Probabilistic Sharpe: P(true Sharpe > 0). */
+  psr: number | null;
+  /** Deflated Sharpe: P(leader beats the field's search luck). */
+  dsr: number | null;
+  verdict: SignificanceVerdict;
+  /** Plain-English one-liner for the UI. */
+  note: string;
+}
+
 export interface StrategyBacktestResult {
   hold: TrackResult;
   passive: TrackResult;
   signal: TrackResult;
   momentum: TrackResult;
   voltarget: TrackResult;
+  /** Overfitting/multiple-testing check on the leading active strategy. */
+  significance: SignificanceReport;
   /** Assets actually used (those with enough aligned history). */
   assets: string[];
   /** Tradeable days measured (after warmup). */
@@ -188,6 +217,7 @@ function metricsFrom(equity: EquityPoint[]): StrategyMetrics {
     annualizedReturnPct: 0,
     maxDrawdownPct: 0,
     volatilityPct: 0,
+    sharpe: null,
     sortino: null,
     calmar: null,
   };
@@ -212,7 +242,8 @@ function metricsFrom(equity: EquityPoint[]): StrategyMetrics {
 
   const mean = rets.reduce((s, r) => s + r, 0) / rets.length;
   const variance = rets.reduce((s, r) => s + (r - mean) ** 2, 0) / rets.length;
-  const vol = Math.sqrt(variance) * Math.sqrt(YEAR);
+  const sd = Math.sqrt(variance);
+  const vol = sd * Math.sqrt(YEAR);
   const downside = rets.filter((r) => r < 0);
   const dd =
     downside.length > 0
@@ -224,8 +255,91 @@ function metricsFrom(equity: EquityPoint[]): StrategyMetrics {
     annualizedReturnPct: annReturn * 100,
     maxDrawdownPct: maxDd * 100,
     volatilityPct: vol * 100,
+    sharpe: sd > 0 ? (mean / sd) * Math.sqrt(YEAR) : null,
     sortino: dd > 0 ? annReturn / dd : null,
     calmar: maxDd < 0 ? annReturn / Math.abs(maxDd) : null,
+  };
+}
+
+function equityReturns(equity: EquityPoint[]): number[] {
+  const rets: number[] = [];
+  for (let i = 1; i < equity.length; i++) {
+    const prev = equity[i - 1]!.value;
+    if (prev > 0) rets.push(equity[i]!.value / prev - 1);
+  }
+  return rets;
+}
+
+const NO_SIGNIFICANCE: SignificanceReport = {
+  trials: 0,
+  sampleDays: 0,
+  leader: 'passive',
+  leaderSharpe: null,
+  psr: null,
+  dsr: null,
+  verdict: 'insufficient_data',
+  note: 'Not enough history to test whether any strategy beats the field.',
+};
+
+/** ~60 daily returns is the floor for a Sharpe significance read worth reporting. */
+const MIN_SIGNIFICANCE_DAYS = 60;
+
+/**
+ * Overfitting check on the ACTIVE tracks (hold excluded — it's the benchmark, not a
+ * searched strategy). Finds the leader by per-day Sharpe, then reports PSR (edge > 0?)
+ * and the Deflated Sharpe (edge beats the luckiest of `trials` tracks?).
+ */
+function computeSignificance(tracks: Record<string, EquityPoint[]>): SignificanceReport {
+  const entries = Object.entries(tracks).map(([name, eq]) => {
+    const rets = equityReturns(eq);
+    return { name, rets, sr: periodSharpe(rets) };
+  });
+  const rated = entries.filter((e): e is typeof e & { sr: number } => e.sr !== null);
+  if (rated.length === 0) return { ...NO_SIGNIFICANCE, trials: entries.length };
+
+  const trialSharpes = rated.map((e) => e.sr);
+  const leader = rated.reduce((best, e) => (e.sr > best.sr ? e : best));
+  const sampleDays = leader.rets.length;
+  const leaderSharpeAnn = leader.sr * Math.sqrt(YEAR);
+  const { skew, kurt } = moments(leader.rets);
+  const psr = probabilisticSharpe(leader.sr, sampleDays, skew, kurt, 0);
+  const dsr = deflatedSharpe(leader.sr, sampleDays, skew, kurt, trialSharpes);
+
+  const base = {
+    trials: entries.length,
+    sampleDays,
+    leader: leader.name,
+    leaderSharpe: leaderSharpeAnn,
+    psr,
+    dsr,
+  };
+  const pct = (x: number | null) => (x === null ? '—' : `${Math.round(x * 100)}%`);
+
+  if (sampleDays < MIN_SIGNIFICANCE_DAYS) {
+    return {
+      ...base,
+      verdict: 'insufficient_data',
+      note: `Only ${sampleDays}d of history — too short for a trustworthy significance test (need ~${MIN_SIGNIFICANCE_DAYS}+).`,
+    };
+  }
+  if (leader.sr <= 0) {
+    return {
+      ...base,
+      verdict: 'no_edge',
+      note: `No track has a positive Sharpe over this ${sampleDays}d window — nothing to call an edge yet.`,
+    };
+  }
+  if (dsr !== null && dsr >= 0.95) {
+    return {
+      ...base,
+      verdict: 'significant',
+      note: `"${leader.name}" clears the deflated-Sharpe bar (DSR ${pct(dsr)}): unlikely to be just the luckiest of ${entries.length} tracks over ${sampleDays}d.`,
+    };
+  }
+  return {
+    ...base,
+    verdict: 'inconclusive',
+    note: `"${leader.name}" leads but isn't yet distinguishable from search luck (DSR ${pct(dsr)}, need ≥95%). PSR vs 0 is ${pct(psr)}. More out-of-sample time needed.`,
   };
 }
 
@@ -248,7 +362,7 @@ export function backtestStrategies(
   const assets = [...baseWeights.keys()].filter((id) => (closesById[id]?.length ?? 0) > 0);
   const empty: TrackResult = { equity: [], metrics: metricsFrom([]), costs: EMPTY_COSTS };
   if (assets.length === 0) {
-    return { hold: empty, passive: empty, signal: empty, momentum: empty, voltarget: empty, assets: [], days: 0, rebalanceEveryDays: opts.rebalanceEveryDays };
+    return { hold: empty, passive: empty, signal: empty, momentum: empty, voltarget: empty, significance: NO_SIGNIFICANCE, assets: [], days: 0, rebalanceEveryDays: opts.rebalanceEveryDays };
   }
 
   // Align to the shortest series (most recent L closes of each).
@@ -256,7 +370,7 @@ export function backtestStrategies(
   const series = new Map<string, number[]>(assets.map((id) => [id, closesById[id]!.slice(-L)]));
   const start = opts.warmup;
   if (L - start < 2) {
-    return { hold: empty, passive: empty, signal: empty, momentum: empty, voltarget: empty, assets, days: Math.max(0, L - start), rebalanceEveryDays: opts.rebalanceEveryDays };
+    return { hold: empty, passive: empty, signal: empty, momentum: empty, voltarget: empty, significance: NO_SIGNIFICANCE, assets, days: Math.max(0, L - start), rebalanceEveryDays: opts.rebalanceEveryDays };
   }
 
   // Re-normalize base weights over the assets we kept.
@@ -379,6 +493,13 @@ export function backtestStrategies(
     signal: { equity: signalEq, metrics: metricsFrom(signalEq), costs: signalCosts },
     momentum: { equity: momentumEq, metrics: metricsFrom(momentumEq), costs: momentumCosts },
     voltarget: { equity: voltargetEq, metrics: metricsFrom(voltargetEq), costs: voltargetCosts },
+    // Hold is the benchmark, not a searched strategy — deflate over the active tracks only.
+    significance: computeSignificance({
+      passive: passiveEq,
+      signal: signalEq,
+      momentum: momentumEq,
+      voltarget: voltargetEq,
+    }),
     assets,
     days: L - start,
     rebalanceEveryDays: opts.rebalanceEveryDays,
