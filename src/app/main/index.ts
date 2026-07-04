@@ -21,6 +21,9 @@ import {
   saveAllocationPolicy,
   upsertPortfolioSnapshot,
   listPortfolioSnapshots,
+  upsertDailyCloses,
+  listDailyCloses,
+  latestDailyCloseTime,
   type Db,
 } from '../../core/storage';
 import { createKeytarStore, readSecret, type SecretStore } from '../../core/secrets';
@@ -31,6 +34,8 @@ import {
   canExecute,
   planAutoRebalance,
   applyAutoTradeGuardrails,
+  DEFAULT_AUTO_TRADE_GUARDRAILS,
+  realityCheckNotices,
   simulateRebalance,
   tiltTargets,
   momentumTargets,
@@ -47,6 +52,8 @@ import {
   resolveTiltConfig,
   TILT_PRESETS,
   backtestStrategies,
+  pickAutoStrategy,
+  DEFAULT_TRADE_COST_CONFIG,
   runMetaLabelStudy,
   valuePositions,
   backtestPaperWallet,
@@ -61,6 +68,7 @@ import {
   type BuyCandidateOverlay,
   type BuyCandidateScore,
   type PortfolioSizingPolicy,
+  type StrategyPick,
 } from '../../core/execution';
 import {
   holdingsFromLots,
@@ -89,6 +97,7 @@ import {
   fetchFearGreed,
   fetchCoinbaseSpot,
   fetchCoinbaseDailyCloses,
+  fetchCoinbaseDailyHistory,
   fetchCoinbaseCandles,
   fetchCoinGeckoOhlc,
   fetchMarkets,
@@ -162,10 +171,13 @@ import {
   type CoinbaseDisconnectResult,
   type AutoTradeState,
   type AutoStrategy,
+  type ResolvedAutoStrategy,
   type StrategyComparison,
   type StrategyConfigPatch,
   type StrategyBacktestView,
   type MetaLabelStudyView,
+  type RealityCheckView,
+  type SignificanceVerdict,
   type PlaybackData,
   type PaperResult,
   type PaperWalletView,
@@ -344,6 +356,7 @@ function defaultUserSettings(config: Config): UserSettings {
     coinbasePrimary: config.dataSource.coinbasePrimary,
     coinGeckoFallback: config.dataSource.coinGeckoFallback,
     iznobSwearing: true,
+    cashYieldAprPct: 0,
   };
 }
 
@@ -375,6 +388,8 @@ function sanitizeSettingsPatch(patch: Partial<UserSettings>): Partial<UserSettin
   if (typeof patch.coinbasePrimary === 'boolean') out.coinbasePrimary = patch.coinbasePrimary;
   if (typeof patch.coinGeckoFallback === 'boolean') out.coinGeckoFallback = patch.coinGeckoFallback;
   if (typeof patch.iznobSwearing === 'boolean') out.iznobSwearing = patch.iznobSwearing;
+  if (typeof patch.cashYieldAprPct === 'number' && Number.isFinite(patch.cashYieldAprPct))
+    out.cashYieldAprPct = Math.max(0, Math.min(12, patch.cashYieldAprPct));
   return out;
 }
 
@@ -971,10 +986,68 @@ function readKillSwitch(): boolean {
 }
 function readAutoStrategy(): AutoStrategy {
   const v = db ? getSetting(AUTO_STRATEGY_KEY, db) : null;
-  return v === 'signal' || v === 'momentum' || v === 'voltarget' ? v : 'passive';
+  if (v === 'passive' || v === 'signal' || v === 'momentum' || v === 'voltarget' || v === 'trendvol' || v === 'auto') {
+    return v;
+  }
+  // Unset → the app chooses for the user (Erick's 2026-07-04 ask). An explicit
+  // manual pick is stored and honored; only the never-touched default is auto.
+  return 'auto';
 }
+
+/**
+ * The cached `auto` pick (core `pickAutoStrategy` over the user's own scoreboard).
+ * Sync readers (state, display) use the cache; async strategy consumers await
+ * {@link resolveStrategyChoice}, which refreshes it on a 1h TTL.
+ */
+let strategyPickCache: { pick: StrategyPick; at: number } | null = null;
+let strategyPickInFlight: Promise<StrategyPick> | null = null;
+const STRATEGY_PICK_TTL_MS = 60 * 60 * 1000;
+
+async function refreshStrategyPick(): Promise<StrategyPick> {
+  if (strategyPickCache && Date.now() - strategyPickCache.at < STRATEGY_PICK_TTL_MS) {
+    return strategyPickCache.pick;
+  }
+  if (!strategyPickInFlight) {
+    strategyPickInFlight = getStrategyBacktest(7)
+      .then((bt) => pickAutoStrategy(bt))
+      .catch(() => pickAutoStrategy(null))
+      .then((pick) => {
+        strategyPickCache = { pick, at: Date.now() };
+        strategyPickInFlight = null;
+        return pick;
+      });
+  }
+  return strategyPickInFlight;
+}
+
+/** The concrete strategy to run right now (resolves `auto` via the scoreboard pick). */
+async function resolveStrategyChoice(): Promise<ResolvedAutoStrategy> {
+  const chosen = readAutoStrategy();
+  if (chosen !== 'auto') return chosen;
+  return (await refreshStrategyPick()).strategy;
+}
+
 function getAutoTrade(): AutoTradeState {
-  return { mode: readAutoTradeMode(), killed: readKillSwitch(), strategy: readAutoStrategy() };
+  const strategy = readAutoStrategy();
+  if (strategy === 'auto') {
+    // Serve the cached pick immediately; refresh in the background so the next
+    // poll (the card ticks every 60s) sees a fresh one.
+    void refreshStrategyPick();
+    return {
+      mode: readAutoTradeMode(),
+      killed: readKillSwitch(),
+      strategy,
+      resolvedStrategy: strategyPickCache?.pick.strategy ?? null,
+      pickReason: strategyPickCache?.pick.reason ?? null,
+    };
+  }
+  return {
+    mode: readAutoTradeMode(),
+    killed: readKillSwitch(),
+    strategy,
+    resolvedStrategy: strategy,
+    pickReason: null,
+  };
 }
 
 /** Set mode; only `paper`/`off` are accepted — `live` is coerced to `off`. */
@@ -989,7 +1062,13 @@ function setKillSwitch(on: boolean): AutoTradeState {
 }
 function setAutoStrategy(strategy: AutoStrategy): AutoTradeState {
   const safe: AutoStrategy =
-    strategy === 'signal' || strategy === 'momentum' || strategy === 'voltarget' ? strategy : 'passive';
+    strategy === 'auto' ||
+    strategy === 'signal' ||
+    strategy === 'momentum' ||
+    strategy === 'voltarget' ||
+    strategy === 'trendvol'
+      ? strategy
+      : 'passive';
   if (db) setSetting(AUTO_STRATEGY_KEY, safe, db);
   return getAutoTrade();
 }
@@ -1113,15 +1192,34 @@ function volTargetPolicy(base: AllocationPolicy, holdings: Holding[]): Allocatio
 }
 
 /**
+ * Combined trend+vol policy: momentum's weights (WHAT to hold) scaled by the
+ * vol-target exposure (HOW MUCH is invested). `volTargetPolicy`'s weights sum to
+ * exactly its exposure, so that sum recovers the scalar. Null (→ passive
+ * fallback) unless both inputs have warm data, same as its components.
+ */
+function trendVolPolicy(base: AllocationPolicy, holdings: Holding[]): AllocationPolicy | null {
+  const mom = momentumPolicy(base, holdings);
+  const vt = volTargetPolicy(base, holdings);
+  if (!mom || !vt) return null;
+  const exposure = vt.targets.reduce((s, t) => s + Math.max(0, t.weight), 0);
+  return {
+    targets: mom.targets.map((t) => ({ assetId: t.assetId, weight: t.weight * exposure })),
+    rebalanceBandPct: base.rebalanceBandPct,
+  };
+}
+
+/**
  * The effective policy for a strategy: `passive` returns the base targets;
  * `signal` tilts them by the long-term reads; `momentum` reweights them by
- * dual-momentum + vol-scaling; `voltarget` scales exposure to a target vol. The
+ * dual-momentum + vol-scaling; `voltarget` scales exposure to a target vol;
+ * `trendvol` composes momentum weights with the vol-target exposure. The
  * tactical strategies fall back to base when their inputs aren't available yet.
  */
-function policyForStrategy(strategy: AutoStrategy, holdings: Holding[]): AllocationPolicy {
+function policyForStrategy(strategy: ResolvedAutoStrategy, holdings: Holding[]): AllocationPolicy {
   const base = basePolicy();
   if (strategy === 'momentum') return momentumPolicy(base, holdings) ?? base;
   if (strategy === 'voltarget') return volTargetPolicy(base, holdings) ?? base;
+  if (strategy === 'trendvol') return trendVolPolicy(base, holdings) ?? base;
   if (strategy !== 'signal') return base;
   const signals = signalsForHoldings(holdings);
   if (!signals) return base;
@@ -1171,7 +1269,7 @@ async function buyCandidateMarkets(holdings: Holding[]): Promise<BuyCandidateMar
 }
 
 async function candidateOverlayForStrategy(
-  strategy: AutoStrategy,
+  strategy: ResolvedAutoStrategy,
   holdings: Holding[],
   policy: AllocationPolicy,
   sizing?: PortfolioSizingPolicy,
@@ -1207,8 +1305,9 @@ function paperSizingPolicy(holdings: Holding[]): PortfolioSizingPolicy {
 
 /** One paper auto-rebalance simulation against current holdings; null when inert. */
 async function runAutoTrade(): Promise<PaperResult | null> {
-  const { mode, killed, strategy } = getAutoTrade();
+  const { mode, killed } = getAutoTrade();
   if (!canExecute(mode, killed)) return null;
+  const strategy = await resolveStrategyChoice();
   const holdings = await pricedHoldings();
   let policy = policyForStrategy(strategy, holdings);
   const sizing = resolvePortfolioSizingPolicy({ portfolioValueUsd: portfolioValueUsdFromHoldings(holdings) });
@@ -1290,16 +1389,28 @@ async function getStrategyComparison(): Promise<StrategyComparison> {
     skippedTrades: vtPlan.skippedTrades,
     warnings: vtPlan.warnings,
   });
+  // Trend+Vol combo track — momentum weights × vol-target exposure.
+  const tvPolicy = trendVolPolicy(base, holdings);
+  const tvPlan = applyAutoTradeGuardrails(
+    planAutoRebalance(holdings, tvPolicy ?? base, now),
+    holdings,
+  );
+  const trendvol = simulateRebalance(holdings, tvPlan.intents, now, () => randomUUID(), {
+    skippedTrades: tvPlan.skippedTrades,
+    warnings: tvPlan.warnings,
+  });
   return {
     passive,
     signal,
     momentum,
     voltarget,
+    trendvol,
     tilt: tilt?.details ?? [],
     cashWeight: tilt?.cashWeight ?? 0,
     haveSignals: signals !== null,
     haveMomentum: momPolicy !== null,
     haveVolTarget: vtPolicy !== null,
+    haveTrendVol: tvPolicy !== null,
     asOf: now,
   };
 }
@@ -1382,8 +1493,12 @@ const backtestEvalSignal = (closes: number[]) => {
 /**
  * Backtest hold vs passive vs signal vs momentum over real daily closes — the
  * scoreboard (vault notes 17/18). Look-ahead-free; reports risk-adjusted metrics.
- * Free daily history caps the window at ~365d, minus the 200-day warmup.
+ * The deep-history cache (paginated Coinbase daily closes, up to ~8y) sets the
+ * window; only the 200-day warmup comes off the top.
  */
+/** Verdict + window of the most recent scoreboard run — feeds the reality check. */
+let lastBacktestMeta: { verdict: SignificanceVerdict; days: number } | null = null;
+
 async function getStrategyBacktest(rebalanceEveryDays = 7): Promise<StrategyBacktestView> {
   const cadence = Math.max(1, Math.min(60, Math.floor(Number(rebalanceEveryDays) || 7)));
   const now = Date.now();
@@ -1393,10 +1508,48 @@ async function getStrategyBacktest(rebalanceEveryDays = 7): Promise<StrategyBack
     rebalanceEveryDays: cadence,
     commissionPct: 0.1,
     tilt: readStrategyConfig(),
+    cashAprPct: currentSettings().cashYieldAprPct,
     evalSignal: backtestEvalSignal,
   });
+  lastBacktestMeta = { verdict: result.significance.verdict, days: result.days };
   const basedOn: StrategyBacktestView['basedOn'] = mix.basedOn === 'coin' ? 'majors' : mix.basedOn;
-  return { ...result, basedOn, baseMix: mix.baseMix, asOf: now };
+  return { ...result, basedOn, baseMix: mix.baseMix, cashAprPct: currentSettings().cashYieldAprPct, asOf: now };
+}
+
+/**
+ * Honest situation-aware disclaimers (Erick's ask): is this portfolio big enough
+ * for a strategy to matter, is the edge proven, is the book concentrated, what
+ * does paper miss. Advisory only — the guard layer, not this, blocks trades.
+ */
+async function getRealityCheck(): Promise<RealityCheckView> {
+  const now = Date.now();
+  const holdings = await pricedHoldings();
+  const value = portfolioValueUsdFromHoldings(holdings);
+  let topAssetWeight: number | null = null;
+  let topAssetSymbol: string | null = null;
+  if (value > 0) {
+    for (const h of holdings) {
+      const w = (h.valueUsd ?? 0) / value;
+      if (topAssetWeight === null || w > topAssetWeight) {
+        topAssetWeight = w;
+        topAssetSymbol = h.asset.symbol.toUpperCase();
+      }
+    }
+  }
+  const auto = getAutoTrade();
+  const costs = DEFAULT_TRADE_COST_CONFIG;
+  const notices = realityCheckNotices({
+    portfolioValueUsd: value,
+    minTradeUsd: DEFAULT_AUTO_TRADE_GUARDRAILS.minTradeUsd,
+    roundTripCostBps: costs.feeBps + costs.spreadBps + costs.slippageBps,
+    rebalanceEveryDays: 7,
+    topAssetWeight,
+    topAssetSymbol,
+    significanceVerdict: lastBacktestMeta?.verdict ?? null,
+    backtestDays: lastBacktestMeta?.days ?? null,
+    paperArmed: canExecute(auto.mode, auto.killed),
+  });
+  return { notices, asOf: now };
 }
 
 /** Build the base-mix's weighted, normalized close index (start = 100) for the ML study. */
@@ -1918,10 +2071,11 @@ function resetPaperAutoApplied(): void {
 }
 
 async function runPaperAutoTrade(now: number): Promise<PaperResult | null> {
-  const { mode, killed, strategy } = getAutoTrade();
+  const { mode, killed } = getAutoTrade();
   if (!canExecute(mode, killed)) return null;
   const stored = listPaperPositions();
   if (stored.length === 0) return null;
+  const strategy = await resolveStrategyChoice();
   const holdings = await paperHoldingsFromStoredPositions(stored);
   let policy = policyForStrategy(strategy, holdings);
   const sizing = paperSizingPolicy(holdings);
@@ -2825,9 +2979,34 @@ async function getCoinCandles(coinId: string, timeframe: CandleTimeframe): Promi
 // ---------------------------------------------------------------------------
 
 const closesCache = new Map<string, { closes: number[]; at: number }>();
+/** Deep-history cap: ~8 years spans two full crypto cycles for the backtests. */
+const DEEP_HISTORY_MAX_DAYS = 3000;
+/** Re-fetch the last cached days so a stored partial (today's) close gets finalized. */
+const DEEP_HISTORY_OVERLAP_S = 2 * 86_400;
+
 async function getClosesCached(coin: CoinMeta): Promise<number[]> {
   const c = closesCache.get(coin.id);
   if (c && Date.now() - c.at < LONG_TERM_TTL_MS) return c.closes;
+
+  // Deep path: SQLite-cached paginated Coinbase history. First hit backfills
+  // years (a dozen paged calls); afterward it's one cheap delta fetch per day.
+  if (db && coinbaseHttp) {
+    const latest = latestDailyCloseTime(coin.id, db);
+    const fresh = await fetchCoinbaseDailyHistory(coinbaseHttp, coin, {
+      maxDays: DEEP_HISTORY_MAX_DAYS,
+      ...(latest !== null ? { sinceTimeS: latest - DEEP_HISTORY_OVERLAP_S } : {}),
+    }).catch(() => []);
+    if (fresh.length > 0) upsertDailyCloses(coin.id, fresh, db);
+    const stored = listDailyCloses(coin.id, db);
+    if (stored.length > 0) {
+      const closes = stored.map((r) => r.close);
+      closesCache.set(coin.id, { closes, at: Date.now() });
+      return closes;
+    }
+  }
+
+  // Shallow fallback (no DB, or no Coinbase product for this coin): CoinGecko
+  // 365d, then the single-page Coinbase fetch.
   if (!marketHttp) return c?.closes ?? [];
   let closes = await fetchDailyCloses(marketHttp, coin.id, 365);
   if (closes.length === 0 && coinbaseHttp) {
@@ -3085,16 +3264,18 @@ async function paperAlertCandidates(config: AlertRulesConfig, now: number): Prom
   if (config.paperTradeEnabled && paperArmed && monitor.enabled && paperAutoApplyDue(now)) {
     const result = await runPaperAutoTrade(now);
     autoResult = result;
-    strategy = auto.strategy;
+    // Report the concrete strategy that actually ran (auto resolves to one).
+    const ran = await resolveStrategyChoice();
+    strategy = ran;
     if (result && result.trades.length > 0) {
       applyAutoResult = true;
       const symbols = result.trades.map((t) => `${t.side}:${t.symbol}`).sort().join(',');
       alerts.push({
-        key: `paper:trade:${auto.strategy}:${symbols}`,
+        key: `paper:trade:${ran}:${symbols}`,
         kind: 'paper_trade',
         severity: 'info',
         title: `Paper auto filled ${result.trades.length} simulated trade${result.trades.length === 1 ? '' : 's'}`,
-        body: `${auto.strategy} strategy moved the paper wallet by ${formatUsd(result.turnoverUsd)} with about ${formatUsd(result.costEstimate.totalCostUsd)} estimated cost. No real order was placed.`,
+        body: `${ran} strategy moved the paper wallet by ${formatUsd(result.turnoverUsd)} with about ${formatUsd(result.costEstimate.totalCostUsd)} estimated cost. No real order was placed.`,
         at: now,
       });
     } else if (result && result.skippedTrades.length > 0 && result.warnings.length > 0) {
@@ -3103,7 +3284,7 @@ async function paperAlertCandidates(config: AlertRulesConfig, now: number): Prom
         ? `${skipped.side.toUpperCase()} ${skipped.symbol} skipped: ${skipped.reason}.`
         : '';
       alerts.push({
-        key: `paper:trade:guarded:${auto.strategy}`,
+        key: `paper:trade:guarded:${ran}`,
         kind: 'paper_trade',
         severity: 'info',
         title: 'Paper auto stood down',
@@ -3112,11 +3293,11 @@ async function paperAlertCandidates(config: AlertRulesConfig, now: number): Prom
       });
     } else if (result && result.trades.length === 0) {
       alerts.push({
-        key: `paper:trade:hold:${auto.strategy}`,
+        key: `paper:trade:hold:${ran}`,
         kind: 'paper_trade',
         severity: 'info',
         title: 'Paper auto held',
-        body: `${auto.strategy} strategy held because no confirmed trade trigger passed the current rules. No real order was placed.`,
+        body: `${ran} strategy held because no confirmed trade trigger passed the current rules. No real order was placed.`,
         at: now,
       });
     }
@@ -3468,6 +3649,7 @@ function registerIpc(): void {
   );
   ipcMain.handle(IPC.STRATEGY_COMPARE, () => getStrategyComparison());
   ipcMain.handle(IPC.META_LABEL_STUDY, () => getMetaLabelStudy());
+  ipcMain.handle(IPC.REALITY_CHECK, () => getRealityCheck());
   ipcMain.handle(IPC.STRATEGY_BACKTEST, (_event, rebalanceEveryDays?: number) =>
     getStrategyBacktest(rebalanceEveryDays),
   );

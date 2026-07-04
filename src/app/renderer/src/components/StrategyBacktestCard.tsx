@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { InfoHint } from './InfoHint';
 import type { StrategyBacktestView, TrackResult, EquityPoint } from '../../../ipc-types';
 
-type TrackKey = 'hold' | 'passive' | 'signal' | 'momentum' | 'voltarget';
+type TrackKey = 'hold' | 'passive' | 'signal' | 'momentum' | 'voltarget' | 'trendvol';
 
 const TRACKS: { key: TrackKey; label: string; color: string }[] = [
   { key: 'hold', label: 'Hold', color: 'var(--text-dim)' },
@@ -10,6 +10,7 @@ const TRACKS: { key: TrackKey; label: string; color: string }[] = [
   { key: 'signal', label: 'Signal', color: 'var(--accent)' },
   { key: 'momentum', label: 'Momentum', color: '#fbbf24' },
   { key: 'voltarget', label: 'Vol-target', color: '#a78bfa' },
+  { key: 'trendvol', label: 'Trend+Vol', color: '#f472b6' },
 ];
 
 function pct(n: number | null, dp = 1): string {
@@ -56,6 +57,7 @@ function Chart({ view }: { view: StrategyBacktestView }) {
       signal: view.signal.equity,
       momentum: view.momentum.equity,
       voltarget: view.voltarget.equity,
+      trendvol: view.trendvol.equity,
     };
     const norms: number[] = [];
     for (const k of Object.keys(curves) as TrackKey[]) {
@@ -71,6 +73,7 @@ function Chart({ view }: { view: StrategyBacktestView }) {
       view.signal.equity.length,
       view.momentum.equity.length,
       view.voltarget.equity.length,
+      view.trendvol.equity.length,
     );
     const paths = TRACKS.map((t) => ({ ...t, d: linePath(curves[t.key], lo, hi, n) }));
     return { paths, lo, hi, n };
@@ -89,7 +92,7 @@ function Chart({ view }: { view: StrategyBacktestView }) {
           strokeDasharray="3 5"
         />
       )}
-      {paths.map((p) => (p.d ? <path key={p.key} d={p.d} fill="none" stroke={p.color} strokeWidth={p.key === 'signal' || p.key === 'momentum' || p.key === 'voltarget' ? 2.2 : 1.6} strokeLinejoin="round" /> : null))}
+      {paths.map((p) => (p.d ? <path key={p.key} d={p.d} fill="none" stroke={p.color} strokeWidth={p.key === 'hold' || p.key === 'passive' ? 1.6 : 2.2} strokeLinejoin="round" /> : null))}
       <title>{`${n} days, normalized to 100`}</title>
     </svg>
   );
@@ -328,6 +331,8 @@ export function StrategyBacktestCard() {
               { label: 'Passive', ret: view.passive.metrics.totalReturnPct },
               { label: 'Signal', ret: view.signal.metrics.totalReturnPct },
               { label: 'Momentum', ret: view.momentum.metrics.totalReturnPct },
+              { label: 'Vol-target', ret: view.voltarget.metrics.totalReturnPct },
+              { label: 'Trend+Vol', ret: view.trendvol.metrics.totalReturnPct },
             ];
             const allDown = tracks.every((t) => t.ret < 0);
             const best = tracks.reduce((a, b) => (b.ret > a.ret ? b : a));
@@ -342,8 +347,11 @@ export function StrategyBacktestCard() {
           })()}
           <p style={{ margin: '0.7rem 0 0', fontSize: '0.64rem', color: 'var(--text-dim)', lineHeight: 1.5 }}>
             {view.days} tradeable days · rebalanced every {view.rebalanceEveryDays}d · based on {BASED_ON_LABEL[view.basedOn]}.
+            {view.cashAprPct > 0
+              ? ` Defensive cash is credited ${view.cashAprPct}% APR (your Settings assumption — e.g. USDC rewards).`
+              : ' Defensive cash is assumed to earn nothing (set a cash-yield APR in Settings to model USDC rewards).'}
             Returns are net of estimated fee/spread/slippage. Ranked on <strong>Sortino</strong> (return per unit of downside) — most meaningful once the window includes an up-market.
-            Free data caps it at ~165 days, so today this mainly tests capital preservation. Simulated, look-ahead-free; past results don’t predict the future.
+            History is fetched from Coinbase back up to ~8 years and cached locally, so the window grows to span full market cycles. Simulated, look-ahead-free; past results don’t predict the future.
           </p>
         </>
       )}

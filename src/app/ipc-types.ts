@@ -56,6 +56,9 @@ import type {
   EquityPoint,
   TiltConfig,
   BuyCandidateScore,
+  RealityNotice,
+  RealityNoticeKind,
+  RealityNoticeSeverity,
 } from '../core/execution';
 import type { WalletChain, TrackedWallet, WatchEntry, WatchEntryInput, WatchCategory } from '../core/market';
 import type { AdvisorTurn, TtsAudio } from '../core/advisor';
@@ -101,6 +104,7 @@ export type {
 
 export type { TiltDetail, StrategyBacktestResult, StrategyMetrics, SignificanceReport, SignificanceVerdict, WalkForwardResult, WalkForwardFold, WalkForwardVerdict, MetaLabelResult, MetaLabelVerdict, FeatureWeight, StrategyCostSummary, TrackResult, EquityPoint, TiltConfig };
 export type { AlgorithmAction };
+export type { RealityNotice, RealityNoticeKind, RealityNoticeSeverity };
 
 /** Named risk-appetite presets for the signal strategy. */
 export type TiltPreset = 'cautious' | 'balanced' | 'bold';
@@ -112,9 +116,15 @@ export type StrategyConfigPatch = Partial<TiltConfig> & { preset?: TiltPreset };
  * Which paper strategy the auto-trader runs. `passive` = rebalance to base targets;
  * `signal` = tilt by long-term reads; `momentum` = dual-momentum + vol-scaling
  * reweight; `voltarget` = scale total exposure to a target portfolio volatility
- * (+ trend gate), raising cash when hot / below trend.
+ * (+ trend gate), raising cash when hot / below trend; `trendvol` = momentum's
+ * weights scaled by voltarget's exposure (the combined trend+vol strategy);
+ * `auto` = the app picks among these from the user's own scoreboard (best
+ * risk-adjusted growth on their mix; defense in all-bear windows).
  */
-export type AutoStrategy = 'passive' | 'signal' | 'momentum' | 'voltarget';
+export type AutoStrategy = 'auto' | 'passive' | 'signal' | 'momentum' | 'voltarget' | 'trendvol';
+
+/** A concrete runnable strategy — what `auto` resolves to. */
+export type ResolvedAutoStrategy = Exclude<AutoStrategy, 'auto'>;
 
 /**
  * Playback series — normalized wallet-value paths per $1 (start = 1.0) for
@@ -147,6 +157,14 @@ export interface StrategyBacktestView extends StrategyBacktestResult {
   basedOn: 'targets' | 'holdings' | 'majors';
   /** The base weights used (assetId → weight), for display. */
   baseMix: { assetId: string; weight: number }[];
+  /** APR (%) credited to defensive cash in this run (Settings; 0 = none). */
+  cashAprPct: number;
+  asOf: number;
+}
+
+/** Honest situation-aware disclaimers (small portfolio, unproven edge, …). */
+export interface RealityCheckView {
+  notices: RealityNotice[];
   asOf: number;
 }
 
@@ -162,8 +180,12 @@ export interface AutoTradeState {
   mode: AutoTradeMode;
   /** When true, all automation is halted (the kill switch). */
   killed: boolean;
-  /** The active paper strategy (passive rebalance vs signal-tilted). */
+  /** The chosen paper strategy — may be `auto` (the app picks). */
   strategy: AutoStrategy;
+  /** What `auto` is currently running (equals `strategy` when not auto); null while warming. */
+  resolvedStrategy: ResolvedAutoStrategy | null;
+  /** Plain-English "why this pick" when strategy is `auto`; null otherwise/warming. */
+  pickReason: string | null;
 }
 
 /** One strategy's simulated rebalance + how much it would move. */
@@ -179,6 +201,8 @@ export interface StrategyComparison {
   momentum: PaperResult;
   /** Volatility-targeting exposure overlay on the base targets. */
   voltarget: PaperResult;
+  /** Combined: momentum weights scaled by the vol-target exposure. */
+  trendvol: PaperResult;
   /** Per-asset tilt the signal strategy applied (action, conviction, base→tilted weight). */
   tilt: TiltDetail[];
   /** Cash the signal tilt would raise (0–1), if defensive. */
@@ -189,6 +213,8 @@ export interface StrategyComparison {
   haveMomentum: boolean;
   /** True when warm closes were available for the vol-target overlay. */
   haveVolTarget: boolean;
+  /** True when both momentum + vol-target inputs were warm (trendvol had data). */
+  haveTrendVol: boolean;
   asOf: number;
 }
 
@@ -658,6 +684,12 @@ export interface UserSettings {
   coinGeckoFallback: boolean;
   /** Let Iznob lightly mirror profanity when the user swears first. Off = always clean. */
   iznobSwearing: boolean;
+  /**
+   * Assumed APR (%) earned by the DEFENSIVE CASH sleeve in strategy backtests —
+   * e.g. ~4 if you'd park raised cash in USDC rewards. 0 (default) = cash earns
+   * nothing, the conservative assumption.
+   */
+  cashYieldAprPct: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -699,6 +731,7 @@ export const IPC = {
   STRATEGY_COMPARE: 'kokincrypto:autotrade:compare',
   STRATEGY_BACKTEST: 'kokincrypto:autotrade:backtest',
   META_LABEL_STUDY: 'kokincrypto:autotrade:meta-label',
+  REALITY_CHECK: 'kokincrypto:autotrade:reality-check',
   STRATEGY_CONFIG_GET: 'kokincrypto:autotrade:config-get',
   STRATEGY_CONFIG_SET: 'kokincrypto:autotrade:config-set',
   PLAYBACK_DATA: 'kokincrypto:playback:data',
@@ -814,6 +847,7 @@ export interface KokinCryptoAPI {
   getStrategyComparison(): Promise<StrategyComparison>;
   /** Backtest hold vs passive vs signal vs momentum over real daily history. */
   getStrategyBacktest(rebalanceEveryDays?: number): Promise<StrategyBacktestView>;
+  getRealityCheck(): Promise<RealityCheckView>;
   /** Supervised meta-label study (triple-barrier + purged-CV logistic) over the base mix. */
   getMetaLabelStudy(): Promise<MetaLabelStudyView>;
   /** The signal strategy's tunable tilt config. */

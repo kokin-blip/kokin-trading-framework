@@ -103,6 +103,9 @@ const api: KokinCryptoAPI = {
       KokinCryptoAPI['getStrategyBacktest']
     >,
 
+  getRealityCheck: () =>
+    ipcRenderer.invoke(IPC.REALITY_CHECK) as ReturnType<KokinCryptoAPI['getRealityCheck']>,
+
   getMetaLabelStudy: () =>
     ipcRenderer.invoke(IPC.META_LABEL_STUDY) as ReturnType<KokinCryptoAPI['getMetaLabelStudy']>,
 

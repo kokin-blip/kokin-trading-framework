@@ -210,9 +210,17 @@ export const HELP: Record<string, HelpEntry> = {
     title: 'Calmar ratio',
     body: 'Annual return divided by the worst drawdown. Higher is better — how much growth you got for the pain of the deepest dip.',
   },
+  cashYield: {
+    title: 'Cash yield assumption',
+    body: 'When a defensive strategy raises cash, that money doesn\u2019t have to sit idle \u2014 parked in USDC rewards on Coinbase it currently earns roughly 4% APR. Set that rate here and the strategy backtests will credit it to each track\u2019s cash sleeve (fully-invested tracks are unaffected). Default is 0 \u2014 the conservative assumption that idle cash earns nothing. This models the yield; actually earning it means converting raised cash to USDC yourself.',
+  },
+  realityCheck: {
+    title: 'Reality check',
+    body: 'Honest, personal caveats the numbers alone won\u2019t tell you: whether your portfolio is big enough for a strategy to beat fees and trade minimums (below that, regular contributions matter far more), whether the leading strategy has statistically proven itself, how concentrated your holdings are, and what paper simulation can\u2019t capture about live trading. Nothing here blocks anything \u2014 it\u2019s the app being straight with you.',
+  },
   strategyBacktest: {
     title: 'Strategy backtest',
-    body: 'Replays three approaches over real daily history: Hold (buy the mix and do nothing), Passive (rebalance back to your mix), and Signal (tilt the mix by the long-term reads, raising cash when they turn defensive). It’s look-ahead-free but limited by free data to ~165 tradeable days — enough to test capital preservation, not yet a full bull run. Past results don’t predict the future.',
+    body: 'Replays six approaches over real daily history: Hold (buy the mix and do nothing), Passive (rebalance back to your mix), Signal (tilt by the long-term reads), Momentum (rotate toward risk-adjusted strength), Vol-target (size total exposure to a volatility target), and Trend+Vol (Momentum’s picks sized by Vol-target’s exposure). It’s look-ahead-free, net of estimated costs, and runs over years of Coinbase daily history cached locally — spanning full bull and bear cycles. Past results don’t predict the future.',
   },
 
   // ── Strategy tuning ──
@@ -267,8 +275,8 @@ export const HELP: Record<string, HelpEntry> = {
     body: 'Immediately halts all automated activity. A safety stop you can hit any time.',
   },
   signalStrategy: {
-    title: 'Strategy: Passive vs Signal',
-    body: 'Passive simply rebalances back to your target mix. Signal tilts those targets using the long-term reads (Accumulate/Hold/Trim/Exit + RSI + regime): it overweights conviction buys and trims/raises cash on weak ones. Both are SIMULATED — no real funds. We show them side by side so you can judge whether the signal tilt is worth it before it ever touches real money.',
+    title: 'Strategy: Auto · Passive · Signal · Momentum · Vol-target · Trend+Vol',
+    body: '✦ Auto (the default) lets the app choose for you: it backtests every strategy on your own mix over years of real daily history and runs the one with the best risk-adjusted growth — switching to capital preservation when nothing is growing. Or pick manually: Passive simply rebalances back to your target mix. Signal tilts those targets using the long-term reads (Accumulate/Hold/Trim/Exit + RSI + regime). Momentum rotates toward risk-adjusted strength and raises cash on weakness. Vol-target sizes total exposure so portfolio volatility tracks a target (plus a trend gate). Trend+Vol combines them: Momentum picks WHAT to hold, Vol-target sizes HOW MUCH — the pairing with the strongest research evidence. All are SIMULATED — no real funds. We show them side by side so you can judge what’s worth it before it ever touches real money.',
   },
   signalConviction: {
     title: 'Conviction',

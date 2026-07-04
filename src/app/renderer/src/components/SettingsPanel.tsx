@@ -385,6 +385,33 @@ export function SettingsPanel() {
           <span style={hintStyle}>pp</span>
         </div>
       </Row>
+      <Row>
+        <div>
+          <div style={labelStyle}>
+            Cash yield assumption
+            <InfoHint id="cashYield" />
+          </div>
+          <div style={hintStyle}>
+            APR the backtests credit to defensive cash — e.g. ~4 if you’d park raised cash in USDC rewards. 0 = cash earns nothing.
+          </div>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+          <input
+            type="number"
+            min={0}
+            max={12}
+            step={0.5}
+            value={settings?.cashYieldAprPct ?? 0}
+            disabled={!settings}
+            onChange={(e) => {
+              const v = Number(e.target.value);
+              if (Number.isFinite(v) && v >= 0) update({ cashYieldAprPct: Math.min(12, v) });
+            }}
+            style={{ ...controlStyle, width: 80, textAlign: 'right' }}
+          />
+          <span style={hintStyle}>% APR</span>
+        </div>
+      </Row>
 
       {/* ── Connect Coinbase ── */}
       <h2 style={sectionTitle}>

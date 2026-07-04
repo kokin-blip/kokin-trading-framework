@@ -14,6 +14,7 @@ import type {
 import { actionNotice, reasonLabel, type AlgorithmAction } from '../../../../core/execution';
 import { InfoHint } from './InfoHint';
 import { PaperAutoCard } from './PaperAutoCard';
+import { RealityCheckCard } from './RealityCheckCard';
 import { StrategyBacktestCard } from './StrategyBacktestCard';
 import { MetaLabelCard } from './MetaLabelCard';
 
@@ -912,6 +913,7 @@ export function PaperWalletPanel() {
         </h2>
       </div>
       <PaperAutoCard />
+      <RealityCheckCard />
       <StrategyBacktestCard />
       <MetaLabelCard />
     </div>

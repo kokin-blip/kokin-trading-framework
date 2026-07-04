@@ -128,7 +128,9 @@ export function PaperAutoCard() {
   }, []);
 
   const armed = state?.mode === 'paper' && !state.killed;
-  const strategy: AutoStrategy = state?.strategy ?? 'passive';
+  const strategy: AutoStrategy = state?.strategy ?? 'auto';
+  // What auto is actually running right now (equals strategy when manual).
+  const running = state?.resolvedStrategy ?? (strategy === 'auto' ? null : strategy);
 
   function pick(s: AutoStrategy) {
     void window.kokincrypto.setAutoStrategy(s).then(setState);
@@ -141,9 +143,9 @@ export function PaperAutoCard() {
           <span className="eyebrow">Automation · strategy</span>
           <InfoHint id="signalStrategy" />
         </div>
-        {/* Passive | Signal | Momentum | Vol-target segmented toggle */}
+        {/* Auto | Passive | Signal | Momentum | Vol-target | Trend+Vol segmented toggle */}
         <div style={{ display: 'flex', gap: 2, padding: 2, borderRadius: '0.55rem', background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
-          {(['passive', 'signal', 'momentum', 'voltarget'] as AutoStrategy[]).map((s) => (
+          {(['auto', 'passive', 'signal', 'momentum', 'voltarget', 'trendvol'] as AutoStrategy[]).map((s) => (
             <button
               key={s}
               onClick={() => pick(s)}
@@ -160,7 +162,7 @@ export function PaperAutoCard() {
                 textTransform: 'capitalize',
               }}
             >
-              {s === 'voltarget' ? 'Vol-target' : s}
+              {s === 'voltarget' ? 'Vol-target' : s === 'trendvol' ? 'Trend+Vol' : s === 'auto' ? '✦ Auto' : s}
             </button>
           ))}
         </div>
@@ -174,18 +176,38 @@ export function PaperAutoCard() {
             : '○ TRACKING ONLY — arm Auto · Paper (top bar) to run this; numbers below are what-if'}
       </div>
 
+      {strategy === 'auto' && (
+        <p style={{ margin: '0 0 0.6rem', fontSize: '0.7rem', color: 'var(--text-muted)', lineHeight: 1.5 }}>
+          {running ? (
+            <>
+              <strong style={{ color: 'var(--accent)' }}>
+                Auto is running {running === 'voltarget' ? 'Vol-target' : running === 'trendvol' ? 'Trend+Vol' : running.charAt(0).toUpperCase() + running.slice(1)}
+              </strong>
+              {state?.pickReason ? ` — ${state.pickReason}` : ''}
+            </>
+          ) : (
+            'Auto is warming up — it backtests every strategy on your own mix, then runs the one with the best risk-adjusted growth (defense in all-bear stretches). Passive until then.'
+          )}
+        </p>
+      )}
+
       <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
-        <TrackColumn label="Passive" result={cmp?.passive ?? null} active={strategy === 'passive'} />
-        <TrackColumn label="Signal" result={cmp?.signal ?? null} active={strategy === 'signal'} />
-        <TrackColumn label="Momentum" result={cmp?.momentum ?? null} active={strategy === 'momentum'} />
-        <TrackColumn label="Vol-target" result={cmp?.voltarget ?? null} active={strategy === 'voltarget'} />
+        <TrackColumn label="Passive" result={cmp?.passive ?? null} active={running === 'passive'} />
+        <TrackColumn label="Signal" result={cmp?.signal ?? null} active={running === 'signal'} />
+        <TrackColumn label="Momentum" result={cmp?.momentum ?? null} active={running === 'momentum'} />
+        <TrackColumn label="Vol-target" result={cmp?.voltarget ?? null} active={running === 'voltarget'} />
+        <TrackColumn label="Trend+Vol" result={cmp?.trendvol ?? null} active={running === 'trendvol'} />
       </div>
 
-      {cmp && strategy === 'voltarget' && !cmp.haveVolTarget ? (
+      {cmp && running === 'trendvol' && !cmp.haveTrendVol ? (
+        <p style={{ margin: '0.6rem 0 0', fontSize: '0.66rem', color: 'var(--text-dim)' }}>
+          Trend+Vol needs warm daily closes for every target (it combines Momentum’s picks with Vol-target’s sizing) — it mirrors Passive until they load. Set targets on the Allocation tab to give it a base mix.
+        </p>
+      ) : cmp && running === 'voltarget' && !cmp.haveVolTarget ? (
         <p style={{ margin: '0.6rem 0 0', fontSize: '0.66rem', color: 'var(--text-dim)' }}>
           Vol-target needs warm daily closes for every target — it mirrors Passive until they load (open the Performance tab once to warm them). Set targets on the Allocation tab to give it a base mix to size.
         </p>
-      ) : cmp && strategy === 'momentum' && !cmp.haveMomentum ? (
+      ) : cmp && running === 'momentum' && !cmp.haveMomentum ? (
         <p style={{ margin: '0.6rem 0 0', fontSize: '0.66rem', color: 'var(--text-dim)' }}>
           Momentum needs warm daily closes for every target — it mirrors Passive until they load (open the Performance tab once to warm them). Set targets on the Allocation tab to give it something to reweight.
         </p>
