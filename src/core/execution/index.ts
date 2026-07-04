@@ -88,6 +88,12 @@ export {
   type WalkForwardVerdict,
 } from './walk-forward';
 export {
+  runMetaLabelStudy,
+  type MetaLabelResult,
+  type MetaLabelVerdict,
+  type FeatureWeight,
+} from './ml-meta-label';
+export {
   evaluateMomentumResearch,
   type MomentumResearchCandidate,
   type MomentumResearchOptions,

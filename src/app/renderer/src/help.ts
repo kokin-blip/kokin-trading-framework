@@ -190,6 +190,14 @@ export const HELP: Record<string, HelpEntry> = {
     title: 'Sortino ratio',
     body: 'Return earned per unit of DOWNSIDE risk (it ignores upside swings). Higher is better — it rewards strategies that grow without deep losses. The fairest single score to rank strategies on.',
   },
+  metaLabel: {
+    title: 'Supervised meta-label study',
+    body: 'A small machine-learning model that, from today’s features (momentum, volatility, RSI, distance from trend), predicts whether a long entry would pay off. It’s trained and scored with PURGED/EMBARGOED cross-validation — held-out folds with any time-overlapping samples removed — so it can’t peek at the future. AUC 0.50 means coin-flip; above ~0.55 with uplift over the base rate means real out-of-sample skill. On limited history the honest answer is usually NO EDGE YET — the point is a leak-proof pipeline that sharpens as data accumulates, not a magic signal. It’s meta-labeling (should you trust an entry?), never a standalone trade trigger.',
+  },
+  metaLabelWeights: {
+    title: 'What the model leans on',
+    body: 'The model’s learned weight for each feature (on standardized inputs, so they’re comparable). Green = the feature pushes toward "entry pays off"; red = pushes against. Bigger bar = more influence. Read it as interpretation, not gospel — on small samples these weights move around.',
+  },
   walkForward: {
     title: 'Out-of-sample (walk-forward)',
     body: 'A fair test of the scoreboard’s whole idea — "pick the best strategy." The history is split into chunks; for each later chunk we pick whichever strategy had been best BEFORE it (no peeking ahead), then bank what that pick actually did. Stitched together, that’s what adaptively chasing the leader would really have earned out-of-sample. ADDS VALUE = it beat just holding/passive; HURTS = switching lost to passive (last period’s winner didn’t carry over); NO EDGE = a wash. In-sample a winner always exists — this shows whether the winner keeps winning.',

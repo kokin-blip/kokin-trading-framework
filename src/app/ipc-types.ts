@@ -48,6 +48,9 @@ import type {
   WalkForwardResult,
   WalkForwardFold,
   WalkForwardVerdict,
+  MetaLabelResult,
+  MetaLabelVerdict,
+  FeatureWeight,
   StrategyCostSummary,
   TrackResult,
   EquityPoint,
@@ -96,7 +99,7 @@ export type {
   PaperBacktestPoint,
 };
 
-export type { TiltDetail, StrategyBacktestResult, StrategyMetrics, SignificanceReport, SignificanceVerdict, WalkForwardResult, WalkForwardFold, WalkForwardVerdict, StrategyCostSummary, TrackResult, EquityPoint, TiltConfig };
+export type { TiltDetail, StrategyBacktestResult, StrategyMetrics, SignificanceReport, SignificanceVerdict, WalkForwardResult, WalkForwardFold, WalkForwardVerdict, MetaLabelResult, MetaLabelVerdict, FeatureWeight, StrategyCostSummary, TrackResult, EquityPoint, TiltConfig };
 export type { AlgorithmAction };
 
 /** Named risk-appetite presets for the signal strategy. */
@@ -144,6 +147,13 @@ export interface StrategyBacktestView extends StrategyBacktestResult {
   basedOn: 'targets' | 'holdings' | 'majors';
   /** The base weights used (assetId → weight), for display. */
   baseMix: { assetId: string; weight: number }[];
+  asOf: number;
+}
+
+/** The supervised meta-label study (purged-CV logistic) + what mix it ran on. */
+export interface MetaLabelStudyView extends MetaLabelResult {
+  basedOn: 'targets' | 'holdings' | 'majors';
+  label: string;
   asOf: number;
 }
 
@@ -688,6 +698,7 @@ export const IPC = {
   AUTOTRADE_SET_STRATEGY: 'kokincrypto:autotrade:set-strategy',
   STRATEGY_COMPARE: 'kokincrypto:autotrade:compare',
   STRATEGY_BACKTEST: 'kokincrypto:autotrade:backtest',
+  META_LABEL_STUDY: 'kokincrypto:autotrade:meta-label',
   STRATEGY_CONFIG_GET: 'kokincrypto:autotrade:config-get',
   STRATEGY_CONFIG_SET: 'kokincrypto:autotrade:config-set',
   PLAYBACK_DATA: 'kokincrypto:playback:data',
@@ -803,6 +814,8 @@ export interface KokinCryptoAPI {
   getStrategyComparison(): Promise<StrategyComparison>;
   /** Backtest hold vs passive vs signal vs momentum over real daily history. */
   getStrategyBacktest(rebalanceEveryDays?: number): Promise<StrategyBacktestView>;
+  /** Supervised meta-label study (triple-barrier + purged-CV logistic) over the base mix. */
+  getMetaLabelStudy(): Promise<MetaLabelStudyView>;
   /** The signal strategy's tunable tilt config. */
   getStrategyConfig(): Promise<TiltConfig>;
   /** Update the tilt config (optionally from a preset); returns the merged config. */

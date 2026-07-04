@@ -47,6 +47,7 @@ import {
   resolveTiltConfig,
   TILT_PRESETS,
   backtestStrategies,
+  runMetaLabelStudy,
   valuePositions,
   backtestPaperWallet,
   actionNotice,
@@ -164,6 +165,7 @@ import {
   type StrategyComparison,
   type StrategyConfigPatch,
   type StrategyBacktestView,
+  type MetaLabelStudyView,
   type PlaybackData,
   type PaperResult,
   type PaperWalletView,
@@ -1395,6 +1397,39 @@ async function getStrategyBacktest(rebalanceEveryDays = 7): Promise<StrategyBack
   });
   const basedOn: StrategyBacktestView['basedOn'] = mix.basedOn === 'coin' ? 'majors' : mix.basedOn;
   return { ...result, basedOn, baseMix: mix.baseMix, asOf: now };
+}
+
+/** Build the base-mix's weighted, normalized close index (start = 100) for the ML study. */
+function baseMixIndex(mix: MixCloses): number[] {
+  const ids = mix.baseMix.map((b) => b.assetId).filter((id) => (mix.closesById[id]?.length ?? 0) > 0);
+  if (ids.length === 0) return [];
+  const L = Math.min(...ids.map((id) => mix.closesById[id]!.length));
+  const wsum = mix.baseMix.reduce((s, b) => (ids.includes(b.assetId) ? s + Math.max(0, b.weight) : s), 0);
+  const weight = (id: string) => {
+    const w = mix.baseMix.find((b) => b.assetId === id)?.weight ?? 0;
+    return wsum > 0 ? Math.max(0, w) / wsum : 1 / ids.length;
+  };
+  const index: number[] = [];
+  for (let j = 0; j < L; j++) {
+    let v = 0;
+    for (const id of ids) {
+      const arr = mix.closesById[id]!.slice(-L);
+      const p0 = arr[0]!;
+      if (p0 > 0) v += weight(id) * (arr[j]! / p0);
+    }
+    index.push(v * 100);
+  }
+  return index;
+}
+
+/** Meta-label supervised study over the portfolio's base-mix index (purged CV). */
+async function getMetaLabelStudy(): Promise<MetaLabelStudyView> {
+  const now = Date.now();
+  const mix = await resolveMixCloses();
+  const basedOn: MetaLabelStudyView['basedOn'] = mix.basedOn === 'coin' ? 'majors' : mix.basedOn;
+  const index = baseMixIndex(mix);
+  const result = runMetaLabelStudy(index);
+  return { ...result, basedOn, label: mix.label, asOf: now };
 }
 
 const PLAYBACK_DAY_MS = 86_400_000;
@@ -3432,6 +3467,7 @@ function registerIpc(): void {
     setAutoStrategy(strategy),
   );
   ipcMain.handle(IPC.STRATEGY_COMPARE, () => getStrategyComparison());
+  ipcMain.handle(IPC.META_LABEL_STUDY, () => getMetaLabelStudy());
   ipcMain.handle(IPC.STRATEGY_BACKTEST, (_event, rebalanceEveryDays?: number) =>
     getStrategyBacktest(rebalanceEveryDays),
   );

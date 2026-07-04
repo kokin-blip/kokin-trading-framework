@@ -15,6 +15,7 @@ import { actionNotice, reasonLabel, type AlgorithmAction } from '../../../../cor
 import { InfoHint } from './InfoHint';
 import { PaperAutoCard } from './PaperAutoCard';
 import { StrategyBacktestCard } from './StrategyBacktestCard';
+import { MetaLabelCard } from './MetaLabelCard';
 
 function fmtUsd(n: number | null, dp = 2): string {
   if (n === null) return '—';
@@ -912,6 +913,7 @@ export function PaperWalletPanel() {
       </div>
       <PaperAutoCard />
       <StrategyBacktestCard />
+      <MetaLabelCard />
     </div>
   );
 }

@@ -103,6 +103,9 @@ const api: KokinCryptoAPI = {
       KokinCryptoAPI['getStrategyBacktest']
     >,
 
+  getMetaLabelStudy: () =>
+    ipcRenderer.invoke(IPC.META_LABEL_STUDY) as ReturnType<KokinCryptoAPI['getMetaLabelStudy']>,
+
   getStrategyConfig: () =>
     ipcRenderer.invoke(IPC.STRATEGY_CONFIG_GET) as ReturnType<KokinCryptoAPI['getStrategyConfig']>,
 
