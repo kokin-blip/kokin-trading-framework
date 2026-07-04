@@ -486,11 +486,106 @@ async function sweep2Study(): Promise<void> {
   }
 }
 
+/**
+ * Holdout + robustness: the two legitimate evidence advances left.
+ * (a) HOLDOUT: run the FROZEN defaults on 2016→mid-2021 BTC/ETH/LTC data — the
+ *     span before the tuning window (all sweeps used the SOL-era last ~1844d),
+ *     so no parameter has ever seen it.
+ * (b) ROBUSTNESS: run the frozen defaults across mixes they were never tuned
+ *     on and count where trendvol beats hold AND passive on Sortino.
+ * No parameters may be changed based on these results — that would convert the
+ * holdout into more training data. Report and stop.
+ */
+async function holdoutStudy(): Promise<void> {
+  const DEEP = 4300;
+  console.log(`\n=== Holdout + robustness (frozen defaults, ${DEEP}d fetch) ===`);
+  const longCoins: CoinMeta[] = [
+    { id: 'bitcoin', symbol: 'BTC', name: 'Bitcoin', kind: 'major' },
+    { id: 'ethereum', symbol: 'ETH', name: 'Ethereum', kind: 'major' },
+    { id: 'litecoin', symbol: 'LTC', name: 'Litecoin', kind: 'major' },
+    { id: 'solana', symbol: 'SOL', name: 'Solana', kind: 'major' },
+    { id: 'chainlink', symbol: 'LINK', name: 'Chainlink', kind: 'major' },
+    { id: 'ripple', symbol: 'XRP', name: 'XRP', kind: 'major' },
+  ];
+  const closesById: Record<string, number[]> = {};
+  for (const coin of longCoins) {
+    const hist = await fetchCoinbaseDailyHistory(http, coin, { maxDays: DEEP });
+    if (hist.length > 0) closesById[coin.symbol] = hist.map((h) => h.close);
+    console.log(`  ${coin.symbol}: ${hist.length}d`);
+    await sleep(350);
+  }
+  const warmup = DEFAULT_LONG_TERM_PARAMS.trendPeriod;
+  const TUNED_ON_DAYS = 1844; // the SOL-aligned window every sweep used
+
+  // --- (a) holdout: BTC/ETH/LTC, everything BEFORE the tuning window ---
+  const holdSyms = ['BTC', 'ETH', 'LTC'].filter((x) => closesById[x]);
+  const L = Math.min(...holdSyms.map((x) => closesById[x]!.length));
+  const holdoutLen = L - TUNED_ON_DAYS;
+  console.log(`\n  (a) HOLDOUT — ${holdSyms.join('/')}: ${L}d aligned, first ${holdoutLen}d (pre-tuning era) only`);
+  if (holdoutLen > warmup + 200) {
+    const slice: Record<string, number[]> = {};
+    for (const x of holdSyms) slice[x] = closesById[x]!.slice(-L).slice(0, holdoutLen);
+    const base = holdSyms.map((x) => ({ assetId: x, weight: 1 / holdSyms.length }));
+    const r = backtestStrategies(slice, base, {
+      warmup,
+      rebalanceEveryDays: 14,
+      commissionPct: 0.1,
+      evalSignal,
+    });
+    console.log(`  window: ${r.days} tradeable days (${(r.days / 365).toFixed(1)}y of NEVER-TUNED-ON data)`);
+    printTracks(r);
+  } else {
+    console.log('  not enough pre-tuning history — skipped');
+  }
+
+  // --- (b) robustness battery: frozen defaults across untuned mixes ---
+  console.log('\n  (b) ROBUSTNESS — frozen defaults across mixes (full aligned window each):');
+  const mixes: { id: string; syms: string[] }[] = [
+    { id: 'BTC only', syms: ['BTC'] },
+    { id: 'ETH only', syms: ['ETH'] },
+    { id: 'BTC/ETH', syms: ['BTC', 'ETH'] },
+    { id: 'BTC/ETH/LTC', syms: ['BTC', 'ETH', 'LTC'] },
+    { id: 'BTC/ETH/SOL', syms: ['BTC', 'ETH', 'SOL'] },
+    { id: 'majors5', syms: ['BTC', 'ETH', 'SOL', 'LINK', 'LTC'] },
+    { id: "Erick's mix", syms: ['BTC', 'ETH', 'XRP', 'SOL'] },
+  ];
+  console.log('  mix           days   tvRet%   tvDD%  tvSortino  holdSort  passSort  beats both?');
+  let wins = 0;
+  let counted = 0;
+  for (const m of mixes) {
+    const syms = m.syms.filter((x) => closesById[x]);
+    if (syms.length !== m.syms.length) continue;
+    const base = syms.map((x) => ({ assetId: x, weight: 1 / syms.length }));
+    const sliced: Record<string, number[]> = {};
+    for (const x of syms) sliced[x] = closesById[x]!;
+    const r = backtestStrategies(sliced, base, {
+      warmup,
+      rebalanceEveryDays: 14,
+      commissionPct: 0.1,
+      evalSignal,
+    });
+    const tv = r.trendvol.metrics;
+    const hs = r.hold.metrics.sortino;
+    const ps = r.passive.metrics.sortino;
+    const beats = tv.sortino !== null && (hs === null || tv.sortino > hs) && (ps === null || tv.sortino > ps);
+    counted += 1;
+    if (beats) wins += 1;
+    console.log(
+      `  ${m.id.padEnd(13)}${String(r.days).padStart(5)}  ${fmt(tv.totalReturnPct, 1)} ${fmt(tv.maxDrawdownPct, 1)}  ${fmt(tv.sortino)}   ${fmt(hs)}  ${fmt(ps)}   ${beats ? 'YES' : 'no'}`,
+    );
+  }
+  console.log(`  → trendvol beats hold AND passive on Sortino in ${wins}/${counted} mixes.`);
+}
+
 const ONLY_ROTATION = process.argv.includes('--only-rotation');
 const WITH_ROTATION = ONLY_ROTATION || process.argv.includes('--rotation');
 const ONLY_SWEEP2 = process.argv.includes('--only-sweep2');
 
 async function run(): Promise<void> {
+  if (process.argv.includes('--only-holdout')) {
+    await holdoutStudy();
+    return;
+  }
   if (ONLY_SWEEP2) {
     await sweep2Study();
     return;
@@ -498,6 +593,7 @@ async function run(): Promise<void> {
   if (!ONLY_ROTATION) await main();
   if (WITH_ROTATION) await rotationStudy();
   if (process.argv.includes('--sweep2')) await sweep2Study();
+  if (process.argv.includes('--holdout')) await holdoutStudy();
 }
 
 void run();
