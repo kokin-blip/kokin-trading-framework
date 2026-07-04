@@ -210,6 +210,14 @@ export const HELP: Record<string, HelpEntry> = {
     title: 'Calmar ratio',
     body: 'Annual return divided by the worst drawdown. Higher is better — how much growth you got for the pain of the deepest dip.',
   },
+  saleTaxPreview: {
+    title: 'Sale tax preview',
+    body: 'Before you record a sale, the app dry-runs it against your actual tax lots under every cost-basis method (FIFO/LIFO/HIFO/Average) and shows the short-term vs long-term gain split, the estimated tax at your assumed rates, and what you\u2019d actually keep under each. The cheapest method for THIS sale gets flagged \u2014 short-term gains are taxed at your higher ordinary rate, so which lots a sale draws from genuinely changes what you keep. A sale that realizes a loss is flagged as a tax-loss harvest. Estimates at your Settings rates \u2014 not tax advice.',
+  },
+  taxRates: {
+    title: 'Tax rate assumptions',
+    body: 'The marginal rates the sale tax preview multiplies gains by: short-term (positions held under a year, taxed like ordinary income) and long-term. Set them to roughly match your bracket. They only affect previews and estimates \u2014 nothing here files or calculates your actual taxes.',
+  },
   evidenceTracker: {
     title: 'Evidence tracker \u00b7 path to live',
     body: 'Live trading only earns consideration when the evidence holds: the leading strategy\u2019s edge must survive the deflated-Sharpe luck test (\u226595%), add value out-of-sample (walk-forward), beat both buy-and-hold and passive on Sortino, and do it over a meaningful sample (\u2265365 tradeable days). This card scores the latest backtest against that bar and records a daily trail so you can watch the DSR trend toward \u2014 or away from \u2014 95%. Meeting every check unlocks nothing by itself: live execution stays disabled and would be a separate, deliberate build.',

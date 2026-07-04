@@ -26,3 +26,5 @@ export type {
   ContributionProjection,
   PlannedBuy,
 } from './contribution';
+export { previewSaleTax, compareSaleTax, DEFAULT_TAX_RATES } from './tax-aware';
+export type { SaleTaxPreview, SaleTaxComparison, TaxRateAssumption } from './tax-aware';

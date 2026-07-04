@@ -87,6 +87,7 @@ import {
   riskBudgetWeights,
   planContribution,
   dayKey,
+  compareSaleTax,
 } from '../../core/portfolio';
 import type {
   AssetRef,
@@ -187,6 +188,7 @@ import {
   type ContributionCadence,
   type ContributionPlanView,
   type EvidenceTrackerView,
+  type SaleTaxPreviewView,
   type PlaybackData,
   type PaperResult,
   type PaperWalletView,
@@ -366,6 +368,8 @@ function defaultUserSettings(config: Config): UserSettings {
     coinGeckoFallback: config.dataSource.coinGeckoFallback,
     iznobSwearing: true,
     cashYieldAprPct: 0,
+    taxShortTermPct: 24,
+    taxLongTermPct: 15,
   };
 }
 
@@ -399,6 +403,10 @@ function sanitizeSettingsPatch(patch: Partial<UserSettings>): Partial<UserSettin
   if (typeof patch.iznobSwearing === 'boolean') out.iznobSwearing = patch.iznobSwearing;
   if (typeof patch.cashYieldAprPct === 'number' && Number.isFinite(patch.cashYieldAprPct))
     out.cashYieldAprPct = Math.max(0, Math.min(12, patch.cashYieldAprPct));
+  if (typeof patch.taxShortTermPct === 'number' && Number.isFinite(patch.taxShortTermPct))
+    out.taxShortTermPct = Math.max(0, Math.min(60, patch.taxShortTermPct));
+  if (typeof patch.taxLongTermPct === 'number' && Number.isFinite(patch.taxLongTermPct))
+    out.taxLongTermPct = Math.max(0, Math.min(60, patch.taxLongTermPct));
   return out;
 }
 
@@ -1549,6 +1557,25 @@ async function getEvidenceTracker(): Promise<EvidenceTrackerView> {
       }))
     : [];
   return { snapshot, gate, history, asOf: now };
+}
+
+/**
+ * Dry-run a proposed sale against the OPEN lot ledger under every cost-basis
+ * method (pure compareSaleTax) at the user's assumed marginal rates. Preview
+ * only — nothing is recorded, and none of this is tax advice.
+ */
+function getSaleTaxPreview(assetId: string, quantity: number, proceedsUsd: number): SaleTaxPreviewView {
+  const now = Date.now();
+  const settings = currentSettings();
+  const rates = { shortTermPct: settings.taxShortTermPct, longTermPct: settings.taxLongTermPct };
+  const qty = Number(quantity);
+  const proceeds = Number(proceedsUsd);
+  if (!db || !assetId || !Number.isFinite(qty) || qty <= 0 || !Number.isFinite(proceeds) || proceeds < 0) {
+    return { comparison: null, rates, asOf: now };
+  }
+  const openLots = listTaxLots(db, true);
+  const comparison = compareSaleTax(openLots, assetId, qty, proceeds, settings.costBasisMethod, rates, now);
+  return { comparison: comparison.previews.some((p) => p.shortfall < qty) ? comparison : null, rates, asOf: now };
 }
 
 /**
@@ -3753,6 +3780,9 @@ function registerIpc(): void {
     getContributionPlan(budgetUsd, cadence),
   );
   ipcMain.handle(IPC.EVIDENCE_TRACKER, () => getEvidenceTracker());
+  ipcMain.handle(IPC.TAX_PREVIEW, (_event, assetId: string, quantity: number, proceedsUsd: number) =>
+    getSaleTaxPreview(assetId, quantity, proceedsUsd),
+  );
   ipcMain.handle(IPC.STRATEGY_BACKTEST, (_event, rebalanceEveryDays?: number) =>
     getStrategyBacktest(rebalanceEveryDays),
   );

@@ -35,6 +35,9 @@ import type {
   ContributionPlan,
   ContributionProjection,
   PlannedBuy,
+  SaleTaxComparison,
+  SaleTaxPreview,
+  TaxRateAssumption,
 } from '../core/portfolio';
 import type {
   AutoTradeMode,
@@ -114,6 +117,14 @@ export type { AlgorithmAction };
 export type { RealityNotice, RealityNoticeKind, RealityNoticeSeverity };
 export type { ContributionCadence, ContributionPlan, ContributionProjection, PlannedBuy };
 export type { EvidenceSnapshot, EvidenceGateItem, EvidenceGateStatus };
+export type { SaleTaxComparison, SaleTaxPreview, TaxRateAssumption };
+
+/** Sale tax preview + the rate assumptions it used (Settings). */
+export interface SaleTaxPreviewView {
+  comparison: SaleTaxComparison | null;
+  rates: TaxRateAssumption;
+  asOf: number;
+}
 
 /** One recorded day of the DSR/verdict trail. */
 export interface EvidenceHistoryPoint {
@@ -724,6 +735,10 @@ export interface UserSettings {
    * nothing, the conservative assumption.
    */
   cashYieldAprPct: number;
+  /** Assumed marginal rate (%) on short-term gains for tax previews (default 24). */
+  taxShortTermPct: number;
+  /** Assumed rate (%) on long-term gains for tax previews (default 15). */
+  taxLongTermPct: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -768,6 +783,7 @@ export const IPC = {
   REALITY_CHECK: 'kokincrypto:autotrade:reality-check',
   CONTRIBUTION_PLAN: 'kokincrypto:portfolio:contribution-plan',
   EVIDENCE_TRACKER: 'kokincrypto:autotrade:evidence',
+  TAX_PREVIEW: 'kokincrypto:tax:preview',
   STRATEGY_CONFIG_GET: 'kokincrypto:autotrade:config-get',
   STRATEGY_CONFIG_SET: 'kokincrypto:autotrade:config-set',
   PLAYBACK_DATA: 'kokincrypto:playback:data',
@@ -886,6 +902,7 @@ export interface KokinCryptoAPI {
   getRealityCheck(): Promise<RealityCheckView>;
   getContributionPlan(budgetUsd: number, cadence: ContributionCadence): Promise<ContributionPlanView>;
   getEvidenceTracker(): Promise<EvidenceTrackerView>;
+  getSaleTaxPreview(assetId: string, quantity: number, proceedsUsd: number): Promise<SaleTaxPreviewView>;
   /** Supervised meta-label study (triple-barrier + purged-CV logistic) over the base mix. */
   getMetaLabelStudy(): Promise<MetaLabelStudyView>;
   /** The signal strategy's tunable tilt config. */

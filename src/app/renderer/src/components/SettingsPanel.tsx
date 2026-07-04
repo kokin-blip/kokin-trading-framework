@@ -412,6 +412,47 @@ export function SettingsPanel() {
           <span style={hintStyle}>% APR</span>
         </div>
       </Row>
+      <Row>
+        <div>
+          <div style={labelStyle}>
+            Tax rate assumptions
+            <InfoHint id="taxRates" />
+          </div>
+          <div style={hintStyle}>
+            Marginal rates the sale tax preview uses — short-term (held under a year) and long-term. Estimates only, not tax advice.
+          </div>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+          <input
+            type="number"
+            min={0}
+            max={60}
+            step={1}
+            value={settings?.taxShortTermPct ?? 24}
+            disabled={!settings}
+            onChange={(e) => {
+              const v = Number(e.target.value);
+              if (Number.isFinite(v) && v >= 0) update({ taxShortTermPct: Math.min(60, v) });
+            }}
+            style={{ ...controlStyle, width: 64, textAlign: 'right' }}
+          />
+          <span style={hintStyle}>% short</span>
+          <input
+            type="number"
+            min={0}
+            max={60}
+            step={1}
+            value={settings?.taxLongTermPct ?? 15}
+            disabled={!settings}
+            onChange={(e) => {
+              const v = Number(e.target.value);
+              if (Number.isFinite(v) && v >= 0) update({ taxLongTermPct: Math.min(60, v) });
+            }}
+            style={{ ...controlStyle, width: 64, textAlign: 'right' }}
+          />
+          <span style={hintStyle}>% long</span>
+        </div>
+      </Row>
 
       {/* ── Connect Coinbase ── */}
       <h2 style={sectionTitle}>

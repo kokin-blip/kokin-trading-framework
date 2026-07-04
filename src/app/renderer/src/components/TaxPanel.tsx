@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import type { SaleTaxPreviewView } from '../../../ipc-types';
 import type { TaxView, Holding, UserSettings, HarvestView } from '../../../ipc-types';
 import { InfoHint } from './InfoHint';
 
@@ -56,6 +57,27 @@ function RecordSale({
   const [proceeds, setProceeds] = useState('');
   const [date, setDate] = useState('');
   const [warn, setWarn] = useState<string | null>(null);
+  const [preview, setPreview] = useState<SaleTaxPreviewView | null>(null);
+
+  // Live tax preview while the form is filled (debounced; preview-only).
+  useEffect(() => {
+    const qty = Number(quantity);
+    const usd = Number(proceeds);
+    if (!assetId || !(qty > 0) || !(usd >= 0) || proceeds === '') {
+      setPreview(null);
+      return;
+    }
+    let alive = true;
+    const t = setTimeout(() => {
+      void window.kokincrypto.getSaleTaxPreview(assetId, qty, usd).then((v) => {
+        if (alive) setPreview(v);
+      });
+    }, 350);
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+  }, [assetId, quantity, proceeds]);
 
   async function submit() {
     if (!assetId || !(Number(quantity) > 0)) return;
@@ -149,6 +171,54 @@ function RecordSale({
           >
             Record sale
           </button>
+        </div>
+      )}
+      {preview?.comparison && (
+        <div
+          style={{
+            padding: '0.6rem 0.75rem',
+            borderRadius: '0.55rem',
+            background: 'var(--surface-2)',
+            border: `1px solid ${preview.comparison.harvestsLoss ? 'var(--tier-low)' : 'var(--border)'}`,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+            <span style={{ fontSize: '0.62rem', fontWeight: 700, letterSpacing: '0.05em', color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+              Tax preview
+            </span>
+            <InfoHint id="saleTaxPreview" />
+            <span style={{ marginLeft: 'auto', fontSize: '0.6rem', color: 'var(--text-dim)' }}>
+              assumes {preview.rates.shortTermPct}% short / {preview.rates.longTermPct}% long (Settings)
+            </span>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'auto repeat(4, minmax(70px, auto))', gap: '0.25rem 0.9rem', marginTop: '0.45rem', alignItems: 'center' }}>
+            <span />
+            <span style={{ fontSize: '0.58rem', textTransform: 'uppercase', color: 'var(--text-dim)', textAlign: 'right' }}>Short gain</span>
+            <span style={{ fontSize: '0.58rem', textTransform: 'uppercase', color: 'var(--text-dim)', textAlign: 'right' }}>Long gain</span>
+            <span style={{ fontSize: '0.58rem', textTransform: 'uppercase', color: 'var(--text-dim)', textAlign: 'right' }}>Est. tax</span>
+            <span style={{ fontSize: '0.58rem', textTransform: 'uppercase', color: 'var(--text-dim)', textAlign: 'right' }}>You keep</span>
+            {preview.comparison.previews.map((p) => {
+              const isCurrent = p.method === preview.comparison!.currentMethod;
+              const isCheapest = p.method === preview.comparison!.cheapest;
+              const num: React.CSSProperties = { fontSize: '0.72rem', textAlign: 'right', fontVariantNumeric: 'tabular-nums' };
+              return (
+                <div key={p.method} style={{ display: 'contents' }}>
+                  <span style={{ fontSize: '0.72rem', fontWeight: isCurrent ? 700 : 500 }}>
+                    {p.method.toUpperCase()}
+                    {isCurrent && <span style={{ fontSize: '0.54rem', color: 'var(--text-dim)' }}> · current</span>}
+                    {isCheapest && <span style={{ fontSize: '0.54rem', fontWeight: 700, color: 'var(--tier-low)' }}> · CHEAPEST</span>}
+                  </span>
+                  <span style={num}>{fmtUsd(p.shortTermGainUsd)}</span>
+                  <span style={num}>{fmtUsd(p.longTermGainUsd)}</span>
+                  <span style={{ ...num, color: p.estTaxUsd < 0 ? 'var(--tier-low)' : 'var(--text)' }}>{fmtUsd(p.estTaxUsd)}</span>
+                  <span style={{ ...num, fontWeight: isCheapest ? 700 : 500 }}>{fmtUsd(p.netProceedsUsd)}</span>
+                </div>
+              );
+            })}
+          </div>
+          <p style={{ margin: '0.45rem 0 0', fontSize: '0.66rem', color: 'var(--text-muted)', lineHeight: 1.5 }}>
+            {preview.comparison.note} Estimates at your assumed rates — not tax advice.
+          </p>
         </div>
       )}
       {warn && (
