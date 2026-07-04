@@ -16,3 +16,5 @@ export { harvestOpportunities } from './harvest';
 export type { HarvestOpportunity, HarvestSummary } from './harvest';
 export { summarizePerformance, dayKey } from './performance';
 export type { PortfolioSnapshot, PerformanceSummary } from './performance';
+export { riskBudgetWeights } from './risk-budget';
+export type { RiskBudgetMethod } from './risk-budget';

@@ -71,6 +71,7 @@ import {
   summarizePerformance,
   harvestOpportunities,
   disposalsToCsv,
+  riskBudgetWeights,
 } from '../../core/portfolio';
 import type {
   AssetRef,
@@ -146,6 +147,7 @@ import {
   type DashboardMover,
   type AllocationView,
   type AllocationTargetInput,
+  type AllocationMethod,
   type SuggestedTargets,
   type TaxView,
   type RecordSaleInput,
@@ -753,38 +755,67 @@ async function getAllocationView(): Promise<AllocationView> {
 }
 
 /**
- * An algorithm-suggested target mix over the CURRENT holdings: market-cap
- * weighted ("mirror the market") when every held asset's cap is known, else a
- * graceful equal-weight fallback. A suggestion only — the user can tweak before
- * saving, and nothing is executed (v1 invariant).
+ * An algorithm-suggested target mix over the CURRENT holdings. Four methods:
+ *   - `market_cap`  — cap-weighted ("mirror the market"), the default.
+ *   - `equal_weight`— even split (and the graceful fallback when data is missing).
+ *   - `inverse_vol` — RISK budgeting: weight ∝ 1/σ off free daily closes.
+ *   - `hrp`         — Hierarchical Risk Parity: diversify across correlation clusters.
+ * Risk methods that lack enough overlapping history fall back to market-cap/equal and
+ * flag `fellBack`. A suggestion only — the user tweaks before saving; nothing executes.
  */
-async function getSuggestedTargets(): Promise<SuggestedTargets> {
+async function getSuggestedTargets(method: AllocationMethod = 'market_cap'): Promise<SuggestedTargets> {
   const assets = (await pricedHoldings()).map((h) => h.asset);
   if (assets.length === 0) return { targets: [], method: 'equal_weight' };
 
-  const markets = await getMarkets();
-  const capByGecko = new Map<string, number>();
-  const capBySymbol = new Map<string, number>();
-  for (const m of markets) {
-    if (m.marketCap && m.marketCap > 0) {
-      capByGecko.set(m.id, m.marketCap);
-      capBySymbol.set(m.symbol.toUpperCase(), m.marketCap);
-    }
-  }
-  const caps = assets.map((a) => {
-    const byId = a.coingeckoId ? capByGecko.get(a.coingeckoId) : undefined;
-    return byId ?? capBySymbol.get(a.symbol.toUpperCase()) ?? null;
-  });
+  const equalWeight = (): SuggestedTargets => {
+    const w = 1 / assets.length;
+    return { method: 'equal_weight', targets: assets.map((a) => ({ assetId: a.id, weight: w })) };
+  };
 
-  const total = caps.reduce<number>((s, c) => s + (c ?? 0), 0);
-  if (caps.every((c) => c !== null && c > 0) && total > 0) {
-    return {
-      method: 'market_cap',
-      targets: assets.map((a, i) => ({ assetId: a.id, weight: (caps[i] ?? 0) / total })),
-    };
+  const marketCap = async (): Promise<SuggestedTargets | null> => {
+    const capByGecko = new Map<string, number>();
+    const capBySymbol = new Map<string, number>();
+    for (const m of await getMarkets()) {
+      if (m.marketCap && m.marketCap > 0) {
+        capByGecko.set(m.id, m.marketCap);
+        capBySymbol.set(m.symbol.toUpperCase(), m.marketCap);
+      }
+    }
+    const caps = assets.map((a) => {
+      const byId = a.coingeckoId ? capByGecko.get(a.coingeckoId) : undefined;
+      return byId ?? capBySymbol.get(a.symbol.toUpperCase()) ?? null;
+    });
+    const total = caps.reduce<number>((s, c) => s + (c ?? 0), 0);
+    if (caps.every((c) => c !== null && c > 0) && total > 0) {
+      return {
+        method: 'market_cap',
+        targets: assets.map((a, i) => ({ assetId: a.id, weight: (caps[i] ?? 0) / total })),
+      };
+    }
+    return null;
+  };
+
+  // Risk methods: assemble aligned daily closes per asset, then weight by risk.
+  if (method === 'inverse_vol' || method === 'hrp') {
+    const closes = await Promise.all(
+      assets.map((a) => {
+        const e = enrichAssetRef(a);
+        const coin: CoinMeta = { id: e.coingeckoId ?? e.id, symbol: e.symbol, name: e.name, kind: 'custom' };
+        return getClosesCached(coin).catch(() => [] as number[]);
+      }),
+    );
+    const weights = riskBudgetWeights(closes, method);
+    if (weights) {
+      return { method, targets: assets.map((a, i) => ({ assetId: a.id, weight: weights[i]! })) };
+    }
+    // Not enough overlapping history → fall back, but say so.
+    const fb = (await marketCap()) ?? equalWeight();
+    return { ...fb, fellBack: true };
   }
-  const w = 1 / assets.length;
-  return { method: 'equal_weight', targets: assets.map((a) => ({ assetId: a.id, weight: w })) };
+
+  if (method === 'equal_weight') return equalWeight();
+  // Default: market cap, with equal-weight fallback when caps are unknown.
+  return (await marketCap()) ?? equalWeight();
 }
 
 /** Replace the saved target weights (band tracks Settings); returns the new view. */
@@ -3379,7 +3410,9 @@ function registerIpc(): void {
   ipcMain.handle(IPC.ALLOCATION_SAVE_TARGETS, (_event, targets: AllocationTargetInput[]) =>
     saveAllocationTargets(targets),
   );
-  ipcMain.handle(IPC.ALLOCATION_SUGGEST, () => getSuggestedTargets());
+  ipcMain.handle(IPC.ALLOCATION_SUGGEST, (_event, method?: AllocationMethod) =>
+    getSuggestedTargets(method),
+  );
   ipcMain.handle(IPC.TAX_VIEW, () => getTaxView());
   ipcMain.handle(IPC.RECORD_SALE, (_event, input: RecordSaleInput) => recordSale(input));
   ipcMain.handle(IPC.DELETE_DISPOSAL, (_event, id: string) => deleteDisposal(id));

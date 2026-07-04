@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import type { AllocationView, AllocationSlice } from '../../../ipc-types';
+import type { AllocationView, AllocationSlice, AllocationMethod } from '../../../ipc-types';
 import { estimatePlanCosts } from '../../../../core/execution';
 import { InfoHint } from './InfoHint';
 
@@ -55,18 +55,25 @@ function TargetsEditor({
     setNote('Equal weight applied — tweak as you like, then save.');
   }
 
-  async function suggest() {
-    const s = await window.kokincrypto.getSuggestedTargets();
+  async function suggest(method?: AllocationMethod) {
+    const s = await window.kokincrypto.getSuggestedTargets(method);
     const byId = new Map(s.targets.map((t) => [t.assetId, t.weight]));
     setDraft(
       Object.fromEntries(
         slices.map((sl) => [sl.asset.id, ((byId.get(sl.asset.id) ?? 0) * 100).toFixed(1)]),
       ),
     );
+    const label: Record<AllocationMethod, string> = {
+      market_cap: 'market-cap weighted (mirror the market)',
+      equal_weight: 'equal weight',
+      inverse_vol: 'inverse-volatility risk parity (calmer assets carry more)',
+      hrp: 'Hierarchical Risk Parity (risk split across correlation clusters)',
+    };
+    const base = `Suggested: ${label[s.method]}. Review and save.`;
     setNote(
-      s.method === 'market_cap'
-        ? 'Suggested: market-cap weighted (mirror the market). Review and save.'
-        : 'Suggested: equal weight (market caps unavailable). Review and save.',
+      s.fellBack
+        ? `Not enough shared price history for that risk method yet — fell back to ${label[s.method]}. Review and save.`
+        : base,
     );
   }
 
@@ -182,21 +189,31 @@ function TargetsEditor({
         </span>
         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
           <InfoHint id="suggestMix" align="right" />
-          <button
-            onClick={() => void suggest()}
-            style={{
-              background: 'var(--accent-soft)',
-              border: '1px solid var(--border-bright)',
-              borderRadius: '0.5rem',
-              color: 'var(--accent)',
-              cursor: 'pointer',
-              fontSize: '0.72rem',
-              fontWeight: 600,
-              padding: '0.3rem 0.6rem',
-            }}
-          >
-            ✦ Suggest mix
-          </button>
+          {(
+            [
+              ['market_cap', '✦ Market cap', 'Cap-weighted — mirror the market.'],
+              ['inverse_vol', '⚖ Risk parity', 'Inverse-volatility: calmer assets carry more of the book.'],
+              ['hrp', '◇ HRP', 'Hierarchical Risk Parity: split risk across correlation clusters (best for correlated majors).'],
+            ] as [AllocationMethod, string, string][]
+          ).map(([m, label, title]) => (
+            <button
+              key={m}
+              title={title}
+              onClick={() => void suggest(m)}
+              style={{
+                background: 'var(--accent-soft)',
+                border: '1px solid var(--border-bright)',
+                borderRadius: '0.5rem',
+                color: 'var(--accent)',
+                cursor: 'pointer',
+                fontSize: '0.72rem',
+                fontWeight: 600,
+                padding: '0.3rem 0.6rem',
+              }}
+            >
+              {label}
+            </button>
+          ))}
           <button
             onClick={distributeEvenly}
             style={{

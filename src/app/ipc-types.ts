@@ -514,11 +514,23 @@ export interface AllocationTargetInput {
   weight: number;
 }
 
-/** An algorithm-suggested target mix over current holdings + the method used. */
+/**
+ * Which allocation-suggestion algorithm to run. `market_cap`/`equal_weight` are the
+ * simple mixes; `inverse_vol` and `hrp` are RISK-budgeting methods that weight by
+ * volatility (and, for HRP, by correlation clusters) off free daily closes.
+ */
+export type AllocationMethod = 'market_cap' | 'equal_weight' | 'inverse_vol' | 'hrp';
+
+/** An algorithm-suggested target mix over current holdings + the method actually used. */
 export interface SuggestedTargets {
   targets: AllocationTargetInput[];
-  /** `market_cap` = cap-weighted; `equal_weight` = fallback when caps unknown. */
-  method: 'market_cap' | 'equal_weight';
+  /**
+   * The method that produced these targets. May differ from the requested one when a
+   * risk method lacks enough history and falls back (e.g. `hrp` → `market_cap`).
+   */
+  method: AllocationMethod;
+  /** True when the requested risk method fell back for lack of overlapping history. */
+  fellBack?: boolean;
 }
 
 /** The valued portfolio derived from the open tax-lot ledger. */
@@ -753,7 +765,7 @@ export interface KokinCryptoAPI {
   /** Replace the target weights; returns the recomputed allocation view. */
   saveAllocationTargets(targets: AllocationTargetInput[]): Promise<AllocationView>;
   /** An algorithm-suggested target mix over current holdings (cap-weighted). */
-  getSuggestedTargets(): Promise<SuggestedTargets>;
+  getSuggestedTargets(method?: AllocationMethod): Promise<SuggestedTargets>;
   /** The disposals ledger + realized-P&L summary (YTD/all-time, short/long). */
   getTaxView(): Promise<TaxView>;
   /** Record a sale → disposals; returns fresh tax + portfolio views + shortfall. */

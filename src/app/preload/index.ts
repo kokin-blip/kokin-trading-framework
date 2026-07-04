@@ -45,8 +45,10 @@ const api: KokinCryptoAPI = {
       KokinCryptoAPI['saveAllocationTargets']
     >,
 
-  getSuggestedTargets: () =>
-    ipcRenderer.invoke(IPC.ALLOCATION_SUGGEST) as ReturnType<KokinCryptoAPI['getSuggestedTargets']>,
+  getSuggestedTargets: (method) =>
+    ipcRenderer.invoke(IPC.ALLOCATION_SUGGEST, method) as ReturnType<
+      KokinCryptoAPI['getSuggestedTargets']
+    >,
 
   getTaxView: () => ipcRenderer.invoke(IPC.TAX_VIEW) as ReturnType<KokinCryptoAPI['getTaxView']>,
 

@@ -64,7 +64,7 @@ export const HELP: Record<string, HelpEntry> = {
   },
   suggestMix: {
     title: '✦ Suggest mix',
-    body: 'Fills in target weights for you, sized by each coin’s market cap ("mirror the market"). It’s a starting point — review and tweak before saving. Nothing is traded.',
+    body: 'Fills in target weights for you. Market cap mirrors the market; Risk parity (inverse-volatility) gives calmer coins more of the book so one volatile coin can’t dominate risk; HRP (Hierarchical Risk Parity) goes further and splits risk across correlation clusters — the best fit when your majors move together. Risk methods use free daily price history and fall back to market cap if there isn’t enough. A starting point — review and tweak before saving. Nothing is traded.',
   },
   distributeEvenly: {
     title: 'Distribute evenly',
