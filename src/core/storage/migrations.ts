@@ -394,4 +394,27 @@ export const migrations: Migration[] = [
       `);
     },
   },
+  {
+    version: 15,
+    name: 'evidence_snapshots',
+    // Daily trail of the scoreboard's honest verdicts (DSR/PSR, walk-forward,
+    // leader vs benchmarks) — the visible path toward the LIVE evidence gate.
+    // One row per day, upserted on each cadence-7 scoreboard run.
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS evidence_snapshots (
+          day_ms          INTEGER PRIMARY KEY,
+          leader          TEXT    NOT NULL,
+          dsr             REAL,
+          psr             REAL,
+          sig_verdict     TEXT    NOT NULL,
+          wf_verdict      TEXT    NOT NULL,
+          leader_sortino  REAL,
+          hold_sortino    REAL,
+          passive_sortino REAL,
+          sample_days     INTEGER NOT NULL
+        );
+      `);
+    },
+  },
 ];

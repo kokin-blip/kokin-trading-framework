@@ -24,6 +24,8 @@ import {
   upsertDailyCloses,
   listDailyCloses,
   latestDailyCloseTime,
+  upsertEvidenceSnapshot,
+  listEvidenceSnapshots,
   type Db,
 } from '../../core/storage';
 import { createKeytarStore, readSecret, type SecretStore } from '../../core/secrets';
@@ -53,6 +55,8 @@ import {
   TILT_PRESETS,
   backtestStrategies,
   pickAutoStrategy,
+  evidenceFromBacktest,
+  evidenceGateChecklist,
   DEFAULT_TRADE_COST_CONFIG,
   runMetaLabelStudy,
   valuePositions,
@@ -82,6 +86,7 @@ import {
   disposalsToCsv,
   riskBudgetWeights,
   planContribution,
+  dayKey,
 } from '../../core/portfolio';
 import type {
   AssetRef,
@@ -181,6 +186,7 @@ import {
   type SignificanceVerdict,
   type ContributionCadence,
   type ContributionPlanView,
+  type EvidenceTrackerView,
   type PlaybackData,
   type PaperResult,
   type PaperWalletView,
@@ -1515,8 +1521,34 @@ async function getStrategyBacktest(rebalanceEveryDays = 7): Promise<StrategyBack
     evalSignal: backtestEvalSignal,
   });
   lastBacktestMeta = { verdict: result.significance.verdict, days: result.days };
+  // Record the day's evidence trail on default-cadence runs only, so the DSR
+  // history is one consistent series (7d is what the gate is judged on).
+  if (db && cadence === 7 && result.days > 0) {
+    upsertEvidenceSnapshot(evidenceFromBacktest(result, dayKey(now)), db);
+  }
   const basedOn: StrategyBacktestView['basedOn'] = mix.basedOn === 'coin' ? 'majors' : mix.basedOn;
   return { ...result, basedOn, baseMix: mix.baseMix, cashAprPct: currentSettings().cashYieldAprPct, asOf: now };
+}
+
+/**
+ * Evidence tracker: the LIVE-gate checklist for the latest scoreboard run plus
+ * the recorded daily DSR trail. Meeting the checklist unlocks nothing — LIVE
+ * stays hard-disabled; this is a measuring stick, not a key.
+ */
+async function getEvidenceTracker(): Promise<EvidenceTrackerView> {
+  const now = Date.now();
+  const bt = await getStrategyBacktest(7); // also records today's snapshot
+  const snapshot = evidenceFromBacktest(bt, dayKey(now));
+  const gate = evidenceGateChecklist(snapshot);
+  const history = db
+    ? listEvidenceSnapshots(db, now - 180 * 86_400_000).map((r) => ({
+        dayMs: r.dayMs,
+        dsr: r.dsr,
+        sigVerdict: r.sigVerdict,
+        wfVerdict: r.wfVerdict,
+      }))
+    : [];
+  return { snapshot, gate, history, asOf: now };
 }
 
 /**
@@ -3720,6 +3752,7 @@ function registerIpc(): void {
   ipcMain.handle(IPC.CONTRIBUTION_PLAN, (_event, budgetUsd: number, cadence: ContributionCadence) =>
     getContributionPlan(budgetUsd, cadence),
   );
+  ipcMain.handle(IPC.EVIDENCE_TRACKER, () => getEvidenceTracker());
   ipcMain.handle(IPC.STRATEGY_BACKTEST, (_event, rebalanceEveryDays?: number) =>
     getStrategyBacktest(rebalanceEveryDays),
   );

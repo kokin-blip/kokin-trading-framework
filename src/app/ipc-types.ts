@@ -63,6 +63,9 @@ import type {
   RealityNotice,
   RealityNoticeKind,
   RealityNoticeSeverity,
+  EvidenceSnapshot,
+  EvidenceGateItem,
+  EvidenceGateStatus,
 } from '../core/execution';
 import type { WalletChain, TrackedWallet, WatchEntry, WatchEntryInput, WatchCategory } from '../core/market';
 import type { AdvisorTurn, TtsAudio } from '../core/advisor';
@@ -110,6 +113,23 @@ export type { TiltDetail, StrategyBacktestResult, StrategyMetrics, SignificanceR
 export type { AlgorithmAction };
 export type { RealityNotice, RealityNoticeKind, RealityNoticeSeverity };
 export type { ContributionCadence, ContributionPlan, ContributionProjection, PlannedBuy };
+export type { EvidenceSnapshot, EvidenceGateItem, EvidenceGateStatus };
+
+/** One recorded day of the DSR/verdict trail. */
+export interface EvidenceHistoryPoint {
+  dayMs: number;
+  dsr: number | null;
+  sigVerdict: string;
+  wfVerdict: string;
+}
+
+/** The LIVE-gate evidence checklist + the recorded daily trail. */
+export interface EvidenceTrackerView {
+  snapshot: EvidenceSnapshot;
+  gate: EvidenceGateStatus;
+  history: EvidenceHistoryPoint[];
+  asOf: number;
+}
 
 /** The contribution plan + what the projections were based on. */
 export interface ContributionPlanView {
@@ -747,6 +767,7 @@ export const IPC = {
   META_LABEL_STUDY: 'kokincrypto:autotrade:meta-label',
   REALITY_CHECK: 'kokincrypto:autotrade:reality-check',
   CONTRIBUTION_PLAN: 'kokincrypto:portfolio:contribution-plan',
+  EVIDENCE_TRACKER: 'kokincrypto:autotrade:evidence',
   STRATEGY_CONFIG_GET: 'kokincrypto:autotrade:config-get',
   STRATEGY_CONFIG_SET: 'kokincrypto:autotrade:config-set',
   PLAYBACK_DATA: 'kokincrypto:playback:data',
@@ -864,6 +885,7 @@ export interface KokinCryptoAPI {
   getStrategyBacktest(rebalanceEveryDays?: number): Promise<StrategyBacktestView>;
   getRealityCheck(): Promise<RealityCheckView>;
   getContributionPlan(budgetUsd: number, cadence: ContributionCadence): Promise<ContributionPlanView>;
+  getEvidenceTracker(): Promise<EvidenceTrackerView>;
   /** Supervised meta-label study (triple-barrier + purged-CV logistic) over the base mix. */
   getMetaLabelStudy(): Promise<MetaLabelStudyView>;
   /** The signal strategy's tunable tilt config. */

@@ -357,6 +357,82 @@ export function latestDailyCloseTime(assetId: string, db: Db): number | null {
   return row?.t ?? null;
 }
 
+/** Shape stored per day in evidence_snapshots (mirrors core EvidenceSnapshot). */
+export interface EvidenceSnapshotRow {
+  dayMs: number;
+  leader: string;
+  dsr: number | null;
+  psr: number | null;
+  sigVerdict: string;
+  wfVerdict: string;
+  leaderSortino: number | null;
+  holdSortino: number | null;
+  passiveSortino: number | null;
+  sampleDays: number;
+}
+
+/** Upsert the day's evidence snapshot (one row per day, last write wins). */
+export function upsertEvidenceSnapshot(row: EvidenceSnapshotRow, db: Db): void {
+  db.prepare(
+    `INSERT INTO evidence_snapshots
+       (day_ms, leader, dsr, psr, sig_verdict, wf_verdict, leader_sortino, hold_sortino, passive_sortino, sample_days)
+     VALUES (@day_ms, @leader, @dsr, @psr, @sig_verdict, @wf_verdict, @leader_sortino, @hold_sortino, @passive_sortino, @sample_days)
+     ON CONFLICT(day_ms) DO UPDATE SET
+       leader = excluded.leader,
+       dsr = excluded.dsr,
+       psr = excluded.psr,
+       sig_verdict = excluded.sig_verdict,
+       wf_verdict = excluded.wf_verdict,
+       leader_sortino = excluded.leader_sortino,
+       hold_sortino = excluded.hold_sortino,
+       passive_sortino = excluded.passive_sortino,
+       sample_days = excluded.sample_days`,
+  ).run({
+    day_ms: row.dayMs,
+    leader: row.leader,
+    dsr: row.dsr,
+    psr: row.psr,
+    sig_verdict: row.sigVerdict,
+    wf_verdict: row.wfVerdict,
+    leader_sortino: row.leaderSortino,
+    hold_sortino: row.holdSortino,
+    passive_sortino: row.passiveSortino,
+    sample_days: row.sampleDays,
+  });
+}
+
+/** Evidence snapshots oldest-first; pass sinceMs to scope the trail. */
+export function listEvidenceSnapshots(db: Db, sinceMs?: number): EvidenceSnapshotRow[] {
+  const rows = (
+    sinceMs === undefined
+      ? db.prepare('SELECT * FROM evidence_snapshots ORDER BY day_ms ASC').all()
+      : db.prepare('SELECT * FROM evidence_snapshots WHERE day_ms >= ? ORDER BY day_ms ASC').all(sinceMs)
+  ) as {
+    day_ms: number;
+    leader: string;
+    dsr: number | null;
+    psr: number | null;
+    sig_verdict: string;
+    wf_verdict: string;
+    leader_sortino: number | null;
+    hold_sortino: number | null;
+    passive_sortino: number | null;
+    sample_days: number;
+  }[];
+  return rows.map((r) => ({
+    dayMs: r.day_ms,
+    leader: r.leader,
+    dsr: r.dsr,
+    psr: r.psr,
+    sigVerdict: r.sig_verdict,
+    wfVerdict: r.wf_verdict,
+    leaderSortino: r.leader_sortino,
+    holdSortino: r.hold_sortino,
+    passiveSortino: r.passive_sortino,
+    sampleDays: r.sample_days,
+  }));
+}
+
 /** Settings key for the rebalance band, stored alongside the targets table. */
 const REBALANCE_BAND_KEY = 'allocation.rebalance_band_pct';
 const DEFAULT_REBALANCE_BAND_PCT = 5;

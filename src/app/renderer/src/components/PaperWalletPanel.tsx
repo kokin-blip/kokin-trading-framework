@@ -16,6 +16,7 @@ import { InfoHint } from './InfoHint';
 import { PaperAutoCard } from './PaperAutoCard';
 import { RealityCheckCard } from './RealityCheckCard';
 import { StrategyBacktestCard } from './StrategyBacktestCard';
+import { EvidenceTrackerCard } from './EvidenceTrackerCard';
 import { MetaLabelCard } from './MetaLabelCard';
 
 function fmtUsd(n: number | null, dp = 2): string {
@@ -915,6 +916,7 @@ export function PaperWalletPanel() {
       <PaperAutoCard />
       <RealityCheckCard />
       <StrategyBacktestCard />
+      <EvidenceTrackerCard />
       <MetaLabelCard />
     </div>
   );

@@ -210,6 +210,10 @@ export const HELP: Record<string, HelpEntry> = {
     title: 'Calmar ratio',
     body: 'Annual return divided by the worst drawdown. Higher is better — how much growth you got for the pain of the deepest dip.',
   },
+  evidenceTracker: {
+    title: 'Evidence tracker \u00b7 path to live',
+    body: 'Live trading only earns consideration when the evidence holds: the leading strategy\u2019s edge must survive the deflated-Sharpe luck test (\u226595%), add value out-of-sample (walk-forward), beat both buy-and-hold and passive on Sortino, and do it over a meaningful sample (\u2265365 tradeable days). This card scores the latest backtest against that bar and records a daily trail so you can watch the DSR trend toward \u2014 or away from \u2014 95%. Meeting every check unlocks nothing by itself: live execution stays disabled and would be a separate, deliberate build.',
+  },
   contributionPlan: {
     title: 'Grow \u00b7 contribution planner',
     body: 'For a small account, regular contributions grow your portfolio far more than any strategy choice \u2014 IF fees don\u2019t eat them. This plans your contributions: amounts under the minimum useful trade get batched into fewer, bigger buys; each buy goes to whatever target you\u2019re most underweight, so new money rebalances you without selling (and without taxable events). The projections show the arithmetic of contributing alone, plus what it would have looked like at historical returns \u2014 illustrations, never promises. Nothing here places orders.',

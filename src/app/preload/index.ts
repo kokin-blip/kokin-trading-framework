@@ -111,6 +111,9 @@ const api: KokinCryptoAPI = {
       KokinCryptoAPI['getContributionPlan']
     >,
 
+  getEvidenceTracker: () =>
+    ipcRenderer.invoke(IPC.EVIDENCE_TRACKER) as ReturnType<KokinCryptoAPI['getEvidenceTracker']>,
+
   getMetaLabelStudy: () =>
     ipcRenderer.invoke(IPC.META_LABEL_STUDY) as ReturnType<KokinCryptoAPI['getMetaLabelStudy']>,
 

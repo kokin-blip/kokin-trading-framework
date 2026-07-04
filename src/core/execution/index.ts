@@ -147,3 +147,11 @@ export {
   reasonLabel,
   type AlgorithmAction,
 } from './action-notices';
+export {
+  evidenceFromBacktest,
+  evidenceGateChecklist,
+  EVIDENCE_MIN_SAMPLE_DAYS,
+  type EvidenceSnapshot,
+  type EvidenceGateItem,
+  type EvidenceGateStatus,
+} from './evidence';
