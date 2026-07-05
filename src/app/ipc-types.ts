@@ -160,6 +160,12 @@ export interface BotView {
   dryPowderUsd: number;
   /** The explicitly-granted budget, or null when never granted. */
   managedBudget: ManagedBudget | null;
+  /**
+   * Suggested grant: the paper profit the bot's most recent froth-trim (sell)
+   * had locked in vs its baseline; falls back to current paper profit. Null
+   * when there's no positive profit to point at.
+   */
+  recommendedBudgetUsd: number | null;
   /** Resolved policy targets (top slices), percent weights. */
   targets: { symbol: string; weightPct: number }[];
   /** Dry-run of the next action: intents after guardrails. Nothing is executed. */

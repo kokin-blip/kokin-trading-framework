@@ -221,6 +221,22 @@ export function BotPanel() {
             </div>
           ) : (
             <div style={{ marginTop: '0.6rem' }}>
+              {view.recommendedBudgetUsd !== null && (
+                <div style={{ marginBottom: '0.5rem', display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: '0.7rem', color: 'var(--accent)', fontWeight: 650 }}>
+                    ✦ Recommended: {usd(view.recommendedBudgetUsd)}
+                  </span>
+                  <span style={{ fontSize: '0.64rem', color: 'var(--text-dim)' }}>
+                    — the profit your bot's latest froth-trim locked in (paper). Granting only house money keeps principal untouched.
+                  </span>
+                  <button
+                    onClick={() => setBudgetInput(Math.max(1, Math.round(view.recommendedBudgetUsd!)))}
+                    style={{ background: 'var(--accent-soft)', color: 'var(--accent)', border: '1px solid var(--border-bright)', borderRadius: '0.4rem', padding: '0.15rem 0.5rem', fontSize: '0.64rem', fontWeight: 650, cursor: 'pointer', fontFamily: 'inherit' }}
+                  >
+                    Use
+                  </button>
+                </div>
+              )}
               <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
                 <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Let the bot manage</span>
                 <input

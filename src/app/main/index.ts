@@ -1654,6 +1654,25 @@ async function getBotView(): Promise<BotView> {
   let dryPowderUsd = 0;
   const managedBudget = readManagedBudget();
 
+  // Recommended grant = the paper profit the bot's latest froth-trim (sell)
+  // had locked in vs baseline; else current paper profit; else null.
+  const recommendedBudgetUsd = (() => {
+    const profitAt = (atMs: number): number | null => {
+      let best: (typeof activity.equity)[number] | null = null;
+      for (const pt of activity.equity) if (pt.at <= atMs && (!best || pt.at > best.at)) best = pt;
+      if (!best || best.baselineUsd === null || best.baselineUsd <= 0) return null;
+      const profit = best.totalUsd - best.baselineUsd;
+      return profit > 1 ? Math.round(profit * 100) / 100 : null;
+    };
+    const lastSell = [...activity.trades].filter((t) => t.side === 'sell').sort((a, b) => b.at - a.at)[0];
+    if (lastSell) {
+      const p = profitAt(lastSell.at);
+      if (p !== null) return p;
+    }
+    const last = activity.equity[activity.equity.length - 1];
+    return last ? profitAt(last.at) : null;
+  })();
+
   if (running) {
     const stored = listPaperPositions();
     let holdings: Holding[];
@@ -1680,6 +1699,7 @@ async function getBotView(): Promise<BotView> {
           exposure: null,
           dryPowderUsd,
           managedBudget,
+          recommendedBudgetUsd,
           targets: [],
           plan: null,
           lastRunAt: lastApplied?.at ?? null,
@@ -1726,6 +1746,7 @@ async function getBotView(): Promise<BotView> {
     exposure,
     dryPowderUsd,
     managedBudget,
+    recommendedBudgetUsd,
     targets,
     plan,
     lastRunAt: lastApplied?.at ?? null,
