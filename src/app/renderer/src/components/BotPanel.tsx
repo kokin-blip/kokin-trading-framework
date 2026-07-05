@@ -23,6 +23,7 @@ function countdown(ms: number): string {
   if (ms <= 0) return 'due now';
   const m = Math.floor(ms / 60_000);
   const s = Math.floor((ms % 60_000) / 1000);
+  if (m >= 60 * 24) return `${Math.floor(m / (60 * 24))}d ${Math.floor((m % (60 * 24)) / 60)}h`;
   if (m >= 60) return `${Math.floor(m / 60)}h ${m % 60}m`;
   return `${m}m ${String(s).padStart(2, '0')}s`;
 }
@@ -172,7 +173,7 @@ export function BotPanel() {
           {view && (
             <span style={{ marginLeft: 'auto', fontSize: '0.7rem', color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>
               {view.nextRunAt !== null
-                ? `next run ${countdown(view.nextRunAt - nowMs)}`
+                ? `next trade window ${countdown(view.nextRunAt - nowMs)}`
                 : 'no runs scheduled — arm Auto · Paper (top bar) and enable paper notices'}
             </span>
           )}
@@ -302,7 +303,9 @@ export function BotPanel() {
       {/* Decision pipeline */}
       {view && (
         <div className="glass-card" style={{ padding: '1.1rem 1.25rem' }}>
-          <span className="eyebrow">Decision loop · every {Math.round(view.cooldownMs / 60_000)} min when armed</span>
+          <span className="eyebrow">
+            Decision loop · trades every {Math.round(view.cooldownMs / 86_400_000)} days (the tested cadence) · monitors every few minutes
+          </span>
           <div style={{ display: 'flex', gap: '0.55rem', flexWrap: 'wrap', marginTop: '0.7rem', alignItems: 'stretch' }}>
             <Stage n={1} title="Read market" active={running !== null}>
               {view.planSource

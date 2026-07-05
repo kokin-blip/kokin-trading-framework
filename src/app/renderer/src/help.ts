@@ -220,7 +220,7 @@ export const HELP: Record<string, HelpEntry> = {
   },
   botTab: {
     title: 'Bot',
-    body: 'A live window into the paper automation: which strategy it\u2019s running (and why, when \u2726 Auto picked it), a dry-run of its next decision \u2014 read the market, size targets, pass guardrails, act \u2014 the countdown to its next cycle, and everything it has done. It only ever moves paper money; live trading does not exist in this build. If the pipeline shows \u201cwould hold,\u201d the book is already on target \u2014 doing nothing is a decision too.',
+    body: 'A live window into the paper automation: which strategy it\u2019s running (and why, when \u2726 Auto picked it), a dry-run of its next decision \u2014 read the market, size targets, pass guardrails, act \u2014 the countdown to its next cycle, and everything it has done. It trades only at the 14-day cadence every backtest and evidence claim was built on (monitoring runs continuously) \u2014 so its forward track record actually counts toward the evidence gate. It only ever moves paper money; live trading does not exist in this build. If the pipeline shows \u201cwould hold,\u201d the book is already on target \u2014 doing nothing is a decision too.',
   },
   saleTaxPreview: {
     title: 'Sale tax preview',

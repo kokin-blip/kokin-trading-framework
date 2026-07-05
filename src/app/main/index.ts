@@ -1703,8 +1703,8 @@ async function getBotView(): Promise<BotView> {
           targets: [],
           plan: null,
           lastRunAt: lastApplied?.at ?? null,
-          nextRunAt: armed && monitor.enabled ? (lastApplied ? lastApplied.at + PAPER_AUTO_APPLY_COOLDOWN_MS : now) : null,
-          cooldownMs: PAPER_AUTO_APPLY_COOLDOWN_MS,
+          nextRunAt: armed && monitor.enabled ? (lastApplied ? lastApplied.at + TACTICAL_CADENCE_MS : now) : null,
+          cooldownMs: TACTICAL_CADENCE_MS,
           events: [...activity.events].sort((a, b) => b.at - a.at).slice(0, 12),
           equity: activity.equity.slice(-180),
           asOf: now,
@@ -1736,7 +1736,7 @@ async function getBotView(): Promise<BotView> {
   }
 
   const nextRunAt =
-    armed && monitor.enabled ? (lastApplied ? lastApplied.at + PAPER_AUTO_APPLY_COOLDOWN_MS : now) : null;
+    armed && monitor.enabled ? (lastApplied ? lastApplied.at + TACTICAL_CADENCE_MS : now) : null;
 
   return {
     state,
@@ -1751,7 +1751,7 @@ async function getBotView(): Promise<BotView> {
     plan,
     lastRunAt: lastApplied?.at ?? null,
     nextRunAt,
-    cooldownMs: PAPER_AUTO_APPLY_COOLDOWN_MS,
+    cooldownMs: TACTICAL_CADENCE_MS,
     events: [...activity.events].sort((a, b) => b.at - a.at).slice(0, 12),
     equity: activity.equity.slice(-180),
     asOf: now,
@@ -2022,7 +2022,11 @@ const PAPER_ACTIVITY_KEY = 'paper_activity';
 const PAPER_AUTO_LAST_APPLIED_KEY = 'paper_auto_last_applied';
 const PAPER_ACTIVITY_CAP = 100;
 const PAPER_EQUITY_CAP = 500;
-const PAPER_AUTO_APPLY_COOLDOWN_MS = 60 * 60_000;
+// The paper bot TRADES only at the tested cadence — every backtest, sweep,
+// holdout, and evidence claim is for this rebalance interval, and forward paper
+// evidence only counts if the bot replicates it. Monitoring (equity snapshots,
+// alerts) still runs every tick.
+const TACTICAL_CADENCE_MS = DEFAULT_SCOREBOARD_CADENCE_DAYS * 86_400_000;
 
 interface StoredPaperPosition {
   asset: AssetRef;
@@ -2407,7 +2411,7 @@ function readPaperAutoApplied(): StoredPaperAutoApplied | null {
 
 function paperAutoApplyDue(now: number): boolean {
   const last = readPaperAutoApplied();
-  return !last || now - last.at >= PAPER_AUTO_APPLY_COOLDOWN_MS;
+  return !last || now - last.at >= TACTICAL_CADENCE_MS;
 }
 
 function paperResultSignature(strategy: AutoStrategy, result: PaperResult): string {
@@ -3550,6 +3554,8 @@ const ALERT_COOLDOWN_MS: Record<AlertKind, number> = {
   price_target: 60 * 60_000,
   // Policy items are deduped by URL (seen-set); cooldown is only a safety net.
   policy_event: 60 * 60_000,
+  // Evidence moves are compared once per recorded day; cooldown is a safety net.
+  evidence_change: 12 * 60 * 60_000,
   paper_trade: 60 * 60_000,
   paper_profit: 6 * 60 * 60_000,
   algo_alpha: 12 * 60 * 60_000,
@@ -3800,6 +3806,90 @@ async function recordPaperActivityFromFresh(batch: PaperAlertBatch, fresh: Alert
 }
 
 /** Gather current state, evaluate the rules, fire fresh alerts, persist. */
+/**
+ * Keep the DSR evidence trail unbroken even when the scoreboard is never
+ * opened: once per day, run the default-cadence backtest (it upserts today's
+ * snapshot). Fire-and-forget with an in-flight guard so the 3-min alert tick
+ * never blocks; the SQLite closes cache makes this a cheap delta fetch.
+ */
+let evidenceSnapshotInFlight = false;
+function ensureDailyEvidenceSnapshot(now: number): void {
+  if (!db || !marketHttp || evidenceSnapshotInFlight) return;
+  const rows = listEvidenceSnapshots(db, now - 3 * 86_400_000);
+  const latest = rows[rows.length - 1];
+  if (latest && latest.dayMs >= dayKey(now)) return;
+  evidenceSnapshotInFlight = true;
+  void getStrategyBacktest(DEFAULT_SCOREBOARD_CADENCE_DAYS)
+    .catch(() => null)
+    .finally(() => {
+      evidenceSnapshotInFlight = false;
+    });
+}
+
+const EVIDENCE_ALERTED_DAY_KEY = 'evidence_alerted_day';
+
+/**
+ * Alert when the LIVE-gate evidence moves: a checklist item flips (met ↔ unmet)
+ * or DSR crosses the 90%/95% marks vs the previous recorded day. Compared once
+ * per recorded day (app_settings guard), then rides the normal alert pipeline.
+ */
+function evidenceAlertCandidates(now: number): Alert[] {
+  if (!db) return [];
+  const rows = listEvidenceSnapshots(db, now - 30 * 86_400_000);
+  if (rows.length < 2) return [];
+  const cur = rows[rows.length - 1]!;
+  const prev = rows[rows.length - 2]!;
+  const alertedDay = Number(getSetting(EVIDENCE_ALERTED_DAY_KEY, db)) || 0;
+  if (cur.dayMs <= alertedDay) return [];
+  setSetting(EVIDENCE_ALERTED_DAY_KEY, String(cur.dayMs), db);
+
+  const out: Alert[] = [];
+  const toSnap = (r: (typeof rows)[number]) => ({
+    dayMs: r.dayMs,
+    leader: r.leader,
+    dsr: r.dsr,
+    psr: r.psr,
+    sigVerdict: r.sigVerdict as 'significant' | 'inconclusive' | 'no_edge' | 'insufficient_data',
+    wfVerdict: r.wfVerdict as 'adds_value' | 'matches_passive' | 'lags_passive' | 'insufficient_data',
+    leaderSortino: r.leaderSortino,
+    holdSortino: r.holdSortino,
+    passiveSortino: r.passiveSortino,
+    sampleDays: r.sampleDays,
+  });
+  const curGate = evidenceGateChecklist(toSnap(cur));
+  const prevGate = evidenceGateChecklist(toSnap(prev));
+  for (const item of curGate.items) {
+    const before = prevGate.items.find((i) => i.id === item.id);
+    if (before && before.met !== item.met) {
+      out.push({
+        key: `evidence:check:${item.id}:${cur.dayMs}`,
+        kind: 'evidence_change',
+        severity: 'info',
+        title: item.met ? `Evidence check now MET: ${item.label}` : `Evidence check slipped: ${item.label}`,
+        body: `${item.detail} ${curGate.items.filter((i) => i.met).length}/${curGate.items.length} checks met toward the live gate. Paper evidence only — nothing changes automatically.`,
+        at: now,
+      });
+    }
+  }
+  for (const mark of [0.9, 0.95]) {
+    const was = prev.dsr ?? 0;
+    const is = cur.dsr ?? 0;
+    if (was < mark && is >= mark) {
+      out.push({
+        key: `evidence:dsr:${mark}:${cur.dayMs}`,
+        kind: 'evidence_change',
+        severity: 'info',
+        title: `DSR crossed ${Math.round(mark * 100)}% (now ${Math.round(is * 100)}%)`,
+        body: mark === 0.95
+          ? 'The leading strategy cleared the deflated-Sharpe bar — the statistical check of the live gate. Evidence, not a switch: live stays disabled.'
+          : 'The leading strategy is closing in on the 95% deflated-Sharpe bar.',
+        at: now,
+      });
+    }
+  }
+  return out;
+}
+
 async function alertsTick(): Promise<void> {
   if (!db) return;
   try {
@@ -3843,6 +3933,8 @@ async function alertsTick(): Promise<void> {
     const paperBatch = await paperAlertCandidates(config, now);
     candidates.push(...paperBatch.alerts);
     candidates.push(...(await policyAlertCandidates(now)));
+    ensureDailyEvidenceSnapshot(now);
+    candidates.push(...evidenceAlertCandidates(now));
     setSetting(ALERTS_ACTIONS_KEY, JSON.stringify(actions), db);
 
     const { fresh, fired } = applyCooldown(

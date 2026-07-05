@@ -18,7 +18,8 @@ export type AlertKind =
   | 'paper_trade'
   | 'paper_profit'
   | 'algo_alpha'
-  | 'policy_event';
+  | 'policy_event'
+  | 'evidence_change';
 
 /** How loud an alert is. `warn` = needs attention; `info` = FYI. */
 export type AlertSeverity = 'info' | 'warn';

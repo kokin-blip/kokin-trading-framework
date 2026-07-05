@@ -57,7 +57,15 @@ try {
     console.log(r.result.value);
   } else if (cmd === 'eval') {
     await call('Runtime.enable');
-    const r = await call('Runtime.evaluate', { expression: arg, returnByValue: true, awaitPromise: true });
+    let r;
+    try {
+      r = await call('Runtime.evaluate', { expression: arg, returnByValue: true, awaitPromise: true });
+    } catch (err) {
+      // Renderer reloads mid-eval GC the pending promise; retry once.
+      if (!String(err).includes('Promise was collected')) throw err;
+      await new Promise((res) => setTimeout(res, 1500));
+      r = await call('Runtime.evaluate', { expression: arg, returnByValue: true, awaitPromise: true });
+    }
     console.log(JSON.stringify(r.result.value, null, 2));
   } else if (cmd === 'click') {
     await call('Runtime.enable');
