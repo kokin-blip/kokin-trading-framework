@@ -2971,6 +2971,55 @@ async function synthSpeech(input: SynthSpeechInput) {
  * if already warm — so a question never blocks on a cold long-term fetch. Returns
  * '' when nothing is available (Iznob then says he has no live read).
  */
+/**
+ * Compact readout of the paper bot's live state for Iznob — Kokibot "talking"
+ * to the advisor. STRICTLY explanatory: the prompt forbids Iznob from claiming
+ * any control, and nothing the LLM says flows back into strategy decisions
+ * (LLM-as-explainer, never LLM-as-authority — the research reports' line).
+ * Cheap by design: built from cached picks + one bot-view read, only when the
+ * user actually asks Iznob something.
+ */
+async function buildBotContext(): Promise<string> {
+  try {
+    const bot = await getBotView();
+    const lines: string[] = ['KOKIBOT (the paper trading bot) LIVE STATE:'];
+    lines.push(
+      `- status: ${bot.state.killed ? 'HALTED by kill switch' : bot.armed ? 'armed (paper mode)' : 'tracking only (not armed)'}${bot.monitorEnabled ? ', activity monitor on' : ''}`,
+    );
+    const running = bot.state.resolvedStrategy ?? 'none';
+    lines.push(
+      `- strategy: ${bot.state.strategy === 'auto' ? `Auto mode, currently running ${running}` : running}${bot.state.pickReason ? ` — pick reason: ${bot.state.pickReason}` : ''}`,
+    );
+    if (bot.exposure) {
+      lines.push(
+        `- sizing: ${bot.exposure.investedPct.toFixed(0)}% invested / ${bot.exposure.cashPct.toFixed(0)}% cash; targets ${bot.targets.map((t) => `${t.symbol} ${t.weightPct.toFixed(0)}%`).join(', ')}`,
+      );
+    } else if (bot.planSource) {
+      lines.push('- sizing: no allocation targets saved yet, so the bot has nothing to manage.');
+    }
+    if (bot.plan) {
+      lines.push(
+        bot.plan.wouldTrade
+          ? `- next action (dry-run): ${bot.plan.legs.map((l) => `${l.side} $${Math.round(l.amountUsd)} ${l.symbol}`).join(', ')} (~$${bot.plan.estCostUsd.toFixed(2)} est. cost)`
+          : `- next action (dry-run): hold — book on target${bot.plan.skipped.length > 0 ? `; guardrails blocked ${bot.plan.skipped.length} trade(s): ${bot.plan.warnings[0] ?? bot.plan.skipped[0]?.reason ?? ''}` : ''}`,
+      );
+    }
+    if (lastBacktestMeta) {
+      lines.push(
+        `- evidence: scoreboard verdict "${lastBacktestMeta.verdict}" over ${lastBacktestMeta.days} tradeable days (LIVE trading stays hard-disabled until the evidence gate is fully met).`,
+      );
+    }
+    const recent = bot.events.slice(0, 3).map((e) => `${e.title}`).join(' | ');
+    if (recent) lines.push(`- recent activity: ${recent}`);
+    lines.push(
+      'Rules for you: you can EXPLAIN the bot and its reasoning in plain words, but you do not control it and must never claim to have changed, traded, or configured anything. Trading decisions come only from the tested strategy engine; everything is paper money.',
+    );
+    return lines.join('\n');
+  } catch {
+    return '';
+  }
+}
+
 async function buildMarketContext(): Promise<string> {
   const lines: string[] = [];
 
@@ -3024,6 +3073,7 @@ async function askAdvisor(input: AdvisorAskInput): Promise<string | null> {
     .slice(-10);
   const name = typeof input.userName === 'string' ? input.userName.trim().slice(0, 40) : '';
   const market = await buildMarketContext().catch(() => '');
+  const botContext = await buildBotContext();
   const recentText = [question, ...prior.slice(-3).map((t) => t.text)].join('\n');
   const canMirrorProfanity = currentSettings().iznobSwearing && containsProfanity(recentText);
   const tone = canMirrorProfanity
@@ -3041,6 +3091,7 @@ async function askAdvisor(input: AdvisorAskInput): Promise<string | null> {
     depth,
     language,
     market,
+    botContext,
   ]
     .filter(Boolean)
     .join('\n\n');
