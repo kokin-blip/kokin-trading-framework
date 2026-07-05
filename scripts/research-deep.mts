@@ -852,11 +852,208 @@ async function volumeStudy(): Promise<void> {
   }
 }
 
+/**
+ * PRE-REGISTERED profit-protect study (Erick's idea, plan hashed-quill):
+ * when strategy equity is ≥2% above its baseline AND has retraced ≥1% from its
+ * high-water mark, harvest the profit above baseline into a BANKED CASH sleeve
+ * that leaves the strategy book for good (baseline then resets). Metrics are on
+ * TOTAL equity (book + bank). Decision rule fixed before running: adopt only if
+ * it beats frozen trendvol on mean Sortino across the modern rolling windows
+ * AND the 2016–21 holdout, without >10% relative return sacrifice. A 4%-APR
+ * banked-yield line is reported from the same run (not a second search).
+ */
+async function profitProtectStudy(): Promise<void> {
+  const DEEP = 4300;
+  const MIN_GAIN = 0.02;
+  const RETRACE = 0.01;
+  console.log(`\n=== Profit-protect study (pre-registered; +${MIN_GAIN * 100}% gain, ${RETRACE * 100}% retrace, bank-and-reset) ===`);
+  const coins: CoinMeta[] = [
+    { id: 'bitcoin', symbol: 'BTC', name: 'Bitcoin', kind: 'major' },
+    { id: 'ethereum', symbol: 'ETH', name: 'Ethereum', kind: 'major' },
+    { id: 'solana', symbol: 'SOL', name: 'Solana', kind: 'major' },
+    { id: 'chainlink', symbol: 'LINK', name: 'Chainlink', kind: 'major' },
+    { id: 'litecoin', symbol: 'LTC', name: 'Litecoin', kind: 'major' },
+  ];
+  const closesById: Record<string, number[]> = {};
+  for (const coin of coins) {
+    const hist = await fetchCoinbaseDailyHistory(http, coin, { maxDays: DEEP });
+    if (hist.length > 0) closesById[coin.symbol] = hist.map((h) => h.close);
+    console.log(`  ${coin.symbol}: ${hist.length}d`);
+    await sleep(350);
+  }
+  const warmup = DEFAULT_LONG_TERM_PARAMS.trendPeriod;
+  const CADENCE = 14;
+  const BANK_APR_DAILY = Math.pow(1.04, 1 / 365);
+
+  interface Track { totalReturnPct: number; maxDrawdownPct: number; sortino: number | null; harvests?: number; bankedPct?: number; totalReturnPct4?: number }
+  const metricsOf = (eq: number[]): Track => {
+    if (eq.length < 2 || eq[0]! <= 0) return { totalReturnPct: 0, maxDrawdownPct: 0, sortino: null };
+    const rets: number[] = [];
+    let peak = eq[0]!;
+    let dd = 0;
+    for (let i = 1; i < eq.length; i++) {
+      rets.push(eq[i]! / eq[i - 1]! - 1);
+      peak = Math.max(peak, eq[i]!);
+      dd = Math.min(dd, (eq[i]! - peak) / peak);
+    }
+    const n = eq.length - 1;
+    const ann = Math.pow(eq[eq.length - 1]! / eq[0]!, 365 / n) - 1;
+    const downside = rets.filter((r) => r < 0);
+    const ddv = downside.length ? Math.sqrt(downside.reduce((s, r) => s + r * r, 0) / downside.length) * Math.sqrt(365) : 0;
+    return { totalReturnPct: (eq[eq.length - 1]! / eq[0]! - 1) * 100, maxDrawdownPct: dd * 100, sortino: ddv > 0 ? ann / ddv : null };
+  };
+
+  /** Trendvol replay with an optional profit-protect overlay (bank-and-reset). */
+  const replay = (closes: Record<string, number[]>, protect: boolean): Track => {
+    const syms = Object.keys(closes);
+    const L = Math.min(...syms.map((x) => closes[x]!.length));
+    const al: Record<string, number[]> = {};
+    for (const x of syms) al[x] = closes[x]!.slice(-L);
+    const w0 = 1 / syms.length;
+    const baseList = syms.map((x) => ({ assetId: x, weight: w0 }));
+    const mixIndex: number[] = [];
+    for (let j = 0; j < L; j++) {
+      let v = 0;
+      for (const x of syms) {
+        const p0 = al[x]![0]!;
+        if (p0 > 0) v += w0 * (al[x]![j]! / p0);
+      }
+      mixIndex.push(v);
+    }
+    const prices = (j: number) => new Map(syms.map((x) => [x, al[x]![j]!]));
+    let cash = 10_000;
+    let units = new Map<string, number>();
+    let banked = 0;
+    let banked4 = 0;
+    let harvests = 0;
+    const bookValue = (j: number) => {
+      let v = cash;
+      for (const [x, u] of units) v += u * (al[x]![j]! ?? 0);
+      return v;
+    };
+    const rebalance = (j: number, weights: Map<string, number>) => {
+      const v = bookValue(j);
+      if (v <= 0) return;
+      let turnover = 0;
+      for (const [x, price] of prices(j)) {
+        turnover += Math.abs((weights.get(x) ?? 0) * v - (units.get(x) ?? 0) * price);
+      }
+      const invested = [...weights.values()].reduce((s, w) => s + w, 0);
+      turnover += Math.abs((1 - invested) * v - cash);
+      const cost = estimateTurnoverCostUsd(turnover, DEFAULT_TRADE_COST_CONFIG);
+      const va = Math.max(0, v - cost);
+      const nu = new Map<string, number>();
+      for (const [x, price] of prices(j)) if (price > 0 && (weights.get(x) ?? 0) > 0) nu.set(x, ((weights.get(x) ?? 0) * va) / price);
+      units = nu;
+      cash = Math.max(0, (1 - invested) * va);
+    };
+    let baseline = 0;
+    let hwm = 0;
+    const eq: number[] = [];
+    for (let j = warmup; j < L; j++) {
+      const t = j - warmup;
+      if (t > 0) banked4 *= BANK_APR_DAILY;
+      if (t === 0 || (t > 0 && t % CADENCE === 0)) {
+        const toDate: Record<string, number[]> = {};
+        for (const x of syms) toDate[x] = al[x]!.slice(0, j + 1);
+        const mom = momentumTargets(baseList, toDate, DEFAULT_MOMENTUM_CONFIG);
+        const momW = mom.stats.length > 0 ? new Map(mom.targets.map((x) => [x.assetId, x.weight])) : new Map(baseList.map((x) => [x.assetId, x.weight]));
+        const vt = volTargetTargets(baseList, mixIndex.slice(0, j + 1));
+        const weights = new Map<string, number>();
+        for (const [x, w] of momW) weights.set(x, w * vt.exposure);
+        rebalance(j, t === 0 ? new Map(baseList.map((x) => [x.assetId, x.weight])) : weights);
+        if (t === 0) {
+          baseline = bookValue(j);
+          hwm = baseline;
+        }
+      }
+      let book = bookValue(j);
+      if (protect) {
+        hwm = Math.max(hwm, book);
+        if (book >= baseline * (1 + MIN_GAIN) && book <= hwm * (1 - RETRACE)) {
+          const profit = book - baseline;
+          // Proportional sell of `profit` worth of the invested book.
+          const investedVal = book - cash;
+          if (investedVal > 0 && profit > 0) {
+            const sellFrac = Math.min(1, profit / investedVal);
+            for (const [x, u] of units) units.set(x, u * (1 - sellFrac));
+            const cost = estimateTurnoverCostUsd(profit, DEFAULT_TRADE_COST_CONFIG);
+            banked += profit - cost;
+            banked4 += profit - cost;
+            harvests += 1;
+            book = bookValue(j);
+            baseline = book;
+            hwm = book;
+          }
+        }
+      }
+      eq.push(book + banked);
+    }
+    const m = metricsOf(eq);
+    const last = eq[eq.length - 1]!;
+    return {
+      ...m,
+      harvests,
+      bankedPct: last > 0 ? (banked / last) * 100 : 0,
+      totalReturnPct4: ((eq[eq.length - 1]! - banked + banked4) / eq[0]! - 1) * 100,
+    };
+  };
+
+  const fmtT = (t: Track) =>
+    `ret ${fmt(t.totalReturnPct, 1)}%  DD ${fmt(t.maxDrawdownPct, 1)}%  Sortino ${fmt(t.sortino)}` +
+    (t.harvests !== undefined ? `  harvests ${String(t.harvests).padStart(3)}  banked ${fmt(t.bankedPct ?? 0, 0)}%  ret@4%bank ${fmt(t.totalReturnPct4 ?? t.totalReturnPct, 1)}%` : '');
+
+  // Sanity: protect OFF must reproduce core trendvol.
+  const syms = Object.keys(closesById);
+  const core = backtestStrategies(closesById, syms.map((x) => ({ assetId: x, weight: 1 / syms.length })), {
+    warmup, rebalanceEveryDays: CADENCE, tradeCosts: DEFAULT_TRADE_COST_CONFIG, evalSignal,
+  });
+  console.log(`\n  sanity — core trendvol:      ret ${fmt(core.trendvol.metrics.totalReturnPct, 1)}%  DD ${fmt(core.trendvol.metrics.maxDrawdownPct, 1)}%  Sortino ${fmt(core.trendvol.metrics.sortino)}`);
+  console.log(`  sanity — replay (protect off): ${fmtT(replay(closesById, false))}  ← must match core`);
+
+  // Modern rolling windows.
+  const L = Math.min(...syms.map((x) => closesById[x]!.length));
+  const alC: Record<string, number[]> = {};
+  for (const x of syms) alC[x] = closesById[x]!.slice(-L);
+  const windowDays = 730 + warmup;
+  const starts: number[] = [];
+  for (let st = 0; st + windowDays <= L; st += 182) starts.push(st);
+  const mean = (xs: number[]) => xs.reduce((a, x) => a + x, 0) / Math.max(1, xs.length);
+  for (const protect of [false, true]) {
+    const so: number[] = []; const re: number[] = []; const dd: number[] = []; let hv = 0;
+    for (const st of starts) {
+      const c: Record<string, number[]> = {};
+      for (const x of syms) c[x] = alC[x]!.slice(st, st + windowDays);
+      const m = replay(c, protect);
+      so.push(m.sortino ?? 0); re.push(m.totalReturnPct); dd.push(m.maxDrawdownPct); hv += m.harvests ?? 0;
+    }
+    console.log(`  modern rolling (${starts.length}w) protect=${protect ? 'ON ' : 'off'}: mSortino ${fmt(mean(so))}  mRet ${fmt(mean(re), 1)}%  worstDD ${fmt(Math.min(...dd), 1)}%${protect ? `  harvests ${hv}` : ''}`);
+  }
+  console.log(`  full window        protect=off: ${fmtT(replay(closesById, false))}`);
+  console.log(`  full window        protect=ON : ${fmtT(replay(closesById, true))}`);
+
+  // Holdout 2016 → mid-2021.
+  const hSyms = ['BTC', 'ETH', 'LTC'];
+  const hl = Math.min(...hSyms.map((x) => closesById[x]!.length));
+  const cut = hl - 1844;
+  if (cut > warmup + 200) {
+    for (const protect of [false, true]) {
+      const c: Record<string, number[]> = {};
+      for (const x of hSyms) c[x] = closesById[x]!.slice(-hl).slice(0, cut);
+      console.log(`  holdout 2016–21    protect=${protect ? 'ON ' : 'off'}: ${fmtT(replay(c, protect))}`);
+    }
+  }
+}
+
 const ONLY_ROTATION = process.argv.includes('--only-rotation');
 const WITH_ROTATION = ONLY_ROTATION || process.argv.includes('--rotation');
 const ONLY_SWEEP2 = process.argv.includes('--only-sweep2');
 
 async function run(): Promise<void> {
+  if (process.argv.includes('--only-profitprotect')) {
+    await profitProtectStudy();
+    return;
+  }
   if (process.argv.includes('--only-volume')) {
     await volumeStudy();
     return;
