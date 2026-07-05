@@ -212,6 +212,7 @@ describe('applyCooldown', () => {
     regime_change: 1000,
     big_move: 1000,
     price_target: 1000,
+    policy_event: 1000,
     paper_trade: 1000,
     paper_profit: 1000,
     algo_alpha: 1000,

@@ -70,7 +70,7 @@ import type {
   EvidenceGateItem,
   EvidenceGateStatus,
 } from '../core/execution';
-import type { WalletChain, TrackedWallet, WatchEntry, WatchEntryInput, WatchCategory } from '../core/market';
+import type { WalletChain, TrackedWallet, WatchEntry, WatchEntryInput, WatchCategory, NewsItem, PolicyItem } from '../core/market';
 import type { AdvisorTurn, TtsAudio } from '../core/advisor';
 import type { SocialSignal, SocialJudgment, SocialConsensus, ConsensusVerdict } from '../core/social';
 import type { Alert, AlertKind, AlertSeverity, AlertRulesConfig, PriceTarget } from '../core/alerts';
@@ -118,6 +118,14 @@ export type { RealityNotice, RealityNoticeKind, RealityNoticeSeverity };
 export type { ContributionCadence, ContributionPlan, ContributionProjection, PlannedBuy };
 export type { EvidenceSnapshot, EvidenceGateItem, EvidenceGateStatus };
 export type { SaleTaxComparison, SaleTaxPreview, TaxRateAssumption };
+export type { NewsItem, PolicyItem };
+
+/** Free news + official policy readout (never a trading signal). */
+export interface NewsView {
+  headlines: NewsItem[];
+  policy: PolicyItem[];
+  asOf: number;
+}
 
 /** One planned (dry-run) bot trade leg. */
 export interface BotPlanLeg {
@@ -826,6 +834,7 @@ export const IPC = {
   EVIDENCE_TRACKER: 'kokincrypto:autotrade:evidence',
   TAX_PREVIEW: 'kokincrypto:tax:preview',
   BOT_VIEW: 'kokincrypto:autotrade:bot-view',
+  NEWS_VIEW: 'kokincrypto:news:view',
   STRATEGY_CONFIG_GET: 'kokincrypto:autotrade:config-get',
   STRATEGY_CONFIG_SET: 'kokincrypto:autotrade:config-set',
   PLAYBACK_DATA: 'kokincrypto:playback:data',
@@ -946,6 +955,7 @@ export interface KokinCryptoAPI {
   getEvidenceTracker(): Promise<EvidenceTrackerView>;
   getSaleTaxPreview(assetId: string, quantity: number, proceedsUsd: number): Promise<SaleTaxPreviewView>;
   getBotView(): Promise<BotView>;
+  getNewsView(): Promise<NewsView>;
   /** Supervised meta-label study (triple-barrier + purged-CV logistic) over the base mix. */
   getMetaLabelStudy(): Promise<MetaLabelStudyView>;
   /** The signal strategy's tunable tilt config. */

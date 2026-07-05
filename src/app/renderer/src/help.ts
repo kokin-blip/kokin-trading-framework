@@ -210,6 +210,10 @@ export const HELP: Record<string, HelpEntry> = {
     title: 'Calmar ratio',
     body: 'Annual return divided by the worst drawdown. Higher is better — how much growth you got for the pain of the deepest dip.',
   },
+  newsWidget: {
+    title: 'News & policy',
+    body: 'Free market headlines (CoinDesk, Cointelegraph, Decrypt) plus OFFICIAL policy items \u2014 the Federal Register\u2019s crypto-relevant rulemaking and SEC press releases \u2014 so a law passing shows up here and as a native alert. Strictly awareness: news can\u2019t be backtested (no clean historical archive aligned to prices), so it can never pass the evidence gate and is never wired into the strategy. Headlines usually LAG price; expect them to explain moves, not predict them.',
+  },
   botTab: {
     title: 'Bot',
     body: 'A live window into the paper automation: which strategy it\u2019s running (and why, when \u2726 Auto picked it), a dry-run of its next decision \u2014 read the market, size targets, pass guardrails, act \u2014 the countdown to its next cycle, and everything it has done. It only ever moves paper money; live trading does not exist in this build. If the pipeline shows \u201cwould hold,\u201d the book is already on target \u2014 doing nothing is a decision too.',

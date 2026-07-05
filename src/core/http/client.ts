@@ -41,6 +41,11 @@ export interface HttpClient {
    * Optional — not every client needs it; the standard clients always provide it.
    */
   postJson?<T>(url: string, body: unknown): Promise<HttpResult<T>>;
+  /**
+   * GET a raw text body (e.g. RSS/XML feeds); same retry/degrade-safe behavior.
+   * Optional — the standard clients always provide it.
+   */
+  getText?(url: string): Promise<HttpResult<string>>;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -73,7 +78,7 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     fetch: fetchImpl = fetch,
   } = options;
 
-  async function request<T>(url: string, init?: RequestInit): Promise<HttpResult<T>> {
+  async function request<T>(url: string, init?: RequestInit, asText = false): Promise<HttpResult<T>> {
     let retried = 0;
 
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
@@ -125,7 +130,7 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
 
         let data: T;
         try {
-          data = (await response.json()) as T;
+          data = (asText ? await response.text() : await response.json()) as T;
         } catch {
           return { ok: false, status: response.status, reason: 'parse', retried };
         }
@@ -145,5 +150,6 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       }),
+    getText: (url: string) => request<string>(url, undefined, true),
   };
 }

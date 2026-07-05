@@ -106,6 +106,8 @@ import {
   fetchCoinbaseSpot,
   fetchCoinbaseDailyCloses,
   fetchCoinbaseDailyHistory,
+  fetchNewsHeadlines,
+  fetchPolicyItems,
   fetchCoinbaseCandles,
   fetchCoinGeckoOhlc,
   fetchMarkets,
@@ -191,6 +193,7 @@ import {
   type EvidenceTrackerView,
   type SaleTaxPreviewView,
   type BotView,
+  type NewsView,
   type PlaybackData,
   type PaperResult,
   type PaperWalletView,
@@ -1678,6 +1681,55 @@ async function getBotView(): Promise<BotView> {
   };
 }
 
+// ---------------------------------------------------------------------------
+// News + policy readout (free RSS + Federal Register/SEC; NEVER a signal)
+// ---------------------------------------------------------------------------
+
+let newsCache: { view: NewsView; at: number } | null = null;
+const NEWS_TTL_MS = 15 * 60_000;
+const POLICY_SEEN_KEY = 'policy_seen_urls';
+
+async function getNewsView(): Promise<NewsView> {
+  if (newsCache && Date.now() - newsCache.at < NEWS_TTL_MS) return newsCache.view;
+  const now = Date.now();
+  const http = marketHttp;
+  if (!http) return newsCache?.view ?? { headlines: [], policy: [], asOf: now };
+  const [headlines, policy] = await Promise.all([
+    fetchNewsHeadlines(http, 12).catch(() => []),
+    fetchPolicyItems(http, 10).catch(() => []),
+  ]);
+  const view: NewsView = { headlines, policy, asOf: now };
+  if (headlines.length > 0 || policy.length > 0) newsCache = { view, at: now };
+  return view;
+}
+
+/**
+ * Policy alerts: fire a native notification the first time an official
+ * crypto-relevant document (Federal Register / SEC) shows up. Keyword-matched,
+ * no LLM, cooldown = the seen-URL set. Awareness only — no trading behavior.
+ */
+async function policyAlertCandidates(now: number): Promise<Alert[]> {
+  if (!db) return [];
+  const view = await getNewsView().catch(() => null);
+  if (!view || view.policy.length === 0) return [];
+  const seen = new Set(readJsonSetting<string[]>(POLICY_SEEN_KEY, []));
+  const firstRun = seen.size === 0; // don't blast history on the very first tick
+  const fresh = view.policy.filter((p) => !seen.has(p.url));
+  if (fresh.length > 0) {
+    const next = [...seen, ...fresh.map((p) => p.url)].slice(-200);
+    setSetting(POLICY_SEEN_KEY, JSON.stringify(next), db);
+  }
+  if (firstRun) return [];
+  return fresh.slice(0, 3).map((p) => ({
+    key: `policy:${p.url}`,
+    kind: 'policy_event' as const,
+    severity: 'info' as const,
+    title: `${p.source}: crypto policy item`,
+    body: `${p.title} (matched: ${p.matched.join(', ')}). Awareness only — the strategy does not trade on news.`,
+    at: now,
+  }));
+}
+
 /**
  * Honest situation-aware disclaimers (Erick's ask): is this portfolio big enough
  * for a strategy to matter, is the edge proven, is the book concentrated, what
@@ -3056,6 +3108,19 @@ async function buildMarketContext(): Promise<string> {
     );
   }
 
+  // Today's headlines + official policy items (readout — cached 15m, free feeds).
+  const news = await getNewsView().catch(() => null);
+  if (news && news.headlines.length > 0) {
+    lines.push(
+      'Latest crypto headlines: ' + news.headlines.slice(0, 5).map((n) => `"${n.title}" (${n.source})`).join('; ') + '.',
+    );
+  }
+  if (news && news.policy.length > 0) {
+    lines.push(
+      'Recent official policy items: ' + news.policy.slice(0, 3).map((p) => `"${p.title}" (${p.source})`).join('; ') + '.',
+    );
+  }
+
   if (lines.length === 0) return '';
   return `LIVE MARKET DATA (as of now, from the app's feeds — base any market guidance on THIS, not memory):\n${lines.join('\n')}`;
 }
@@ -3395,6 +3460,8 @@ const ALERT_COOLDOWN_MS: Record<AlertKind, number> = {
   big_move: 12 * 60 * 60_000,
   // Price targets are one-shot (disabled on fire); the cooldown is only a safety net.
   price_target: 60 * 60_000,
+  // Policy items are deduped by URL (seen-set); cooldown is only a safety net.
+  policy_event: 60 * 60_000,
   paper_trade: 60 * 60_000,
   paper_profit: 6 * 60 * 60_000,
   algo_alpha: 12 * 60 * 60_000,
@@ -3687,6 +3754,7 @@ async function alertsTick(): Promise<void> {
     });
     const paperBatch = await paperAlertCandidates(config, now);
     candidates.push(...paperBatch.alerts);
+    candidates.push(...(await policyAlertCandidates(now)));
     setSetting(ALERTS_ACTIONS_KEY, JSON.stringify(actions), db);
 
     const { fresh, fired } = applyCooldown(
@@ -3935,6 +4003,7 @@ function registerIpc(): void {
     getSaleTaxPreview(assetId, quantity, proceedsUsd),
   );
   ipcMain.handle(IPC.BOT_VIEW, () => getBotView());
+  ipcMain.handle(IPC.NEWS_VIEW, () => getNewsView());
   ipcMain.handle(IPC.STRATEGY_BACKTEST, (_event, rebalanceEveryDays?: number) =>
     getStrategyBacktest(rebalanceEveryDays),
   );

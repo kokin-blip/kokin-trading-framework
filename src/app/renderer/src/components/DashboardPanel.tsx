@@ -10,13 +10,14 @@ import type {
   LongTermAction,
   Allocation,
   BotView,
+  NewsView,
 } from '../../../ipc-types';
 
 // ── Customizable layout ────────────────────────────────────────────────────
 // Display-only preference (the engine never reads it) → localStorage, like the
 // Iznob voice mute. Unknown ids from older builds are dropped on load.
-type WidgetId = 'kokibot' | 'hero' | 'allocation' | 'movers' | 'feargreed' | 'regime';
-const ALL_WIDGETS: WidgetId[] = ['kokibot', 'hero', 'allocation', 'movers', 'feargreed', 'regime'];
+type WidgetId = 'kokibot' | 'hero' | 'allocation' | 'movers' | 'feargreed' | 'regime' | 'news';
+const ALL_WIDGETS: WidgetId[] = ['kokibot', 'hero', 'allocation', 'movers', 'feargreed', 'regime', 'news'];
 const WIDGET_LABEL: Record<WidgetId, string> = {
   kokibot: 'Kokibot (the bot)',
   hero: 'Value & P&L',
@@ -24,6 +25,7 @@ const WIDGET_LABEL: Record<WidgetId, string> = {
   movers: 'Top movers',
   feargreed: 'Fear & Greed',
   regime: 'Long-term regime',
+  news: 'News & policy',
 };
 const LAYOUT_KEY = 'dashboard_layout_v1';
 
@@ -79,6 +81,66 @@ function KokibotWidget({ onGoToBot }: { onGoToBot?: (() => void) | undefined }) 
         >
           Watch the bot →
         </button>
+      )}
+    </div>
+  );
+}
+
+/** Free headlines + official policy items. Readout only — never a trading signal. */
+function NewsWidget() {
+  const [view, setView] = useState<NewsView | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const tick = () => {
+      void window.kokincrypto.getNewsView().then((v) => {
+        if (alive) setView(v);
+      });
+    };
+    tick();
+    const t = setInterval(tick, 5 * 60_000);
+    return () => {
+      alive = false;
+      clearInterval(t);
+    };
+  }, []);
+  const age = (ms: number) => {
+    if (!ms) return '';
+    const h = Math.round((Date.now() - ms) / 3_600_000);
+    return h < 1 ? 'now' : h < 24 ? `${h}h` : `${Math.round(h / 24)}d`;
+  };
+  return (
+    <div className="glass-card" style={{ padding: '1rem 1.15rem' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
+        <span className="eyebrow">News & policy</span>
+        <InfoHint id="newsWidget" />
+      </div>
+      {!view ? (
+        <p style={{ margin: '0.6rem 0 0', fontSize: '0.72rem', color: 'var(--text-dim)' }}>Loading feeds…</p>
+      ) : view.headlines.length === 0 && view.policy.length === 0 ? (
+        <p style={{ margin: '0.6rem 0 0', fontSize: '0.72rem', color: 'var(--text-dim)' }}>Feeds unreachable right now — they retry automatically.</p>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', marginTop: '0.6rem' }}>
+          {view.policy.slice(0, 2).map((p) => (
+            <div key={p.url} style={{ padding: '0.4rem 0.55rem', borderRadius: '0.5rem', background: 'rgba(251,191,36,0.07)', border: '1px solid rgba(251,191,36,0.4)' }}>
+              <span style={{ fontSize: '0.55rem', fontWeight: 750, letterSpacing: '0.05em', color: '#fbbf24' }}>POLICY · {p.source.toUpperCase()}</span>
+              <div style={{ fontSize: '0.7rem', lineHeight: 1.4, marginTop: 2 }}>
+                <a href={p.url} target="_blank" rel="noreferrer" style={{ color: 'var(--text)' }}>{p.title}</a>
+              </div>
+            </div>
+          ))}
+          {view.headlines.slice(0, 6).map((n) => (
+            <div key={n.url} style={{ display: 'flex', gap: '0.5rem', alignItems: 'baseline' }}>
+              <span style={{ fontSize: '0.58rem', color: 'var(--text-dim)', flexShrink: 0, width: 24, textAlign: 'right' }}>{age(n.publishedAt)}</span>
+              <div style={{ fontSize: '0.7rem', lineHeight: 1.4 }}>
+                <a href={n.url} target="_blank" rel="noreferrer" style={{ color: 'var(--text-muted)' }}>{n.title}</a>
+                <span style={{ fontSize: '0.58rem', color: 'var(--text-dim)' }}> · {n.source}</span>
+              </div>
+            </div>
+          ))}
+          <p style={{ margin: '0.3rem 0 0', fontSize: '0.58rem', color: 'var(--text-dim)' }}>
+            Free feeds (CoinDesk · Cointelegraph · Decrypt · Federal Register · SEC). Awareness only — the strategy never trades on news.
+          </p>
+        </div>
       )}
     </div>
   );
@@ -571,12 +633,14 @@ export function DashboardPanel({
                   <Movers movers={movers} />
                 ) : id === 'feargreed' ? (
                   <FearGreedGauge />
+                ) : id === 'news' ? (
+                  <NewsWidget />
                 ) : (
                   <Regime signals={regime} />
                 );
               if (!widget) return null;
               // Full-width rows for the wide widgets; the small three flow in rows.
-              const wide = id === 'hero' || id === 'regime' || id === 'kokibot';
+              const wide = id === 'hero' || id === 'regime' || id === 'kokibot' || id === 'news';
               const style: React.CSSProperties = wide ? { flex: '1 1 100%' } : { flex: '1 1 300px', minWidth: 280 };
               return (
                 <div key={id} style={style}>

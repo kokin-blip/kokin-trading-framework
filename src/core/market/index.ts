@@ -86,3 +86,11 @@ export {
   type WatchEntryInput,
   type WatchCategory,
 } from './watchlist';
+export {
+  parseRssItems,
+  matchPolicyKeywords,
+  fetchNewsHeadlines,
+  fetchPolicyItems,
+  POLICY_KEYWORDS,
+} from './news';
+export type { NewsItem, PolicyItem } from './news';
