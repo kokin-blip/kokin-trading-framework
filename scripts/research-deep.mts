@@ -13,6 +13,9 @@
  */
 
 import { backtestStrategies, type StrategyBacktestOptions } from '../src/core/execution/strategy-backtest';
+import { momentumTargets, DEFAULT_MOMENTUM_CONFIG } from '../src/core/execution/momentum';
+import { volTargetTargets } from '../src/core/execution/vol-target';
+import { estimateTurnoverCostUsd, DEFAULT_TRADE_COST_CONFIG } from '../src/core/execution/trade-costs';
 import {
   mulberry32,
   jointDailyReturns,
@@ -662,11 +665,202 @@ async function monteCarloStudy(): Promise<void> {
   console.log(`  trendvol maxDD%   p5 ${q(tvDds, 0.05).toFixed(1)} · median ${q(tvDds, 0.5).toFixed(1)} · worst ${Math.min(...tvDds).toFixed(1)}`);
 }
 
+/**
+ * PRE-REGISTERED volume-confirmation study (single variant, no grid):
+ * a positive-momentum asset whose 30d avg volume sits below its prior 90d
+ * baseline is an "unconfirmed rally" — halve its weight. Negative-momentum
+ * handling unchanged. Decision rule fixed in advance: adopt only if the gate
+ * beats frozen trendvol on mean Sortino across the modern rolling windows AND
+ * on the 2016–21 holdout, without sacrificing >10% of return. Otherwise it is
+ * recorded as a negative result and nothing changes.
+ */
+async function volumeStudy(): Promise<void> {
+  const DEEP = 4300;
+  console.log(`\n=== Volume-confirmation study (pre-registered, frozen defaults) ===`);
+  const coins: CoinMeta[] = [
+    { id: 'bitcoin', symbol: 'BTC', name: 'Bitcoin', kind: 'major' },
+    { id: 'ethereum', symbol: 'ETH', name: 'Ethereum', kind: 'major' },
+    { id: 'solana', symbol: 'SOL', name: 'Solana', kind: 'major' },
+    { id: 'chainlink', symbol: 'LINK', name: 'Chainlink', kind: 'major' },
+    { id: 'litecoin', symbol: 'LTC', name: 'Litecoin', kind: 'major' },
+  ];
+  const closesById: Record<string, number[]> = {};
+  const volumesById: Record<string, number[]> = {};
+  for (const coin of coins) {
+    const hist = await fetchCoinbaseDailyHistory(http, coin, { maxDays: DEEP });
+    if (hist.length > 0) {
+      closesById[coin.symbol] = hist.map((h) => h.close);
+      volumesById[coin.symbol] = hist.map((h) => h.volume ?? 0);
+    }
+    console.log(`  ${coin.symbol}: ${hist.length}d (${hist.filter((h) => (h.volume ?? 0) > 0).length} with volume)`);
+    await sleep(350);
+  }
+  const warmup = DEFAULT_LONG_TERM_PARAMS.trendPeriod;
+  const CADENCE = 14;
+
+  /** Volume confirmation ratio: avg(vol last 30d) / avg(vol prior 90d); null if unknown. */
+  const volRatio = (vols: number[]): number | null => {
+    if (vols.length < 121) return null;
+    const recent = vols.slice(-30);
+    const prior = vols.slice(-120, -30);
+    const m = (xs: number[]) => xs.reduce((a, x) => a + x, 0) / xs.length;
+    const p = m(prior);
+    return p > 0 ? m(recent) / p : null;
+  };
+
+  interface Track { totalReturnPct: number; maxDrawdownPct: number; sortino: number | null }
+  const metricsOf = (eq: number[]): Track => {
+    if (eq.length < 2 || eq[0]! <= 0) return { totalReturnPct: 0, maxDrawdownPct: 0, sortino: null };
+    const rets: number[] = [];
+    let peak = eq[0]!;
+    let dd = 0;
+    for (let i = 1; i < eq.length; i++) {
+      rets.push(eq[i]! / eq[i - 1]! - 1);
+      peak = Math.max(peak, eq[i]!);
+      dd = Math.min(dd, (eq[i]! - peak) / peak);
+    }
+    const n = eq.length - 1;
+    const ann = Math.pow(eq[eq.length - 1]! / eq[0]!, 365 / n) - 1;
+    const downside = rets.filter((r) => r < 0);
+    const ddv = downside.length ? Math.sqrt(downside.reduce((s, r) => s + r * r, 0) / downside.length) * Math.sqrt(365) : 0;
+    return { totalReturnPct: (eq[eq.length - 1]! / eq[0]! - 1) * 100, maxDrawdownPct: dd * 100, sortino: ddv > 0 ? ann / ddv : null };
+  };
+
+  /** Trendvol replay with an optional volume gate. gate=false must reproduce core trendvol. */
+  const replay = (
+    closes: Record<string, number[]>,
+    volumes: Record<string, number[]>,
+    gate: boolean,
+  ): Track => {
+    const syms = Object.keys(closes);
+    const L = Math.min(...syms.map((x) => closes[x]!.length));
+    const al: Record<string, number[]> = {};
+    const av: Record<string, number[]> = {};
+    for (const x of syms) {
+      al[x] = closes[x]!.slice(-L);
+      av[x] = (volumes[x] ?? []).slice(-L);
+    }
+    const w0 = 1 / syms.length;
+    const baseList = syms.map((x) => ({ assetId: x, weight: w0 }));
+    const mixIndex: number[] = [];
+    for (let j = 0; j < L; j++) {
+      let v = 0;
+      for (const x of syms) {
+        const p0 = al[x]![0]!;
+        if (p0 > 0) v += w0 * (al[x]![j]! / p0);
+      }
+      mixIndex.push(v);
+    }
+    const prices = (j: number) => new Map(syms.map((x) => [x, al[x]![j]!]));
+    let cash = 10_000;
+    let units = new Map<string, number>();
+    const value = (j: number) => {
+      let v = cash;
+      for (const [x, u] of units) v += u * (al[x]![j]! ?? 0);
+      return v;
+    };
+    const rebalance = (j: number, weights: Map<string, number>) => {
+      const v = value(j);
+      if (v <= 0) return;
+      let turnover = 0;
+      for (const [x, price] of prices(j)) {
+        turnover += Math.abs((weights.get(x) ?? 0) * v - (units.get(x) ?? 0) * price);
+      }
+      const invested = [...weights.values()].reduce((s, w) => s + w, 0);
+      turnover += Math.abs((1 - invested) * v - cash);
+      const cost = estimateTurnoverCostUsd(turnover, DEFAULT_TRADE_COST_CONFIG);
+      const va = Math.max(0, v - cost);
+      const nu = new Map<string, number>();
+      for (const [x, price] of prices(j)) if (price > 0 && (weights.get(x) ?? 0) > 0) nu.set(x, ((weights.get(x) ?? 0) * va) / price);
+      units = nu;
+      cash = Math.max(0, (1 - invested) * va);
+    };
+    const eq: number[] = [];
+    for (let j = warmup; j < L; j++) {
+      const t = j - warmup;
+      if (t === 0 || (t > 0 && t % CADENCE === 0)) {
+        const toDate: Record<string, number[]> = {};
+        for (const x of syms) toDate[x] = al[x]!.slice(0, j + 1);
+        const mom = momentumTargets(baseList, toDate, DEFAULT_MOMENTUM_CONFIG);
+        const momW = mom.stats.length > 0 ? new Map(mom.targets.map((x) => [x.assetId, x.weight])) : new Map(baseList.map((x) => [x.assetId, x.weight]));
+        if (gate) {
+          const retById = new Map(mom.stats.map((st) => [st.assetId, st.returnPct]));
+          for (const [x, w] of momW) {
+            const r = retById.get(x);
+            const vr = volRatio(av[x]!.slice(0, j + 1));
+            // Unconfirmed rally: positive momentum on fading volume → halve.
+            if (r !== undefined && r > 0 && vr !== null && vr < 1) momW.set(x, w * 0.5);
+          }
+        }
+        const vt = volTargetTargets(baseList, mixIndex.slice(0, j + 1));
+        const weights = new Map<string, number>();
+        for (const [x, w] of momW) weights.set(x, w * vt.exposure);
+        if (t === 0) {
+          // Match core: day-0 book starts at the BASE mix, tactical from the next cadence.
+          rebalance(j, new Map(baseList.map((x) => [x.assetId, x.weight])));
+        } else {
+          rebalance(j, weights);
+        }
+      }
+      eq.push(value(j));
+    }
+    return metricsOf(eq);
+  };
+
+  const fmtT = (t: Track) => `ret ${fmt(t.totalReturnPct, 1)}%  DD ${fmt(t.maxDrawdownPct, 1)}%  Sortino ${fmt(t.sortino)}`;
+
+  // Sanity: gate OFF must track core trendvol on the modern full window.
+  const core = backtestStrategies(closesById, Object.keys(closesById).map((x) => ({ assetId: x, weight: 1 / Object.keys(closesById).length })), {
+    warmup, rebalanceEveryDays: CADENCE, tradeCosts: DEFAULT_TRADE_COST_CONFIG, evalSignal,
+  });
+  const off = replay(closesById, volumesById, false);
+  console.log(`\n  sanity — core trendvol: ${fmtT({ totalReturnPct: core.trendvol.metrics.totalReturnPct, maxDrawdownPct: core.trendvol.metrics.maxDrawdownPct, sortino: core.trendvol.metrics.sortino })}`);
+  console.log(`  sanity — replay (gate off):   ${fmtT(off)}  ← must be close to core`);
+
+  // Modern rolling windows.
+  const syms = Object.keys(closesById);
+  const L = Math.min(...syms.map((x) => closesById[x]!.length));
+  const alC: Record<string, number[]> = {};
+  const alV: Record<string, number[]> = {};
+  for (const x of syms) { alC[x] = closesById[x]!.slice(-L); alV[x] = volumesById[x]!.slice(-L); }
+  const windowDays = 730 + warmup;
+  const starts: number[] = [];
+  for (let st = 0; st + windowDays <= L; st += 182) starts.push(st);
+  const mean = (xs: number[]) => xs.reduce((a, x) => a + x, 0) / Math.max(1, xs.length);
+  for (const gate of [false, true]) {
+    const so: number[] = []; const re: number[] = []; const dd: number[] = [];
+    for (const st of starts) {
+      const c: Record<string, number[]> = {}; const v: Record<string, number[]> = {};
+      for (const x of syms) { c[x] = alC[x]!.slice(st, st + windowDays); v[x] = alV[x]!.slice(st, st + windowDays); }
+      const m = replay(c, v, gate);
+      so.push(m.sortino ?? 0); re.push(m.totalReturnPct); dd.push(m.maxDrawdownPct);
+    }
+    console.log(`  modern rolling (${starts.length}w) gate=${gate ? 'ON ' : 'off'}: mSortino ${fmt(mean(so))}  mRet ${fmt(mean(re), 1)}%  worstDD ${fmt(Math.min(...dd), 1)}%`);
+  }
+
+  // Holdout 2016→mid-2021 (BTC/ETH/LTC, pre-tuning era).
+  const hSyms = ['BTC', 'ETH', 'LTC'];
+  const hl = Math.min(...hSyms.map((x) => closesById[x]!.length));
+  const cut = hl - 1844;
+  if (cut > warmup + 200) {
+    for (const gate of [false, true]) {
+      const c: Record<string, number[]> = {}; const v: Record<string, number[]> = {};
+      for (const x of hSyms) { c[x] = closesById[x]!.slice(-hl).slice(0, cut); v[x] = volumesById[x]!.slice(-hl).slice(0, cut); }
+      const m = replay(c, v, gate);
+      console.log(`  holdout 2016–21      gate=${gate ? 'ON ' : 'off'}: ${fmtT(m)}`);
+    }
+  }
+}
+
 const ONLY_ROTATION = process.argv.includes('--only-rotation');
 const WITH_ROTATION = ONLY_ROTATION || process.argv.includes('--rotation');
 const ONLY_SWEEP2 = process.argv.includes('--only-sweep2');
 
 async function run(): Promise<void> {
+  if (process.argv.includes('--only-volume')) {
+    await volumeStudy();
+    return;
+  }
   if (process.argv.includes('--only-montecarlo')) {
     await monteCarloStudy();
     return;

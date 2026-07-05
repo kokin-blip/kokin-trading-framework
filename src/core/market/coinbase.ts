@@ -121,6 +121,8 @@ export interface DailyClose {
   /** Candle open time, seconds since epoch (UTC midnight). */
   timeS: number;
   close: number;
+  /** Daily traded volume (base units); present when Coinbase reported it. */
+  volume?: number;
 }
 
 /**
@@ -144,7 +146,7 @@ export async function fetchCoinbaseDailyHistory(
     (opts.sinceTimeS ?? 0) + DAY_S,
   );
 
-  const byTime = new Map<number, number>();
+  const byTime = new Map<number, { close: number; volume?: number }>();
   let end = nowS;
   while (end > floorS) {
     const start = Math.max(floorS, end - CANDLES_PER_PAGE * DAY_S);
@@ -156,10 +158,13 @@ export async function fetchCoinbaseDailyHistory(
     let added = 0;
     for (const c of res.data) {
       if (!Array.isArray(c) || c.length < 6) continue;
-      const [timeS, , , , close] = c;
+      const [timeS, , , , close, volume] = c;
       if (!Number.isFinite(timeS) || !Number.isFinite(close) || close <= 0) continue;
       if (timeS < floorS || byTime.has(timeS)) continue;
-      byTime.set(timeS, close);
+      byTime.set(timeS, {
+        close,
+        ...(Number.isFinite(volume) && volume >= 0 ? { volume } : {}),
+      });
       added += 1;
     }
     if (added === 0) break; // reached pre-listing history (or a dead window)
@@ -167,7 +172,7 @@ export async function fetchCoinbaseDailyHistory(
   }
   return [...byTime.entries()]
     .sort((a, b) => a[0] - b[0])
-    .map(([timeS, close]) => ({ timeS, close }));
+    .map(([timeS, v]) => ({ timeS, ...v }));
 }
 
 /** Coinbase candle granularities (seconds): 1m, 5m, 15m, 1h, 6h, 1d. */
