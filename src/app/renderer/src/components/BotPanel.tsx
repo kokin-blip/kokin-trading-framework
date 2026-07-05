@@ -1,6 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { InfoHint } from './InfoHint';
+import { TargetSetupModal } from './TargetSetupModal';
+import { BotBuddy, type BotMood } from './BotBuddy';
 import type { BotView } from '../../../ipc-types';
+
+/** Auto-offer the target setup once per app session (no nagging). */
+let offeredSetupThisSession = false;
 
 const STRAT_LABEL: Record<string, string> = {
   passive: 'Passive',
@@ -104,12 +109,21 @@ const EVENT_ICON: Record<string, string> = {
 export function BotPanel() {
   const [view, setView] = useState<BotView | null>(null);
   const [nowMs, setNowMs] = useState(Date.now());
+  const [setupOpen, setSetupOpen] = useState(false);
+  const offeredRef = useRef(false);
 
   useEffect(() => {
     let alive = true;
     const tick = () => {
       void window.kokincrypto.getBotView().then((v) => {
-        if (alive) setView(v);
+        if (!alive) return;
+        setView(v);
+        // First visit with a book but no targets → offer the setup once.
+        if (!offeredSetupThisSession && !offeredRef.current && v.planSource && !v.exposure) {
+          offeredSetupThisSession = true;
+          offeredRef.current = true;
+          setSetupOpen(true);
+        }
       });
     };
     tick();
@@ -122,6 +136,8 @@ export function BotPanel() {
     };
   }, []);
 
+  const refresh = () => void window.kokincrypto.getBotView().then(setView);
+
   const status = useMemo(() => {
     if (!view) return { label: 'LOADING…', color: 'var(--text-dim)' };
     if (view.state.killed) return { label: '■ HALTED — kill switch', color: 'var(--tier-high)' };
@@ -133,6 +149,17 @@ export function BotPanel() {
   const running = view?.state.resolvedStrategy ?? null;
   const runningLabel = running ? STRAT_LABEL[running] ?? running : '—';
 
+  const { mood, line } = useMemo((): { mood: BotMood; line: string } => {
+    if (!view) return { mood: 'sleeping', line: 'Booting up…' };
+    if (view.state.killed) return { mood: 'halted', line: 'Kill switch is on — I touch nothing until you say so.' };
+    if (!view.armed) return { mood: 'sleeping', line: 'Zzz… arm Auto · Paper up top and I’ll get to work. (Paper money only, promise.)' };
+    if (view.planSource && !view.exposure)
+      return { mood: 'watching', line: 'I’m awake but I have no target mix to manage — give me targets and watch me go.' };
+    if (view.plan?.wouldTrade)
+      return { mood: 'working', line: `Trades queued! ${view.plan.legs.length} simulated move${view.plan.legs.length === 1 ? '' : 's'} lined up for the next cycle.` };
+    return { mood: 'watching', line: `All quiet — the book is on target, so the smart move is no move. Running ${runningLabel}.` };
+  }, [view, runningLabel]);
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
       <div>
@@ -142,6 +169,9 @@ export function BotPanel() {
 
       {/* Status hero */}
       <div className="glass-card" style={{ padding: '1.1rem 1.25rem' }}>
+        <div style={{ marginBottom: '0.8rem' }}>
+          <BotBuddy mood={mood} line={line} />
+        </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.8rem', flexWrap: 'wrap' }}>
           <span style={{ fontSize: '0.78rem', fontWeight: 800, letterSpacing: '0.04em', color: status.color }}>{status.label}</span>
           <InfoHint id="botTab" />
@@ -179,7 +209,15 @@ export function BotPanel() {
             </Stage>
             <Stage n={3} title="Size targets" active={view.exposure !== null}>
               {!view.exposure && view.planSource ? (
-                'No allocation targets saved — set targets on the Allocation tab to give the bot a mix to manage.'
+                <>
+                  No allocation targets saved.{' '}
+                  <button
+                    onClick={() => setSetupOpen(true)}
+                    style={{ background: 'var(--accent-soft)', color: 'var(--accent)', border: '1px solid var(--border-bright)', borderRadius: '0.4rem', padding: '0.15rem 0.5rem', fontSize: '0.66rem', fontWeight: 650, cursor: 'pointer', fontFamily: 'inherit' }}
+                  >
+                    Let the bot choose →
+                  </button>
+                </>
               ) : view.exposure ? (
                 <>
                   <div style={{ display: 'flex', height: 8, borderRadius: 4, overflow: 'hidden', border: '1px solid var(--border)', margin: '0.15rem 0 0.35rem' }}>
@@ -243,6 +281,8 @@ export function BotPanel() {
           </p>
         </div>
       )}
+
+      <TargetSetupModal open={setupOpen} onClose={() => setSetupOpen(false)} onSaved={refresh} />
 
       {/* Equity + activity */}
       {view && (
