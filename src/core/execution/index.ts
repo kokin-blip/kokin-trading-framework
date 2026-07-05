@@ -155,3 +155,11 @@ export {
   type EvidenceGateItem,
   type EvidenceGateStatus,
 } from './evidence';
+export {
+  mulberry32,
+  jointDailyReturns,
+  stationaryBootstrapIndices,
+  syntheticMarket,
+  bootstrapExcessPValue,
+  type BootstrapPValueResult,
+} from './monte-carlo';

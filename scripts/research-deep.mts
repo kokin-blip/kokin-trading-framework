@@ -13,6 +13,12 @@
  */
 
 import { backtestStrategies, type StrategyBacktestOptions } from '../src/core/execution/strategy-backtest';
+import {
+  mulberry32,
+  jointDailyReturns,
+  syntheticMarket,
+  bootstrapExcessPValue,
+} from '../src/core/execution/monte-carlo';
 import { backtestRotation, type RotationConfig } from '../src/core/execution/rotation';
 import { runMetaLabelStudy } from '../src/core/execution/ml-meta-label';
 import { fetchCoinbaseDailyHistory, type DailyClose } from '../src/core/market/coinbase';
@@ -577,11 +583,94 @@ async function holdoutStudy(): Promise<void> {
   console.log(`  → trendvol beats hold AND passive on Sortino in ${wins}/${counted} mixes.`);
 }
 
+/**
+ * Monte Carlo study — "more data" the honest way (frozen defaults; no retuning):
+ * (a) bootstrap p-values on the REAL path: is trendvol's daily excess over
+ *     hold/passive distinguishable from chance (White's-Reality-Check style)?
+ * (b) N synthetic markets (stationary block bootstrap of the joint returns):
+ *     how often does the frozen strategy win across alternate histories, and
+ *     how bad are the tails?
+ */
+async function monteCarloStudy(): Promise<void> {
+  const N_PATHS = Number(process.argv.find((a, i) => process.argv[i - 1] === '--paths') ?? 400);
+  const BLOCK = Number(process.argv.find((a, i) => process.argv[i - 1] === '--block') ?? 20);
+  console.log(`\n=== Monte Carlo (frozen defaults, ${N_PATHS} synthetic markets) ===`);
+  const closesById: Record<string, number[]> = {};
+  for (const coin of MAJORS) {
+    const hist = await fetchCoinbaseDailyHistory(http, coin, { maxDays: DAYS });
+    if (hist.length > 0) closesById[coin.symbol] = hist.map((h) => h.close);
+    await sleep(350);
+  }
+  const symbols = Object.keys(closesById);
+  const base = symbols.map((sym) => ({ assetId: sym, weight: 1 / symbols.length }));
+  const warmup = DEFAULT_LONG_TERM_PARAMS.trendPeriod;
+  const opts: StrategyBacktestOptions = { warmup, rebalanceEveryDays: 14, commissionPct: 0.1, evalSignal };
+
+  // --- (a) real-path bootstrap p-values -----------------------------------
+  const real = backtestStrategies(closesById, base, opts);
+  const rets = (eq: { value: number }[]) => {
+    const out: number[] = [];
+    for (let i = 1; i < eq.length; i++) if (eq[i - 1]!.value > 0) out.push(eq[i]!.value / eq[i - 1]!.value - 1);
+    return out;
+  };
+  const tv = rets(real.trendvol.equity);
+  console.log(`  real path: ${real.days} tradeable days (${(real.days / 365).toFixed(1)}y), trendvol vs benchmarks:`);
+  for (const [name, eq] of [['hold', real.hold.equity], ['passive', real.passive.equity]] as const) {
+    const p = bootstrapExcessPValue(tv, rets(eq), { resamples: 4000, meanBlockLen: 20, seed: 42 });
+    console.log(
+      `    vs ${name.padEnd(8)} mean daily excess ${(p.observedMeanExcess * 10000).toFixed(2)}bp → bootstrap p = ${p.pValue.toFixed(4)} (${p.resamples} resamples)`,
+    );
+  }
+
+  // --- (b) synthetic markets ----------------------------------------------
+  const joint = jointDailyReturns(closesById);
+  const days = joint.returns.length; // same length as the real window
+  console.log(`\n  synthetic markets: ${N_PATHS} paths × ${days}d (block bootstrap, mean block ${BLOCK}d)`);
+  const rand = mulberry32(1234);
+  const wins = { vsHold: 0, vsPassive: 0, both: 0 };
+  const tvSortinos: number[] = [];
+  const tvRets: number[] = [];
+  const tvDds: number[] = [];
+  let counted = 0;
+  const t0 = Date.now();
+  for (let pth = 0; pth < N_PATHS; pth++) {
+    const market = syntheticMarket(joint, days, BLOCK, rand);
+    const r = backtestStrategies(market, base, opts);
+    const tvm = r.trendvol.metrics;
+    if (r.days < 100 || tvm.sortino === null) continue;
+    counted += 1;
+    tvSortinos.push(tvm.sortino);
+    tvRets.push(tvm.totalReturnPct);
+    tvDds.push(tvm.maxDrawdownPct);
+    const beatsHold = r.hold.metrics.sortino === null || tvm.sortino > r.hold.metrics.sortino;
+    const beatsPassive = r.passive.metrics.sortino === null || tvm.sortino > r.passive.metrics.sortino;
+    if (beatsHold) wins.vsHold += 1;
+    if (beatsPassive) wins.vsPassive += 1;
+    if (beatsHold && beatsPassive) wins.both += 1;
+  }
+  const pct = (k: number) => `${((k / Math.max(1, counted)) * 100).toFixed(1)}%`;
+  const q = (xs: number[], p: number) => {
+    const sorted = [...xs].sort((a, b) => a - b);
+    return sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))] ?? 0;
+  };
+  console.log(`  ${counted} usable paths in ${((Date.now() - t0) / 1000).toFixed(0)}s`);
+  console.log(`  trendvol beats hold on Sortino:    ${pct(wins.vsHold)}`);
+  console.log(`  trendvol beats passive on Sortino: ${pct(wins.vsPassive)}`);
+  console.log(`  beats BOTH:                        ${pct(wins.both)}`);
+  console.log(`  trendvol Sortino  p5 ${q(tvSortinos, 0.05).toFixed(2)} · median ${q(tvSortinos, 0.5).toFixed(2)} · p95 ${q(tvSortinos, 0.95).toFixed(2)}`);
+  console.log(`  trendvol return%  p5 ${q(tvRets, 0.05).toFixed(1)} · median ${q(tvRets, 0.5).toFixed(1)} · p95 ${q(tvRets, 0.95).toFixed(1)}`);
+  console.log(`  trendvol maxDD%   p5 ${q(tvDds, 0.05).toFixed(1)} · median ${q(tvDds, 0.5).toFixed(1)} · worst ${Math.min(...tvDds).toFixed(1)}`);
+}
+
 const ONLY_ROTATION = process.argv.includes('--only-rotation');
 const WITH_ROTATION = ONLY_ROTATION || process.argv.includes('--rotation');
 const ONLY_SWEEP2 = process.argv.includes('--only-sweep2');
 
 async function run(): Promise<void> {
+  if (process.argv.includes('--only-montecarlo')) {
+    await monteCarloStudy();
+    return;
+  }
   if (process.argv.includes('--only-holdout')) {
     await holdoutStudy();
     return;
