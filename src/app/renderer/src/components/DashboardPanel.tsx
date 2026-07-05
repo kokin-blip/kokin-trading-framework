@@ -2,13 +2,126 @@ import { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { InfoHint } from './InfoHint';
 import { FearGreedGauge } from './FearGreedGauge';
+import { BotBuddy, botMoodFor } from './BotBuddy';
 import type {
   PortfolioView,
   DashboardMover,
   LongTermSignal,
   LongTermAction,
   Allocation,
+  BotView,
 } from '../../../ipc-types';
+
+// ── Customizable layout ────────────────────────────────────────────────────
+// Display-only preference (the engine never reads it) → localStorage, like the
+// Iznob voice mute. Unknown ids from older builds are dropped on load.
+type WidgetId = 'kokibot' | 'hero' | 'allocation' | 'movers' | 'feargreed' | 'regime';
+const ALL_WIDGETS: WidgetId[] = ['kokibot', 'hero', 'allocation', 'movers', 'feargreed', 'regime'];
+const WIDGET_LABEL: Record<WidgetId, string> = {
+  kokibot: 'Kokibot (the bot)',
+  hero: 'Value & P&L',
+  allocation: 'Allocation',
+  movers: 'Top movers',
+  feargreed: 'Fear & Greed',
+  regime: 'Long-term regime',
+};
+const LAYOUT_KEY = 'dashboard_layout_v1';
+
+function loadLayout(): WidgetId[] {
+  try {
+    const raw = localStorage.getItem(LAYOUT_KEY);
+    if (!raw) return [...ALL_WIDGETS];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [...ALL_WIDGETS];
+    const known = parsed.filter((x): x is WidgetId => ALL_WIDGETS.includes(x as WidgetId));
+    return known;
+  } catch {
+    return [...ALL_WIDGETS];
+  }
+}
+
+function saveLayout(layout: WidgetId[]): void {
+  try {
+    localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout));
+  } catch {
+    // storage full/blocked — layout just won't persist
+  }
+}
+
+/** Compact Kokibot card for the dashboard; click-through to the Bot tab. */
+function KokibotWidget({ onGoToBot }: { onGoToBot?: (() => void) | undefined }) {
+  const [view, setView] = useState<BotView | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const tick = () => {
+      void window.kokincrypto.getBotView().then((v) => {
+        if (alive) setView(v);
+      });
+    };
+    tick();
+    const t = setInterval(tick, 60_000);
+    return () => {
+      alive = false;
+      clearInterval(t);
+    };
+  }, []);
+  const label = view?.state.resolvedStrategy
+    ? { passive: 'Passive', signal: 'Signal', momentum: 'Momentum', voltarget: 'Vol-target', trendvol: 'Trend+Vol' }[view.state.resolvedStrategy] ?? view.state.resolvedStrategy
+    : '—';
+  const { mood, line } = botMoodFor(view, label);
+  return (
+    <div className="glass-card" style={{ padding: '0.9rem 1.1rem', display: 'flex', alignItems: 'center', gap: '0.8rem', flexWrap: 'wrap' }}>
+      <BotBuddy mood={mood} line={line} />
+      {onGoToBot && (
+        <button
+          onClick={onGoToBot}
+          style={{ marginLeft: 'auto', background: 'transparent', border: '1px solid var(--border)', borderRadius: '0.5rem', padding: '0.3rem 0.7rem', color: 'var(--text-muted)', cursor: 'pointer', fontFamily: 'inherit', fontSize: '0.68rem' }}
+        >
+          Watch the bot →
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** Edit-mode chrome around a widget: label + move/remove controls. */
+function EditFrame({
+  label,
+  onUp,
+  onDown,
+  onRemove,
+  children,
+}: {
+  label: string;
+  onUp: (() => void) | null;
+  onDown: (() => void) | null;
+  onRemove: () => void;
+  children: React.ReactNode;
+}) {
+  const btn: React.CSSProperties = {
+    background: 'var(--surface-2)',
+    border: '1px solid var(--border)',
+    borderRadius: '0.35rem',
+    color: 'var(--text-muted)',
+    width: 22,
+    height: 22,
+    fontSize: '0.7rem',
+    cursor: 'pointer',
+    fontFamily: 'inherit',
+    lineHeight: 1,
+  };
+  return (
+    <div style={{ position: 'relative', outline: '1px dashed var(--border-bright)', outlineOffset: 3, borderRadius: '0.8rem' }}>
+      <div style={{ position: 'absolute', top: -12, right: 8, zIndex: 5, display: 'flex', gap: 4, alignItems: 'center', background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: '0.45rem', padding: '2px 6px' }}>
+        <span style={{ fontSize: '0.58rem', fontWeight: 700, color: 'var(--text-muted)', marginRight: 2 }}>{label}</span>
+        <button style={{ ...btn, opacity: onUp ? 1 : 0.35 }} disabled={!onUp} onClick={onUp ?? undefined} aria-label={`Move ${label} up`}>↑</button>
+        <button style={{ ...btn, opacity: onDown ? 1 : 0.35 }} disabled={!onDown} onClick={onDown ?? undefined} aria-label={`Move ${label} down`}>↓</button>
+        <button style={{ ...btn, color: 'var(--tier-high)' }} onClick={onRemove} aria-label={`Remove ${label}`}>×</button>
+      </div>
+      {children}
+    </div>
+  );
+}
 
 function fmtUsd(n: number | null, dp = 2): string {
   if (n === null) return '—';
@@ -307,11 +420,36 @@ function Regime({ signals }: { signals: LongTermSignal[] | null }) {
 
 // ── Panel ─────────────────────────────────────────────────────────────────────
 
-export function DashboardPanel({ onGoToPortfolio }: { onGoToPortfolio: () => void }) {
+export function DashboardPanel({
+  onGoToPortfolio,
+  onGoToBot,
+}: {
+  onGoToPortfolio: () => void;
+  onGoToBot?: () => void;
+}) {
   const [p, setP] = useState<PortfolioView | null>(null);
   const [movers, setMovers] = useState<DashboardMover[] | null>(null);
   const [regime, setRegime] = useState<LongTermSignal[] | null>(null);
   const [alloc, setAlloc] = useState<Allocation | null>(null);
+  const [layout, setLayout] = useState<WidgetId[]>(loadLayout);
+  const [editing, setEditing] = useState(false);
+
+  const applyLayout = (next: WidgetId[]) => {
+    setLayout(next);
+    saveLayout(next);
+  };
+  const move = (id: WidgetId, dir: -1 | 1) => {
+    const i = layout.indexOf(id);
+    const j = i + dir;
+    if (i < 0 || j < 0 || j >= layout.length) return;
+    const next = [...layout];
+    next[i] = next[j]!;
+    next[j] = id;
+    applyLayout(next);
+  };
+  const remove = (id: WidgetId) => applyLayout(layout.filter((x) => x !== id));
+  const add = (id: WidgetId) => applyLayout([...layout, id]);
+  const hidden = ALL_WIDGETS.filter((id) => !layout.includes(id));
 
   useEffect(() => {
     let alive = true;
@@ -353,14 +491,48 @@ export function DashboardPanel({ onGoToPortfolio }: { onGoToPortfolio: () => voi
         gap: '1.1rem',
       }}
     >
-      <div className="fade-up">
-        <p className="eyebrow" style={{ marginBottom: '0.4rem' }}>
-          Dashboard
-        </p>
-        <h1 className="display" style={{ margin: 0, fontSize: '1.75rem', lineHeight: 1.05 }}>
-          Your portfolio at a glance.
-        </h1>
+      <div className="fade-up" style={{ display: 'flex', alignItems: 'flex-end', gap: '0.8rem', flexWrap: 'wrap' }}>
+        <div>
+          <p className="eyebrow" style={{ marginBottom: '0.4rem' }}>
+            Dashboard
+          </p>
+          <h1 className="display" style={{ margin: 0, fontSize: '1.75rem', lineHeight: 1.05 }}>
+            Your portfolio at a glance.
+          </h1>
+        </div>
+        <button
+          onClick={() => setEditing((e) => !e)}
+          style={{
+            marginLeft: 'auto',
+            background: editing ? 'var(--accent-soft)' : 'transparent',
+            color: editing ? 'var(--accent)' : 'var(--text-muted)',
+            border: `1px solid ${editing ? 'var(--border-bright)' : 'var(--border)'}`,
+            borderRadius: '0.5rem',
+            padding: '0.3rem 0.7rem',
+            fontSize: '0.68rem',
+            fontWeight: 600,
+            cursor: 'pointer',
+            fontFamily: 'inherit',
+          }}
+        >
+          {editing ? 'Done' : 'Customize'}
+        </button>
       </div>
+
+      {editing && hidden.length > 0 && (
+        <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', alignItems: 'center' }}>
+          <span style={{ fontSize: '0.64rem', color: 'var(--text-dim)' }}>Add back:</span>
+          {hidden.map((id) => (
+            <button
+              key={id}
+              onClick={() => add(id)}
+              style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', borderRadius: '0.45rem', padding: '0.2rem 0.55rem', fontSize: '0.66rem', color: 'var(--text)', cursor: 'pointer', fontFamily: 'inherit' }}
+            >
+              + {WIDGET_LABEL[id]}
+            </button>
+          ))}
+        </div>
+      )}
 
       {empty ? (
         <>
@@ -386,13 +558,49 @@ export function DashboardPanel({ onGoToPortfolio }: { onGoToPortfolio: () => voi
         </>
       ) : (
         <>
-          {p && <Hero p={p} />}
-          <div style={{ display: 'flex', gap: '1.1rem', flexWrap: 'wrap' }}>
-            {p && <Allocation p={p} allocation={alloc} />}
-            <Movers movers={movers} />
-            <FearGreedGauge />
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1.1rem' }}>
+            {layout.map((id, i) => {
+              const widget =
+                id === 'kokibot' ? (
+                  <KokibotWidget onGoToBot={onGoToBot} />
+                ) : id === 'hero' ? (
+                  p && <Hero p={p} />
+                ) : id === 'allocation' ? (
+                  p && <Allocation p={p} allocation={alloc} />
+                ) : id === 'movers' ? (
+                  <Movers movers={movers} />
+                ) : id === 'feargreed' ? (
+                  <FearGreedGauge />
+                ) : (
+                  <Regime signals={regime} />
+                );
+              if (!widget) return null;
+              // Full-width rows for the wide widgets; the small three flow in rows.
+              const wide = id === 'hero' || id === 'regime' || id === 'kokibot';
+              const style: React.CSSProperties = wide ? { flex: '1 1 100%' } : { flex: '1 1 300px', minWidth: 280 };
+              return (
+                <div key={id} style={style}>
+                  {editing ? (
+                    <EditFrame
+                      label={WIDGET_LABEL[id]}
+                      onUp={i > 0 ? () => move(id, -1) : null}
+                      onDown={i < layout.length - 1 ? () => move(id, 1) : null}
+                      onRemove={() => remove(id)}
+                    >
+                      {widget}
+                    </EditFrame>
+                  ) : (
+                    widget
+                  )}
+                </div>
+              );
+            })}
           </div>
-          <Regime signals={regime} />
+          {layout.length === 0 && (
+            <p style={{ margin: 0, fontSize: '0.74rem', color: 'var(--text-dim)' }}>
+              Every widget is hidden — hit Customize to add some back.
+            </p>
+          )}
           <p style={{ margin: 0, fontSize: '0.66rem', color: 'var(--text-dim)' }}>
             Live off free market data. Allocation shows actual-vs-target drift once you set targets in the Allocation tab.
           </p>

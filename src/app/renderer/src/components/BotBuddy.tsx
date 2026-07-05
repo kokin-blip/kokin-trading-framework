@@ -1,6 +1,19 @@
 import { useMemo } from 'react';
+import type { BotView } from '../../../ipc-types';
 
 export type BotMood = 'halted' | 'sleeping' | 'watching' | 'working';
+
+/** Derive Kokibot's mood + speech line from the real bot state (shared by Bot tab + Dashboard). */
+export function botMoodFor(view: BotView | null, runningLabel: string): { mood: BotMood; line: string } {
+  if (!view) return { mood: 'sleeping', line: 'Booting up…' };
+  if (view.state.killed) return { mood: 'halted', line: 'Kill switch is on — I touch nothing until you say so.' };
+  if (!view.armed) return { mood: 'sleeping', line: 'Zzz… arm Auto · Paper up top and I’ll get to work. (Paper money only, promise.)' };
+  if (view.planSource && !view.exposure)
+    return { mood: 'watching', line: 'I’m awake but I have no target mix to manage — give me targets and watch me go.' };
+  if (view.plan?.wouldTrade)
+    return { mood: 'working', line: `Trades queued! ${view.plan.legs.length} simulated move${view.plan.legs.length === 1 ? '' : 's'} lined up for the next cycle.` };
+  return { mood: 'watching', line: `All quiet — the book is on target, so the smart move is no move. Running ${runningLabel}.` };
+}
 
 /**
  * Kokibot — the Bot tab's characterized face. Pure SVG + CSS keyframes, no

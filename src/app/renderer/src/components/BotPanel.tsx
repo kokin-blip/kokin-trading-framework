@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { InfoHint } from './InfoHint';
 import { TargetSetupModal } from './TargetSetupModal';
-import { BotBuddy, type BotMood } from './BotBuddy';
+import { BotBuddy, botMoodFor, type BotMood } from './BotBuddy';
 import type { BotView } from '../../../ipc-types';
 
 /** Auto-offer the target setup once per app session (no nagging). */
@@ -149,16 +149,7 @@ export function BotPanel() {
   const running = view?.state.resolvedStrategy ?? null;
   const runningLabel = running ? STRAT_LABEL[running] ?? running : '—';
 
-  const { mood, line } = useMemo((): { mood: BotMood; line: string } => {
-    if (!view) return { mood: 'sleeping', line: 'Booting up…' };
-    if (view.state.killed) return { mood: 'halted', line: 'Kill switch is on — I touch nothing until you say so.' };
-    if (!view.armed) return { mood: 'sleeping', line: 'Zzz… arm Auto · Paper up top and I’ll get to work. (Paper money only, promise.)' };
-    if (view.planSource && !view.exposure)
-      return { mood: 'watching', line: 'I’m awake but I have no target mix to manage — give me targets and watch me go.' };
-    if (view.plan?.wouldTrade)
-      return { mood: 'working', line: `Trades queued! ${view.plan.legs.length} simulated move${view.plan.legs.length === 1 ? '' : 's'} lined up for the next cycle.` };
-    return { mood: 'watching', line: `All quiet — the book is on target, so the smart move is no move. Running ${runningLabel}.` };
-  }, [view, runningLabel]);
+  const { mood, line } = useMemo((): { mood: BotMood; line: string } => botMoodFor(view, runningLabel), [view, runningLabel]);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>

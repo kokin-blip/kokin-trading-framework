@@ -452,6 +452,9 @@ export function App() {
                 onGoToPortfolio={() => {
                   switchTab('portfolio');
                 }}
+                onGoToBot={() => {
+                  switchTab('bot');
+                }}
               />
             )}
             {tab === 'portfolio' && <PortfolioPanel />}
