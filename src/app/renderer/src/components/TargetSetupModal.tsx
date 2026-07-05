@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { isStablecoin } from '../../../../core/portfolio/stablecoin';
 import type { AllocationTargetInput } from '../../../ipc-types';
 
 type Choice = 'risk' | 'mirror' | 'cap';
@@ -55,7 +56,8 @@ export function TargetSetupModal({ open, onClose, onSaved }: { open: boolean; on
     setError(null);
     void (async () => {
       const pv = await window.kokincrypto.getPortfolioView();
-      const priced = pv.holdings.filter((h) => (h.valueUsd ?? 0) > 0);
+      // Stablecoins are cash, not positions — never part of a target mix.
+      const priced = pv.holdings.filter((h) => (h.valueUsd ?? 0) > 0 && !isStablecoin(h.asset));
       if (!alive) return;
       if (priced.length === 0) {
         setEmpty(true);

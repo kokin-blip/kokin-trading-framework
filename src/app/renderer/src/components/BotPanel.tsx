@@ -111,6 +111,9 @@ export function BotPanel() {
   const [nowMs, setNowMs] = useState(Date.now());
   const [setupOpen, setSetupOpen] = useState(false);
   const offeredRef = useRef(false);
+  const [budgetInput, setBudgetInput] = useState(100);
+  const [fundingSource, setFundingSource] = useState<'usdc_balance' | 'debit_card'>('usdc_balance');
+  const [granting, setGranting] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -185,6 +188,101 @@ export function BotPanel() {
         </p>
       </div>
 
+      {/* Managed budget — explicit consent, paper only */}
+      {view && (
+        <div className="glass-card" style={{ padding: '1rem 1.15rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', flexWrap: 'wrap' }}>
+            <span className="eyebrow">Managed budget · explicit grant</span>
+            <InfoHint id="managedBudget" />
+          </div>
+          {view.managedBudget ? (
+            <div style={{ marginTop: '0.6rem' }}>
+              <p style={{ margin: 0, fontSize: '0.78rem' }}>
+                You granted <strong>{usd(view.managedBudget.amountUsd)}</strong> · funding preference:{' '}
+                <strong>{view.managedBudget.fundingSource === 'debit_card' ? 'debit card (~3–4%/purchase)' : 'USDC balance (~0.6%/trade)'}</strong>{' '}
+                · <span style={{ color: 'var(--tier-medium)' }}>PAPER</span> · {new Date(view.managedBudget.grantedAt).toLocaleDateString()}
+              </p>
+              <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem', flexWrap: 'wrap' }}>
+                <a
+                  href="https://www.coinbase.com/price"
+                  target="_blank"
+                  rel="noreferrer"
+                  style={{ fontSize: '0.68rem', color: 'var(--accent)', border: '1px solid var(--border-bright)', borderRadius: '0.45rem', padding: '0.25rem 0.6rem', textDecoration: 'none' }}
+                >
+                  Fund on Coinbase ↗
+                </a>
+                <button
+                  onClick={() => void window.kokincrypto.setManagedBudget(null).then(setView)}
+                  style={{ background: 'transparent', border: '1px solid var(--border)', borderRadius: '0.45rem', padding: '0.25rem 0.6rem', color: 'var(--text-muted)', cursor: 'pointer', fontFamily: 'inherit', fontSize: '0.68rem' }}
+                >
+                  Revoke
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div style={{ marginTop: '0.6rem' }}>
+              <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Let the bot manage</span>
+                <input
+                  type="number"
+                  min={10}
+                  step={25}
+                  value={budgetInput}
+                  onChange={(e) => setBudgetInput(Math.max(0, Number(e.target.value) || 0))}
+                  style={{ width: 90, textAlign: 'right', background: 'var(--surface-2)', color: 'var(--text)', border: '1px solid var(--border)', borderRadius: '0.45rem', padding: '0.3rem 0.5rem', fontFamily: 'inherit', fontSize: '0.78rem' }}
+                />
+                <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>USD, funded from</span>
+              </div>
+              <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem', flexWrap: 'wrap' }}>
+                {(
+                  [
+                    { key: 'usdc_balance' as const, label: 'USDC balance', fee: 0.006, note: 'recommended · ~0.6%/trade' },
+                    { key: 'debit_card' as const, label: 'Debit card', fee: 0.035, note: '~3–4% fee per purchase' },
+                  ]
+                ).map((o) => (
+                  <button
+                    key={o.key}
+                    onClick={() => setFundingSource(o.key)}
+                    style={{
+                      textAlign: 'left',
+                      background: fundingSource === o.key ? 'var(--surface-2)' : 'transparent',
+                      border: `1px solid ${fundingSource === o.key ? 'var(--accent)' : 'var(--border)'}`,
+                      borderRadius: '0.55rem',
+                      padding: '0.45rem 0.7rem',
+                      cursor: 'pointer',
+                      fontFamily: 'inherit',
+                      color: 'var(--text)',
+                    }}
+                  >
+                    <div style={{ fontSize: '0.74rem', fontWeight: 700 }}>{o.label}</div>
+                    <div style={{ fontSize: '0.62rem', color: o.key === 'debit_card' ? 'var(--tier-high)' : 'var(--text-dim)' }}>
+                      {o.note} · ≈ {usd(budgetInput * o.fee)} on {usd(budgetInput)}
+                    </div>
+                  </button>
+                ))}
+                <button
+                  className="btn-primary"
+                  disabled={granting || budgetInput <= 0}
+                  onClick={() => {
+                    setGranting(true);
+                    void window.kokincrypto
+                      .setManagedBudget({ amountUsd: budgetInput, fundingSource })
+                      .then(setView)
+                      .finally(() => setGranting(false));
+                  }}
+                >
+                  {granting ? 'Granting…' : 'Grant (paper)'}
+                </button>
+              </div>
+            </div>
+          )}
+          <p style={{ margin: '0.55rem 0 0', fontSize: '0.6rem', color: 'var(--text-dim)', lineHeight: 1.5 }}>
+            Granting seeds the paper wallet to this amount — no real money moves, ever, in this build. The grant (amount + funding choice)
+            is the consent record a future live sleeve would require, and live stays disabled until the evidence gate is fully met.
+          </p>
+        </div>
+      )}
+
       {/* Decision pipeline */}
       {view && (
         <div className="glass-card" style={{ padding: '1.1rem 1.25rem' }}>
@@ -216,6 +314,11 @@ export function BotPanel() {
                     <span style={{ flex: 1, background: 'var(--surface-2)' }} />
                   </div>
                   {view.exposure.investedPct.toFixed(0)}% invested · {view.exposure.cashPct.toFixed(0)}% cash
+                  {view.dryPowderUsd > 0 && (
+                    <div style={{ fontSize: '0.62rem', color: 'var(--text-muted)', marginTop: '0.2rem' }}>
+                      + {usd(view.dryPowderUsd)} USDC dry powder — redeployed on the tested re-entry (trend resuming / vol normalizing), not dip guesses.
+                    </div>
+                  )}
                   {view.targets.length > 0 && (
                     <div style={{ marginTop: '0.3rem', fontSize: '0.62rem', color: 'var(--text-muted)' }}>
                       {view.targets.map((t) => `${t.symbol} ${t.weightPct.toFixed(0)}%`).join(' · ')}

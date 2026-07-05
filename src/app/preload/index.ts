@@ -123,6 +123,9 @@ const api: KokinCryptoAPI = {
 
   getNewsView: () => ipcRenderer.invoke(IPC.NEWS_VIEW) as ReturnType<KokinCryptoAPI['getNewsView']>,
 
+  setManagedBudget: (budget) =>
+    ipcRenderer.invoke(IPC.BOT_SET_BUDGET, budget) as ReturnType<KokinCryptoAPI['setManagedBudget']>,
+
   getMetaLabelStudy: () =>
     ipcRenderer.invoke(IPC.META_LABEL_STUDY) as ReturnType<KokinCryptoAPI['getMetaLabelStudy']>,
 

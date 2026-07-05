@@ -135,6 +135,16 @@ export interface BotPlanLeg {
   reason: string | null;
 }
 
+/** How the user intends to fund the managed budget on Coinbase. */
+export type BudgetFundingSource = 'usdc_balance' | 'debit_card';
+
+/** The explicitly-granted bot budget (paper today; the live sleeve's consent record). */
+export interface ManagedBudget {
+  amountUsd: number;
+  fundingSource: BudgetFundingSource;
+  grantedAt: number;
+}
+
 /** Live view of the paper bot: what it's running, planning, and has done. */
 export interface BotView {
   state: AutoTradeState;
@@ -146,6 +156,10 @@ export interface BotView {
   planSource: 'paper' | 'real' | null;
   /** Resolved policy exposure: invested vs cash, percent. */
   exposure: { investedPct: number; cashPct: number } | null;
+  /** Live value of held stablecoins in the planning book — real-world dry powder. */
+  dryPowderUsd: number;
+  /** The explicitly-granted budget, or null when never granted. */
+  managedBudget: ManagedBudget | null;
   /** Resolved policy targets (top slices), percent weights. */
   targets: { symbol: string; weightPct: number }[];
   /** Dry-run of the next action: intents after guardrails. Nothing is executed. */
@@ -835,6 +849,7 @@ export const IPC = {
   TAX_PREVIEW: 'kokincrypto:tax:preview',
   BOT_VIEW: 'kokincrypto:autotrade:bot-view',
   NEWS_VIEW: 'kokincrypto:news:view',
+  BOT_SET_BUDGET: 'kokincrypto:autotrade:set-budget',
   STRATEGY_CONFIG_GET: 'kokincrypto:autotrade:config-get',
   STRATEGY_CONFIG_SET: 'kokincrypto:autotrade:config-set',
   PLAYBACK_DATA: 'kokincrypto:playback:data',
@@ -956,6 +971,7 @@ export interface KokinCryptoAPI {
   getSaleTaxPreview(assetId: string, quantity: number, proceedsUsd: number): Promise<SaleTaxPreviewView>;
   getBotView(): Promise<BotView>;
   getNewsView(): Promise<NewsView>;
+  setManagedBudget(budget: { amountUsd: number; fundingSource: BudgetFundingSource } | null): Promise<BotView>;
   /** Supervised meta-label study (triple-barrier + purged-CV logistic) over the base mix. */
   getMetaLabelStudy(): Promise<MetaLabelStudyView>;
   /** The signal strategy's tunable tilt config. */

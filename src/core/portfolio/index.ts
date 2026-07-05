@@ -28,3 +28,4 @@ export type {
 } from './contribution';
 export { previewSaleTax, compareSaleTax, DEFAULT_TAX_RATES } from './tax-aware';
 export type { SaleTaxPreview, SaleTaxComparison, TaxRateAssumption } from './tax-aware';
+export { isStablecoin, STABLECOIN_SYMBOLS } from './stablecoin';

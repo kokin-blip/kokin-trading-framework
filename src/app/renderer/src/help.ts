@@ -214,6 +214,10 @@ export const HELP: Record<string, HelpEntry> = {
     title: 'News & policy',
     body: 'Free market headlines (CoinDesk, Cointelegraph, Decrypt) plus OFFICIAL policy items \u2014 the Federal Register\u2019s crypto-relevant rulemaking and SEC press releases \u2014 so a law passing shows up here and as a native alert. Strictly awareness: news can\u2019t be backtested (no clean historical archive aligned to prices), so it can never pass the evidence gate and is never wired into the strategy. Headlines usually LAG price; expect them to explain moves, not predict them.',
   },
+  managedBudget: {
+    title: 'Managed budget',
+    body: 'You explicitly grant the bot a specific dollar amount and choose how it would be funded on Coinbase: from a USDC balance (~0.6% per trade \u2014 recommended) or your debit card (~3\u20134% fee per purchase \u2014 Coinbase\u2019s card pricing, shown so the cost is never a surprise). Today the grant only sizes the PAPER wallet \u2014 no real money moves. The recorded consent (amount + funding source) is exactly what a future live sleeve would require, and live trading stays disabled until the evidence gate\u2019s four checks are met. Held stablecoins count as dry powder: cash the strategy redeploys when its tested re-entry conditions fire, not on dip guesses.',
+  },
   botTab: {
     title: 'Bot',
     body: 'A live window into the paper automation: which strategy it\u2019s running (and why, when \u2726 Auto picked it), a dry-run of its next decision \u2014 read the market, size targets, pass guardrails, act \u2014 the countdown to its next cycle, and everything it has done. It only ever moves paper money; live trading does not exist in this build. If the pipeline shows \u201cwould hold,\u201d the book is already on target \u2014 doing nothing is a decision too.',

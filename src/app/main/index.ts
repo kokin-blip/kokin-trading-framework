@@ -89,6 +89,7 @@ import {
   planContribution,
   dayKey,
   compareSaleTax,
+  isStablecoin,
 } from '../../core/portfolio';
 import type {
   AssetRef,
@@ -194,6 +195,8 @@ import {
   type SaleTaxPreviewView,
   type BotView,
   type NewsView,
+  type ManagedBudget,
+  type BudgetFundingSource,
   type PlaybackData,
   type PaperResult,
   type PaperWalletView,
@@ -803,7 +806,11 @@ async function getAllocationView(): Promise<AllocationView> {
  * flag `fellBack`. A suggestion only — the user tweaks before saving; nothing executes.
  */
 async function getSuggestedTargets(method: AllocationMethod = 'market_cap'): Promise<SuggestedTargets> {
-  const assets = (await pricedHoldings()).map((h) => h.asset);
+  // Stablecoins are cash, not positions — never suggest allocating INTO them
+  // (inverse-vol/HRP would otherwise pour everything into a ~0-vol asset).
+  const assets = (await pricedHoldings())
+    .map((h) => h.asset)
+    .filter((a) => !isStablecoin(a));
   if (assets.length === 0) return { targets: [], method: 'equal_weight' };
 
   const equalWeight = (): SuggestedTargets => {
@@ -1478,11 +1485,12 @@ async function resolveMixCloses(coinId?: string): Promise<MixCloses> {
     basedOn = 'targets';
     label = 'your targets';
     baseMix = stored.targets;
-  } else if (holdings.length > 0) {
+  } else if (holdings.some((h) => !isStablecoin(h.asset))) {
     basedOn = 'holdings';
     label = 'your holdings';
-    const w = 1 / holdings.length;
-    baseMix = holdings.map((h) => ({ assetId: h.asset.id, weight: w }));
+    const risk = holdings.filter((h) => !isStablecoin(h.asset));
+    const w = 1 / risk.length;
+    baseMix = risk.map((h) => ({ assetId: h.asset.id, weight: w }));
   } else {
     basedOn = 'majors';
     label = 'the majors';
@@ -1591,6 +1599,45 @@ function getSaleTaxPreview(assetId: string, quantity: number, proceedsUsd: numbe
  * of its NEXT action (policy → plan → guardrails; nothing executed), its
  * cooldown clock, and the recent activity trail. Pure observability.
  */
+const MANAGED_BUDGET_KEY = 'managed_budget';
+
+function readManagedBudget(): ManagedBudget | null {
+  const raw = readJsonSetting<Partial<ManagedBudget>>(MANAGED_BUDGET_KEY, {});
+  const amount = Number(raw.amountUsd);
+  const src = raw.fundingSource;
+  if (!Number.isFinite(amount) || amount <= 0) return null;
+  if (src !== 'usdc_balance' && src !== 'debit_card') return null;
+  const grantedAt = Number(raw.grantedAt);
+  return { amountUsd: amount, fundingSource: src, grantedAt: Number.isFinite(grantedAt) ? grantedAt : Date.now() };
+}
+
+/**
+ * Record (or revoke, with null) the explicitly-granted bot budget. PAPER ONLY
+ * today: granting seeds/resizes the pretend wallet; the stored grant (amount +
+ * funding source) is the consent record a future live sleeve would honor after
+ * the evidence gate — nothing here charges or moves real money.
+ */
+async function setManagedBudget(
+  budget: { amountUsd: number; fundingSource: BudgetFundingSource } | null,
+): Promise<BotView> {
+  if (!db) return getBotView();
+  if (budget === null) {
+    setSetting(MANAGED_BUDGET_KEY, '{}', db);
+    return getBotView();
+  }
+  const amountUsd = Math.max(0, Number(budget.amountUsd) || 0);
+  const fundingSource: BudgetFundingSource =
+    budget.fundingSource === 'debit_card' ? 'debit_card' : 'usdc_balance';
+  if (amountUsd <= 0) return getBotView();
+  const record: ManagedBudget = { amountUsd, fundingSource, grantedAt: Date.now() };
+  setSetting(MANAGED_BUDGET_KEY, JSON.stringify(record), db);
+  // Seed/resize the paper wallet to the granted amount (holdings first, else tracked).
+  const holdings = await pricedHoldings();
+  const source = holdings.length > 0 ? 'portfolio' : 'tracked';
+  await seedPaperWalletEvenBudget({ budgetUsd: amountUsd, source }).catch(() => null);
+  return getBotView();
+}
+
 async function getBotView(): Promise<BotView> {
   const now = Date.now();
   const state = getAutoTrade();
@@ -1604,6 +1651,8 @@ async function getBotView(): Promise<BotView> {
   let exposure: BotView['exposure'] = null;
   let targets: BotView['targets'] = [];
   let plan: BotView['plan'] = null;
+  let dryPowderUsd = 0;
+  const managedBudget = readManagedBudget();
 
   if (running) {
     const stored = listPaperPositions();
@@ -1615,6 +1664,9 @@ async function getBotView(): Promise<BotView> {
       holdings = await pricedHoldings();
       planSource = holdings.length > 0 ? 'real' : null;
     }
+    dryPowderUsd = holdings
+      .filter((h) => isStablecoin(h.asset))
+      .reduce((sum, h) => sum + Math.max(0, h.valueUsd ?? 0), 0);
     if (holdings.length > 0) {
       const policy = policyForStrategy(running, holdings);
       // No saved allocation targets → the policy is empty; report that rather
@@ -1626,6 +1678,8 @@ async function getBotView(): Promise<BotView> {
           monitorEnabled: monitor.enabled,
           planSource,
           exposure: null,
+          dryPowderUsd,
+          managedBudget,
           targets: [],
           plan: null,
           lastRunAt: lastApplied?.at ?? null,
@@ -1670,6 +1724,8 @@ async function getBotView(): Promise<BotView> {
     monitorEnabled: monitor.enabled,
     planSource,
     exposure,
+    dryPowderUsd,
+    managedBudget,
     targets,
     plan,
     lastRunAt: lastApplied?.at ?? null,
@@ -1792,9 +1848,10 @@ async function getContributionPlan(
   if (stored.targets.length > 0) {
     basedOn = 'targets';
     targets = stored.targets;
-  } else if (holdings.length > 0) {
+  } else if (holdings.some((h) => !isStablecoin(h.asset))) {
     basedOn = 'holdings';
-    targets = holdings.map((h) => ({ assetId: h.asset.id, weight: 1 / holdings.length }));
+    const risk = holdings.filter((h) => !isStablecoin(h.asset));
+    targets = risk.map((h) => ({ assetId: h.asset.id, weight: 1 / risk.length }));
   }
 
   const scenarios: { label: string; annualReturnPct: number }[] = [];
@@ -3049,6 +3106,16 @@ async function buildBotContext(): Promise<string> {
     } else if (bot.planSource) {
       lines.push('- sizing: no allocation targets saved yet, so the bot has nothing to manage.');
     }
+    if (bot.dryPowderUsd > 0) {
+      lines.push(
+        `- dry powder: $${bot.dryPowderUsd.toFixed(2)} in stablecoins — treated as cash, redeployed only when the strategy's tested re-entry conditions fire (trend resuming / volatility normalizing), never on dip guesses.`,
+      );
+    }
+    if (bot.managedBudget) {
+      lines.push(
+        `- managed budget: the user explicitly granted $${bot.managedBudget.amountUsd} (funding preference: ${bot.managedBudget.fundingSource === 'debit_card' ? 'debit card (~3-4% fee per purchase)' : 'USDC balance (~0.6% per trade)'}) — PAPER only today.`,
+      );
+    }
     if (bot.plan) {
       lines.push(
         bot.plan.wouldTrade
@@ -4004,6 +4071,11 @@ function registerIpc(): void {
   );
   ipcMain.handle(IPC.BOT_VIEW, () => getBotView());
   ipcMain.handle(IPC.NEWS_VIEW, () => getNewsView());
+  ipcMain.handle(
+    IPC.BOT_SET_BUDGET,
+    (_event, budget: { amountUsd: number; fundingSource: BudgetFundingSource } | null) =>
+      setManagedBudget(budget),
+  );
   ipcMain.handle(IPC.STRATEGY_BACKTEST, (_event, rebalanceEveryDays?: number) =>
     getStrategyBacktest(rebalanceEveryDays),
   );

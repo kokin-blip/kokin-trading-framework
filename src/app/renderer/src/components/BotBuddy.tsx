@@ -12,6 +12,8 @@ export function botMoodFor(view: BotView | null, runningLabel: string): { mood: 
     return { mood: 'watching', line: 'I’m awake but I have no target mix to manage — give me targets and watch me go.' };
   if (view.plan?.wouldTrade)
     return { mood: 'working', line: `Trades queued! ${view.plan.legs.length} simulated move${view.plan.legs.length === 1 ? '' : 's'} lined up for the next cycle.` };
+  if (view.dryPowderUsd > 0 && view.exposure !== null && view.exposure.investedPct < 50)
+    return { mood: 'watching', line: `Sitting on $${Math.round(view.dryPowderUsd)} of dry powder — I redeploy when the tested re-entry conditions fire, not on dip guesses. Running ${runningLabel}.` };
   return { mood: 'watching', line: `All quiet — the book is on target, so the smart move is no move. Running ${runningLabel}.` };
 }
 
