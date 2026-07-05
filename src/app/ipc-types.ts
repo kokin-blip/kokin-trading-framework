@@ -119,6 +119,47 @@ export type { ContributionCadence, ContributionPlan, ContributionProjection, Pla
 export type { EvidenceSnapshot, EvidenceGateItem, EvidenceGateStatus };
 export type { SaleTaxComparison, SaleTaxPreview, TaxRateAssumption };
 
+/** One planned (dry-run) bot trade leg. */
+export interface BotPlanLeg {
+  symbol: string;
+  side: 'buy' | 'sell';
+  amountUsd: number;
+  reason: string | null;
+}
+
+/** Live view of the paper bot: what it's running, planning, and has done. */
+export interface BotView {
+  state: AutoTradeState;
+  /** True when mode=paper and the kill switch is off (the bot may act). */
+  armed: boolean;
+  /** Paper monitor (activity recording) enabled. */
+  monitorEnabled: boolean;
+  /** What book the dry-run plan below is against. */
+  planSource: 'paper' | 'real' | null;
+  /** Resolved policy exposure: invested vs cash, percent. */
+  exposure: { investedPct: number; cashPct: number } | null;
+  /** Resolved policy targets (top slices), percent weights. */
+  targets: { symbol: string; weightPct: number }[];
+  /** Dry-run of the next action: intents after guardrails. Nothing is executed. */
+  plan: {
+    legs: BotPlanLeg[];
+    skipped: { symbol: string; side: string; reason: string }[];
+    warnings: string[];
+    turnoverUsd: number;
+    estCostUsd: number;
+    wouldTrade: boolean;
+  } | null;
+  lastRunAt: number | null;
+  /** When the bot may act next (armed + monitor on); null when idle. */
+  nextRunAt: number | null;
+  cooldownMs: number;
+  /** Recent activity tail, newest first. */
+  events: PaperActivityEvent[];
+  /** Paper equity trail for the sparkline. */
+  equity: PaperEquityPoint[];
+  asOf: number;
+}
+
 /** Sale tax preview + the rate assumptions it used (Settings). */
 export interface SaleTaxPreviewView {
   comparison: SaleTaxComparison | null;
@@ -784,6 +825,7 @@ export const IPC = {
   CONTRIBUTION_PLAN: 'kokincrypto:portfolio:contribution-plan',
   EVIDENCE_TRACKER: 'kokincrypto:autotrade:evidence',
   TAX_PREVIEW: 'kokincrypto:tax:preview',
+  BOT_VIEW: 'kokincrypto:autotrade:bot-view',
   STRATEGY_CONFIG_GET: 'kokincrypto:autotrade:config-get',
   STRATEGY_CONFIG_SET: 'kokincrypto:autotrade:config-set',
   PLAYBACK_DATA: 'kokincrypto:playback:data',
@@ -903,6 +945,7 @@ export interface KokinCryptoAPI {
   getContributionPlan(budgetUsd: number, cadence: ContributionCadence): Promise<ContributionPlanView>;
   getEvidenceTracker(): Promise<EvidenceTrackerView>;
   getSaleTaxPreview(assetId: string, quantity: number, proceedsUsd: number): Promise<SaleTaxPreviewView>;
+  getBotView(): Promise<BotView>;
   /** Supervised meta-label study (triple-barrier + purged-CV logistic) over the base mix. */
   getMetaLabelStudy(): Promise<MetaLabelStudyView>;
   /** The signal strategy's tunable tilt config. */

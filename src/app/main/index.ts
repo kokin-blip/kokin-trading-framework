@@ -55,6 +55,7 @@ import {
   TILT_PRESETS,
   backtestStrategies,
   pickAutoStrategy,
+  estimateTurnoverCostUsd,
   evidenceFromBacktest,
   evidenceGateChecklist,
   DEFAULT_TRADE_COST_CONFIG,
@@ -189,6 +190,7 @@ import {
   type ContributionPlanView,
   type EvidenceTrackerView,
   type SaleTaxPreviewView,
+  type BotView,
   type PlaybackData,
   type PaperResult,
   type PaperWalletView,
@@ -1579,6 +1581,101 @@ function getSaleTaxPreview(assetId: string, quantity: number, proceedsUsd: numbe
   const openLots = listTaxLots(db, true);
   const comparison = compareSaleTax(openLots, assetId, qty, proceeds, settings.costBasisMethod, rates, now);
   return { comparison: comparison.previews.some((p) => p.shortfall < qty) ? comparison : null, rates, asOf: now };
+}
+
+/**
+ * Live bot view (Bot tab): what the paper automation is running, the dry-run
+ * of its NEXT action (policy → plan → guardrails; nothing executed), its
+ * cooldown clock, and the recent activity trail. Pure observability.
+ */
+async function getBotView(): Promise<BotView> {
+  const now = Date.now();
+  const state = getAutoTrade();
+  const armed = canExecute(state.mode, state.killed);
+  const monitor = readPaperMonitor();
+  const activity = readPaperActivity();
+  const lastApplied = readPaperAutoApplied();
+  const running = state.resolvedStrategy;
+
+  let planSource: BotView['planSource'] = null;
+  let exposure: BotView['exposure'] = null;
+  let targets: BotView['targets'] = [];
+  let plan: BotView['plan'] = null;
+
+  if (running) {
+    const stored = listPaperPositions();
+    let holdings: Holding[];
+    if (stored.length > 0) {
+      holdings = await paperHoldingsFromStoredPositions(stored);
+      planSource = 'paper';
+    } else {
+      holdings = await pricedHoldings();
+      planSource = holdings.length > 0 ? 'real' : null;
+    }
+    if (holdings.length > 0) {
+      const policy = policyForStrategy(running, holdings);
+      // No saved allocation targets → the policy is empty; report that rather
+      // than a misleading "100% cash defensive" read.
+      if (policy.targets.length === 0) {
+        return {
+          state,
+          armed,
+          monitorEnabled: monitor.enabled,
+          planSource,
+          exposure: null,
+          targets: [],
+          plan: null,
+          lastRunAt: lastApplied?.at ?? null,
+          nextRunAt: armed && monitor.enabled ? (lastApplied ? lastApplied.at + PAPER_AUTO_APPLY_COOLDOWN_MS : now) : null,
+          cooldownMs: PAPER_AUTO_APPLY_COOLDOWN_MS,
+          events: [...activity.events].sort((a, b) => b.at - a.at).slice(0, 12),
+          equity: activity.equity.slice(-180),
+          asOf: now,
+        };
+      }
+      const invested = Math.min(1, policy.targets.reduce((sum, t) => sum + Math.max(0, t.weight), 0));
+      exposure = { investedPct: invested * 100, cashPct: Math.max(0, 1 - invested) * 100 };
+      targets = [...policy.targets]
+        .filter((t) => t.weight > 0)
+        .sort((a, b) => b.weight - a.weight)
+        .slice(0, 8)
+        .map((t) => ({ symbol: t.assetId, weightPct: t.weight * 100 }));
+      const guarded = applyAutoTradeGuardrails(planAutoRebalance(holdings, policy, now), holdings);
+      const turnoverUsd = guarded.intents.reduce((sum, i) => sum + Math.abs(i.amountUsd), 0);
+      plan = {
+        legs: guarded.intents.map((i) => ({
+          symbol: i.asset.symbol.toUpperCase(),
+          side: i.side,
+          amountUsd: i.amountUsd,
+          reason: i.reason ?? null,
+        })),
+        skipped: guarded.skippedTrades.map((t) => ({ symbol: t.symbol, side: t.side, reason: t.reason })),
+        warnings: guarded.warnings,
+        turnoverUsd,
+        estCostUsd: estimateTurnoverCostUsd(turnoverUsd, DEFAULT_TRADE_COST_CONFIG),
+        wouldTrade: guarded.intents.length > 0,
+      };
+    }
+  }
+
+  const nextRunAt =
+    armed && monitor.enabled ? (lastApplied ? lastApplied.at + PAPER_AUTO_APPLY_COOLDOWN_MS : now) : null;
+
+  return {
+    state,
+    armed,
+    monitorEnabled: monitor.enabled,
+    planSource,
+    exposure,
+    targets,
+    plan,
+    lastRunAt: lastApplied?.at ?? null,
+    nextRunAt,
+    cooldownMs: PAPER_AUTO_APPLY_COOLDOWN_MS,
+    events: [...activity.events].sort((a, b) => b.at - a.at).slice(0, 12),
+    equity: activity.equity.slice(-180),
+    asOf: now,
+  };
 }
 
 /**
@@ -3786,6 +3883,7 @@ function registerIpc(): void {
   ipcMain.handle(IPC.TAX_PREVIEW, (_event, assetId: string, quantity: number, proceedsUsd: number) =>
     getSaleTaxPreview(assetId, quantity, proceedsUsd),
   );
+  ipcMain.handle(IPC.BOT_VIEW, () => getBotView());
   ipcMain.handle(IPC.STRATEGY_BACKTEST, (_event, rebalanceEveryDays?: number) =>
     getStrategyBacktest(rebalanceEveryDays),
   );

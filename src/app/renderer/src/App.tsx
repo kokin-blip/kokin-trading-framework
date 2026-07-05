@@ -8,6 +8,7 @@ import { PortfolioPanel } from './components/PortfolioPanel';
 import { AllocationPanel } from './components/AllocationPanel';
 import { TaxPanel } from './components/TaxPanel';
 import { PerformancePanel } from './components/PerformancePanel';
+import { BotPanel } from './components/BotPanel';
 import { PaperWalletPanel } from './components/PaperWalletPanel';
 import { WatchlistPanel } from './components/WatchlistPanel';
 import { SettingsPanel } from './components/SettingsPanel';
@@ -28,6 +29,7 @@ export type Tab =
   | 'charts'
   | 'longterm'
   | 'paper'
+  | 'bot'
   | 'recommend'
   | 'social'
   | 'watch'
@@ -44,6 +46,7 @@ const ORDER: Tab[] = [
   'charts',
   'longterm',
   'paper',
+  'bot',
   'recommend',
   'social',
   'watch',
@@ -128,6 +131,17 @@ function Icon({ id }: { id: Tab }) {
         <path d="M7 15h4" />
       </svg>
     );
+  if (id === 'bot')
+    return (
+      <svg {...common}>
+        <rect x="5" y="8" width="14" height="10" rx="2" />
+        <path d="M12 8V4" />
+        <circle cx="12" cy="3.2" r="0.9" fill="currentColor" stroke="none" />
+        <circle cx="9.5" cy="12.5" r="1" fill="currentColor" stroke="none" />
+        <circle cx="14.5" cy="12.5" r="1" fill="currentColor" stroke="none" />
+        <path d="M9.5 15.5h5" />
+      </svg>
+    );
   if (id === 'watch')
     return (
       <svg {...common}>
@@ -176,6 +190,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'charts', label: 'Charts' },
   { id: 'longterm', label: 'Long-term' },
   { id: 'paper', label: 'Paper' },
+  { id: 'bot', label: 'Bot' },
   { id: 'recommend', label: 'Buys' },
   { id: 'social', label: 'Social' },
   { id: 'watch', label: 'Watch' },
@@ -453,6 +468,7 @@ export function App() {
             {tab === 'charts' && <ChartsPanel initialCoinId={chartCoin} />}
             {tab === 'longterm' && <LongTermPanel />}
             {tab === 'paper' && <PaperWalletPanel />}
+            {tab === 'bot' && <BotPanel />}
             {tab === 'recommend' && <RecommendationsPanel />}
             {tab === 'social' && <SocialPanel />}
             {tab === 'watch' && <WatchlistPanel />}

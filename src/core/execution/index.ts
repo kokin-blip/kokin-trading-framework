@@ -63,6 +63,7 @@ export {
 export {
   estimateTradeCost,
   estimatePlanCosts,
+  estimateTurnoverCostUsd,
   DEFAULT_TRADE_COST_CONFIG,
   type CostableTrade,
   type TradeCostConfig,

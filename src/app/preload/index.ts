@@ -119,6 +119,8 @@ const api: KokinCryptoAPI = {
       KokinCryptoAPI['getSaleTaxPreview']
     >,
 
+  getBotView: () => ipcRenderer.invoke(IPC.BOT_VIEW) as ReturnType<KokinCryptoAPI['getBotView']>,
+
   getMetaLabelStudy: () =>
     ipcRenderer.invoke(IPC.META_LABEL_STUDY) as ReturnType<KokinCryptoAPI['getMetaLabelStudy']>,
 

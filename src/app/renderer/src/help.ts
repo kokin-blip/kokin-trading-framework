@@ -210,6 +210,10 @@ export const HELP: Record<string, HelpEntry> = {
     title: 'Calmar ratio',
     body: 'Annual return divided by the worst drawdown. Higher is better — how much growth you got for the pain of the deepest dip.',
   },
+  botTab: {
+    title: 'Bot',
+    body: 'A live window into the paper automation: which strategy it\u2019s running (and why, when \u2726 Auto picked it), a dry-run of its next decision \u2014 read the market, size targets, pass guardrails, act \u2014 the countdown to its next cycle, and everything it has done. It only ever moves paper money; live trading does not exist in this build. If the pipeline shows \u201cwould hold,\u201d the book is already on target \u2014 doing nothing is a decision too.',
+  },
   saleTaxPreview: {
     title: 'Sale tax preview',
     body: 'Before you record a sale, the app dry-runs it against your actual tax lots under every cost-basis method (FIFO/LIFO/HIFO/Average) and shows the short-term vs long-term gain split, the estimated tax at your assumed rates, and what you\u2019d actually keep under each. The cheapest method for THIS sale gets flagged \u2014 short-term gains are taxed at your higher ordinary rate, so which lots a sale draws from genuinely changes what you keep. A sale that realizes a loss is flagged as a tax-loss harvest. Estimates at your Settings rates \u2014 not tax advice.',
