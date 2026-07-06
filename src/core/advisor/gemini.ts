@@ -35,13 +35,15 @@ export async function askGemini(http: HttpClient, opts: GeminiOptions): Promise<
   if (!apiKey || history.length === 0 || !http.postJson) return null;
 
   const system = extraSystem ? `${ADVISOR_SYSTEM_PROMPT}\n\n${extraSystem}` : ADVISOR_SYSTEM_PROMPT;
-  const url = `${HOST}/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const url = `${HOST}/models/${model}:generateContent`;
   const body = {
     systemInstruction: { parts: [{ text: system }] },
     contents: history.map((t) => ({ role: t.role, parts: [{ text: t.text }] })),
   };
 
-  const res = await http.postJson<GeminiResponse>(url, body);
+  const res = await http.postJson<GeminiResponse>(url, body, {
+    headers: { 'x-goog-api-key': apiKey },
+  });
   if (!res.ok) return null;
   const text = res.data.candidates?.[0]?.content?.parts?.[0]?.text;
   return typeof text === 'string' && text.trim() ? text.trim() : null;

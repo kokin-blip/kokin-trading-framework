@@ -35,7 +35,7 @@ export async function synthesizeSpeech(http: HttpClient, opts: TtsOptions): Prom
   const { apiKey, voice, text, model = DEFAULT_TTS_MODEL } = opts;
   if (!apiKey || !text.trim() || !http.postJson) return null;
 
-  const url = `${HOST}/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const url = `${HOST}/models/${model}:generateContent`;
   const body = {
     contents: [{ parts: [{ text }] }],
     generationConfig: {
@@ -44,7 +44,9 @@ export async function synthesizeSpeech(http: HttpClient, opts: TtsOptions): Prom
     },
   };
 
-  const res = await http.postJson<TtsResponse>(url, body);
+  const res = await http.postJson<TtsResponse>(url, body, {
+    headers: { 'x-goog-api-key': apiKey },
+  });
   if (!res.ok) return null;
   const inline = res.data.candidates?.[0]?.content?.parts?.[0]?.inlineData;
   if (!inline || typeof inline.data !== 'string') return null;

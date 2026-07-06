@@ -44,6 +44,7 @@ function DsrTrail({ view }: { view: EvidenceTrackerView }) {
  */
 export function EvidenceTrackerCard() {
   const [view, setView] = useState<EvidenceTrackerView | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -68,12 +69,33 @@ export function EvidenceTrackerCard() {
 
   const { gate } = view;
   const metCount = gate.items.filter((i) => i.met).length;
+  async function exportReport() {
+    setMsg(null);
+    const r = await window.kokincrypto.exportEvidenceReport();
+    setMsg(r.ok ? `Report exported: ${r.path}` : r.error ?? 'Export cancelled.');
+  }
 
   return (
     <div className="glass-card" style={{ padding: '1.1rem 1.25rem' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
         <span className="eyebrow">Evidence tracker · path to live</span>
         <InfoHint id="evidenceTracker" />
+        <button
+          type="button"
+          onClick={() => void exportReport()}
+          style={{
+            background: 'transparent',
+            border: '1px solid var(--border)',
+            borderRadius: '0.5rem',
+            color: 'var(--text-muted)',
+            cursor: 'pointer',
+            fontFamily: 'inherit',
+            fontSize: '0.66rem',
+            padding: '0.18rem 0.5rem',
+          }}
+        >
+          Export report
+        </button>
         <span
           style={{
             marginLeft: 'auto',
@@ -119,6 +141,7 @@ export function EvidenceTrackerCard() {
       <p style={{ margin: '0.7rem 0 0', fontSize: '0.66rem', color: 'var(--text-muted)', lineHeight: 1.5 }}>
         {gate.summary}
       </p>
+      {msg && <p style={{ margin: '0.35rem 0 0', fontSize: '0.62rem', color: 'var(--accent)', wordBreak: 'break-word' }}>{msg}</p>}
     </div>
   );
 }

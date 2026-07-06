@@ -48,6 +48,20 @@ describe('HttpClient', () => {
     expect(JSON.parse(captured?.body as string)).toEqual({ method: 'eth_getBalance' });
   });
 
+  it('postJson preserves caller-supplied headers', async () => {
+    let captured: RequestInit | undefined;
+    const client = createHttpClient({
+      fetch: async (_url, init) => {
+        captured = init;
+        return makeResponse(true, 200, { ok: true });
+      },
+      maxRetries: 0,
+    });
+    await client.postJson!('https://api.example', { ok: true }, { headers: { 'x-test': 'yes' } });
+    expect((captured?.headers as Record<string, string>)['x-test']).toBe('yes');
+    expect((captured?.headers as Record<string, string>)['Content-Type']).toBe('application/json');
+  });
+
   it('postJson degrades to ok:false on a network error', async () => {
     const client = createHttpClient({
       fetch: async () => {

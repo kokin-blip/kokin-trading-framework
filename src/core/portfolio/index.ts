@@ -29,3 +29,5 @@ export type {
 export { previewSaleTax, compareSaleTax, DEFAULT_TAX_RATES } from './tax-aware';
 export type { SaleTaxPreview, SaleTaxComparison, TaxRateAssumption } from './tax-aware';
 export { isStablecoin, STABLECOIN_SYMBOLS } from './stablecoin';
+export { parsePortfolioCsv } from './import-csv';
+export type { CsvTradeAction, CsvTradeRow, CsvImportSkip, CsvImportParseResult } from './import-csv';

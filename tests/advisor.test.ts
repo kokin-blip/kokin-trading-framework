@@ -2,13 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { askGemini, ADVISOR_SYSTEM_PROMPT, matchHelp } from '../src/core/advisor';
 import type { HttpClient, HttpResult } from '../src/core/http';
 
-function http(result: HttpResult<unknown>, capture?: (url: string, body: unknown) => void): HttpClient {
+function http(result: HttpResult<unknown>, capture?: (url: string, body: unknown, init?: RequestInit) => void): HttpClient {
   return {
     getJson<T>(): Promise<HttpResult<T>> {
       return Promise.resolve({ ok: false, status: 0, reason: 'network', retried: 0 });
     },
-    postJson<T>(url: string, body: unknown): Promise<HttpResult<T>> {
-      capture?.(url, body);
+    postJson<T>(url: string, body: unknown, init?: RequestInit): Promise<HttpResult<T>> {
+      capture?.(url, body, init);
       return Promise.resolve(result as HttpResult<T>);
     },
   };
@@ -18,11 +18,13 @@ describe('askGemini', () => {
   it('sends the system prompt + history and returns the reply text', async () => {
     let sentUrl = '';
     let sentBody: unknown;
+    let sentInit: RequestInit | undefined;
     const client = http(
       { ok: true, status: 200, data: { candidates: [{ content: { parts: [{ text: 'Hello!' }] } }] } },
-      (u, b) => {
+      (u, b, init) => {
         sentUrl = u;
         sentBody = b;
+        sentInit = init;
       },
     );
     const out = await askGemini(client, {
@@ -32,7 +34,8 @@ describe('askGemini', () => {
     });
     expect(out).toBe('Hello!');
     expect(sentUrl).toContain('gemini-2.5-flash:generateContent');
-    expect(sentUrl).toContain('key=k');
+    expect(sentUrl).not.toContain('key=');
+    expect((sentInit?.headers as Record<string, string>)['x-goog-api-key']).toBe('k');
     const body = sentBody as { systemInstruction: { parts: { text: string }[] }; contents: unknown[] };
     expect(body.systemInstruction.parts[0]!.text).toBe(ADVISOR_SYSTEM_PROMPT);
     expect(body.contents).toHaveLength(1);

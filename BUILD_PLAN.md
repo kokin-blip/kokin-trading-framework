@@ -45,19 +45,21 @@ The passive loop and the paper/strategy layer are built end-to-end (see vault fo
 
 ## 🔜 Next (active)
 
-1. **Family-ready release polish** — make the unsigned/manual install path easy for family:
-   in-app safety/data guidance, setup checklist, local backup/export/restore, and a repeatable
-   release checklist.
-2. **Portfolio import/export completeness** — CSV import for manual exchange history and a
-   tax-season packet export (disposals, lots, harvest opportunities, settings summary).
-3. **Paper/evidence reporting** — export the latest evidence snapshot/scoreboard and keep
-   strategy work paper-only until the evidence gate remains convincing. LIVE stays disabled.
+1. **Family-ready release QA** — run the repeatable release checklist against packaged builds
+   before sharing with family; keep improving copy where real recipients get stuck.
+2. **CSV importer hardening** — the first manual buy/sell CSV importer is shipped; broaden
+   test fixtures as real exchange exports appear.
+3. **Paper/evidence reporting** — evidence report export is shipped; continue collecting
+   forward paper data. LIVE stays disabled.
 
 ## 📋 Research / later
 
 - **Alerts refinement:** price targets and the Alerts tab are shipped; remaining polish is
-  searchable/persistent filters, clearer "app must be open" monitoring copy, and an optional
-  launch-at-login toggle.
+  based on real use; searchable/persistent filters, app-open monitoring copy, and launch-at-login
+  are shipped.
+- **Main-process service split:** the large Electron main process is still the main tech-debt
+  item. Split into portfolio/tax, paper/bot, alerts, advisor, and market-data services when the
+  next large feature would otherwise make it harder to reason about.
 - **Effective default algorithm** (vault note 18): heavy backtest pass over momentum,
   vol-targeting, mean-reversion, rotation, regime detection, sizing — redesign the default
   `Balanced` preset to be demonstrably best, gated on the scoreboard.

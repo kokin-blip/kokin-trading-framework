@@ -300,6 +300,13 @@ function PriceTargetRow({ t, onChanged }: { t: PriceTarget; onChanged: (v: Alert
 }
 
 const HOURS = Array.from({ length: 24 }, (_, h) => h);
+const ALERT_FILTER_KEY = 'alerts_history_filter_v1';
+const ALERT_SEARCH_KEY = 'alerts_history_search_v1';
+
+function loadFilter(): AlertKind | 'all' {
+  const v = localStorage.getItem(ALERT_FILTER_KEY);
+  return v && v in KIND_LABEL ? (v as AlertKind) : 'all';
+}
 
 /**
  * Alerts tab — the header bell's full-page home. Manage per-coin price alerts,
@@ -308,7 +315,8 @@ const HOURS = Array.from({ length: 24 }, (_, h) => h);
  */
 export function AlertsPanel() {
   const [view, setView] = useState<AlertsView | null>(null);
-  const [filter, setFilter] = useState<AlertKind | 'all'>('all');
+  const [filter, setFilterState] = useState<AlertKind | 'all'>(() => loadFilter());
+  const [search, setSearchState] = useState(() => localStorage.getItem(ALERT_SEARCH_KEY) ?? '');
 
   useEffect(() => {
     let alive = true;
@@ -330,11 +338,22 @@ export function AlertsPanel() {
   const cfg = view?.config;
   const alerts = view?.alerts ?? [];
   const targets = view?.priceTargets ?? [];
-  const shown = filter === 'all' ? alerts : alerts.filter((a) => a.kind === filter);
+  const q = search.trim().toLowerCase();
+  const shown = (filter === 'all' ? alerts : alerts.filter((a) => a.kind === filter)).filter(
+    (a) => !q || a.title.toLowerCase().includes(q) || a.body.toLowerCase().includes(q),
+  );
   const kinds = [...new Set(alerts.map((a) => a.kind))];
 
   function setRule(patch: Partial<NonNullable<AlertsView['config']>>) {
     void window.kokincrypto.setAlertRules(patch).then(setView);
+  }
+  function setFilter(next: AlertKind | 'all') {
+    setFilterState(next);
+    localStorage.setItem(ALERT_FILTER_KEY, next);
+  }
+  function setSearch(next: string) {
+    setSearchState(next);
+    localStorage.setItem(ALERT_SEARCH_KEY, next);
   }
 
   return (
@@ -342,7 +361,7 @@ export function AlertsPanel() {
       <div>
         <h1 style={{ margin: 0, fontSize: '1.4rem' }}>Alerts</h1>
         <p style={{ margin: '0.25rem 0 0', color: 'var(--text-muted)', fontSize: '0.85rem' }}>
-          Price alerts, portfolio nudges, and paper-trade activity — the bell up top mirrors this.
+          Price alerts, portfolio nudges, and paper-trade activity — the bell up top mirrors this. Native notifications require kokincrypto to be open.
         </p>
       </div>
 
@@ -370,6 +389,22 @@ export function AlertsPanel() {
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.3rem 0.4rem 0.6rem', flexWrap: 'wrap', gap: '0.5rem' }}>
           <span className="eyebrow" style={{ margin: 0 }}>History</span>
           <div style={{ display: 'flex', gap: '0.3rem', flexWrap: 'wrap', alignItems: 'center' }}>
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search"
+              aria-label="Search alert history"
+              style={{
+                background: 'var(--surface-2)',
+                border: '1px solid var(--border)',
+                borderRadius: '0.5rem',
+                color: 'var(--text)',
+                padding: '0.22rem 0.5rem',
+                fontSize: '0.68rem',
+                fontFamily: 'inherit',
+                width: 120,
+              }}
+            />
             {(['all', ...kinds] as (AlertKind | 'all')[]).map((k) => (
               <button
                 key={k}
@@ -402,7 +437,11 @@ export function AlertsPanel() {
         </div>
         {shown.length === 0 ? (
           <p style={{ margin: 0, padding: '0.8rem 0.4rem 1rem', fontSize: '0.78rem', color: 'var(--text-dim)' }}>
-            {alerts.length === 0 ? 'No alerts yet — we’ll ping you when something needs attention.' : 'No alerts of this kind.'}
+            {alerts.length === 0
+              ? 'No alerts yet — we’ll ping you when something needs attention.'
+              : q
+                ? 'No alerts match that search.'
+                : 'No alerts of this kind.'}
           </p>
         ) : (
           shown.map((a: Alert, i) => (

@@ -23,7 +23,8 @@
     "app:build": "pnpm app:rebuild && electron-vite build",
     "app:preview": "electron-vite preview",
     "app:pack": "pnpm app:build && electron-builder --dir",
-    "app:dist": "pnpm app:build && electron-builder"
+    "app:dist": "pnpm app:build && electron-builder",
+    "verify": "pnpm typecheck && pnpm lint && pnpm rebuild better-sqlite3 keytar && pnpm test && pnpm app:build && pnpm rebuild better-sqlite3 keytar"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.2.9",

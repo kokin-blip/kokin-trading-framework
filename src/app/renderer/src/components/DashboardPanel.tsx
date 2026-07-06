@@ -36,7 +36,8 @@ function loadLayout(): WidgetId[] {
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return [...ALL_WIDGETS];
     const known = parsed.filter((x): x is WidgetId => ALL_WIDGETS.includes(x as WidgetId));
-    return known;
+    const missing = ALL_WIDGETS.filter((id) => !known.includes(id));
+    return [...known, ...missing];
   } catch {
     return [...ALL_WIDGETS];
   }

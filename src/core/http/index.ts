@@ -26,9 +26,9 @@ export function createFullHttpClient(options: FullHttpClientOptions = {}): HttpC
       await rateLimiter.acquire();
       return base.getJson<T>(url);
     },
-    async postJson<T>(url: string, body: unknown) {
+    async postJson<T>(url: string, body: unknown, init?: RequestInit) {
       await rateLimiter.acquire();
-      return base.postJson!<T>(url, body);
+      return base.postJson!<T>(url, body, init);
     },
     async getText(url: string) {
       await rateLimiter.acquire();

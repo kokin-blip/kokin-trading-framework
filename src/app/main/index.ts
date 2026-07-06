@@ -1,7 +1,17 @@
 import 'dotenv/config'; // load .env (e.g. GEMINI_API_KEY) in dev; no-op when absent
-import { app, BrowserWindow, dialog, ipcMain, Notification, powerSaveBlocker, shell } from 'electron';
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Notification,
+  powerSaveBlocker,
+  shell,
+  type OpenDialogOptions,
+  type SaveDialogOptions,
+} from 'electron';
 import { join } from 'path';
-import { writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { loadConfigAsync, defaultConfig, type Config } from '../../core/config';
 import {
@@ -90,6 +100,7 @@ import {
   dayKey,
   compareSaleTax,
   isStablecoin,
+  parsePortfolioCsv,
 } from '../../core/portfolio';
 import type {
   AssetRef,
@@ -97,6 +108,7 @@ import type {
   Holding,
   PriceSource,
   AllocationPolicy,
+  Disposal,
 } from '../../core/types';
 import {
   fetchMajorCoins,
@@ -224,6 +236,9 @@ import {
   type AdvisorAskInput,
   type SynthSpeechInput,
   type UserSettings,
+  type AppInfoView,
+  type DataOperationResult,
+  type CsvImportResult,
 } from '../ipc-types';
 import { createFullHttpClient, createRateLimiterRegistry } from '../../core/http';
 import type { HttpClient, RateLimiterRegistry } from '../../core/http';
@@ -245,6 +260,7 @@ import type { AlertsView, PriceTargetInput } from '../ipc-types';
 
 let mainWindow: BrowserWindow | null = null;
 let db: Db | null = null;
+let activeDbPath: string | null = null;
 /** OS keychain (keytar) — holds the optional read-only Coinbase API key. */
 let secretStore: SecretStore | null = null;
 
@@ -422,6 +438,270 @@ function saveUserSettings(patch: Partial<UserSettings>): UserSettings {
   userSettings = { ...currentSettings(), ...sanitizeSettingsPatch(patch) };
   if (db) setSetting(USER_SETTINGS_KEY, JSON.stringify(userSettings), db);
   return userSettings;
+}
+
+// ---------------------------------------------------------------------------
+// App info + local data backup/restore
+// ---------------------------------------------------------------------------
+
+function reloadRuntimeStateFromDb(): void {
+  trackedCoins = MAJOR_COINS;
+  loadTrackedCoins();
+  userSettings = loadUserSettings(appConfig ?? defaultConfig);
+  marketCache = null;
+  longTermCache = null;
+  fullCatalogCache = null;
+}
+
+function getAppInfo(): AppInfoView {
+  return {
+    version: app.getVersion(),
+    productName: app.getName(),
+    databasePath: activeDbPath ?? '',
+    userDataPath: app.getPath('userData'),
+    packaged: app.isPackaged,
+    platform: process.platform,
+    launchAtLogin: app.getLoginItemSettings().openAtLogin,
+    liveTradingEnabled: false,
+  };
+}
+
+function setLaunchAtLogin(enabled: boolean): AppInfoView {
+  app.setLoginItemSettings({
+    openAtLogin: enabled,
+    openAsHidden: true,
+  });
+  return getAppInfo();
+}
+
+async function backupData(): Promise<DataOperationResult> {
+  if (!db) return { ok: false, error: 'Database is not open.' };
+  const stamp = new Date().toISOString().slice(0, 10);
+  const options: SaveDialogOptions = {
+    title: 'Back up kokincrypto data',
+    defaultPath: join(app.getPath('documents'), `kokincrypto-backup-${stamp}.db`),
+    filters: [{ name: 'SQLite database', extensions: ['db'] }],
+  };
+  const res = mainWindow ? await dialog.showSaveDialog(mainWindow, options) : await dialog.showSaveDialog(options);
+  if (res.canceled || !res.filePath) return { ok: false, error: 'Backup cancelled.' };
+  try {
+    await db.backup(res.filePath);
+    return { ok: true, path: res.filePath };
+  } catch (e) {
+    return { ok: false, path: res.filePath, error: e instanceof Error ? e.message : 'Backup failed.' };
+  }
+}
+
+async function restoreData(): Promise<DataOperationResult> {
+  if (!activeDbPath) return { ok: false, error: 'Database path is not available.' };
+  const options: OpenDialogOptions = {
+    title: 'Restore kokincrypto data',
+    properties: ['openFile'],
+    filters: [{ name: 'SQLite database backup', extensions: ['db', 'sqlite', 'sqlite3'] }],
+  };
+  const res = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options);
+  const picked = res.filePaths[0];
+  if (res.canceled || !picked) return { ok: false, error: 'Restore cancelled.' };
+
+  const tmp = `${activeDbPath}.restore-check`;
+  try {
+    copyFileSync(picked, tmp);
+    const trial = openDatabase(tmp);
+    trial.close();
+
+    db?.close();
+    copyFileSync(tmp, activeDbPath);
+    db = openDatabase(activeDbPath);
+    reloadRuntimeStateFromDb();
+    return { ok: true, path: picked };
+  } catch (e) {
+    try {
+      if (db === null) db = openDatabase(activeDbPath);
+      reloadRuntimeStateFromDb();
+    } catch {
+      /* surface the original restore error below */
+    }
+    return { ok: false, path: picked, error: e instanceof Error ? e.message : 'Restore failed.' };
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+}
+
+async function revealDataFolder(): Promise<DataOperationResult> {
+  const target = activeDbPath ?? app.getPath('userData');
+  if (activeDbPath) {
+    shell.showItemInFolder(activeDbPath);
+    return { ok: true, path: activeDbPath };
+  }
+  const error = await shell.openPath(target);
+  return error ? { ok: false, path: target, error } : { ok: true, path: target };
+}
+
+async function resolveImportAsset(symbol: string): Promise<AssetRef | null> {
+  const matches = await searchCatalog(symbol);
+  const upper = symbol.toUpperCase();
+  return matches.find((a) => a.symbol.toUpperCase() === upper) ?? null;
+}
+
+async function importPortfolioCsv(): Promise<CsvImportResult> {
+  const dbRef = db;
+  if (!dbRef) return { ok: false, importedLots: 0, importedDisposals: 0, skipped: [], error: 'Database is not open.' };
+  const options: OpenDialogOptions = {
+    title: 'Import portfolio CSV',
+    properties: ['openFile'],
+    filters: [{ name: 'CSV files', extensions: ['csv'] }],
+  };
+  const picked = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options);
+  const path = picked.filePaths[0];
+  if (picked.canceled || !path) {
+    return { ok: false, importedLots: 0, importedDisposals: 0, skipped: [], error: 'Import cancelled.' };
+  }
+
+  const parsed = parsePortfolioCsv(readFileSync(path, 'utf8'));
+  const skipped = [...parsed.skipped];
+  const newLots: TaxLot[] = [];
+  const newDisposals: Disposal[] = [];
+  const deletedLotIds = new Set<string>();
+  let openLots = listTaxLots(dbRef, true);
+
+  for (const row of parsed.trades) {
+    const asset = await resolveImportAsset(row.symbol);
+    if (!asset) {
+      skipped.push({ rowNumber: row.rowNumber, reason: `Unknown or unsupported asset symbol: ${row.symbol}.` });
+      continue;
+    }
+    if (row.action === 'buy') {
+      const lot: TaxLot = {
+        id: randomUUID(),
+        asset,
+        quantity: row.quantity,
+        remaining: row.quantity,
+        costUsd: row.usd,
+        acquiredAt: row.dateMs,
+        source: 'manual',
+        externalId: `csv:${row.rowNumber}`,
+      };
+      newLots.push(lot);
+      openLots.push(lot);
+      continue;
+    }
+
+    const result = disposeLots(
+      openLots,
+      asset.id,
+      row.quantity,
+      row.usd,
+      currentSettings().costBasisMethod,
+      row.dateMs,
+    );
+    if (result.shortfall > 0) {
+      skipped.push({
+        rowNumber: row.rowNumber,
+        reason: `Sell exceeded open ${asset.symbol} lots by ${result.shortfall}. Imported the covered portion only.`,
+      });
+    }
+    const beforeIds = new Set(openLots.filter((l) => l.asset.id === asset.id).map((l) => l.id));
+    const afterIds = new Set(result.updatedLots.filter((l) => l.asset.id === asset.id).map((l) => l.id));
+    for (const id of beforeIds) {
+      if (!afterIds.has(id)) deletedLotIds.add(id);
+    }
+    openLots = result.updatedLots;
+    newDisposals.push(...result.disposals.map((d) => ({ ...d, id: `${d.id}-csv-${row.rowNumber}` })));
+  }
+
+  const persist = dbRef.transaction(() => {
+    for (const id of deletedLotIds) deleteTaxLot(id, dbRef);
+    saveTaxLots(openLots, dbRef);
+    insertDisposals(newDisposals, dbRef);
+  });
+  persist();
+  void recordSnapshot();
+  return {
+    ok: true,
+    importedLots: newLots.length,
+    importedDisposals: newDisposals.length,
+    skipped,
+    path,
+  };
+}
+
+function csvCell(v: string | number | null): string {
+  const s = String(v ?? '');
+  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+function lotsToCsv(lots: TaxLot[]): string {
+  const lines = ['Asset,Symbol,Quantity,Remaining,Cost Basis (USD),Acquired,Source'];
+  for (const l of lots) {
+    lines.push(
+      [
+        csvCell(l.asset.name),
+        csvCell(l.asset.symbol),
+        csvCell(l.quantity),
+        csvCell(l.remaining),
+        csvCell(l.costUsd.toFixed(2)),
+        csvCell(new Date(l.acquiredAt).toISOString().slice(0, 10)),
+        csvCell(l.source),
+      ].join(','),
+    );
+  }
+  return lines.join('\n');
+}
+
+function harvestToCsv(view: HarvestView): string {
+  const lines = ['Asset,Symbol,Quantity,Current Value (USD),Cost Basis (USD),Unrealized Loss (USD),Long-Term Loss (USD),Short-Term Loss (USD)'];
+  for (const o of view.opportunities) {
+    lines.push(
+      [
+        csvCell(o.asset.name),
+        csvCell(o.asset.symbol),
+        csvCell(o.quantity),
+        csvCell(o.marketValueUsd.toFixed(2)),
+        csvCell(o.costBasisUsd.toFixed(2)),
+        csvCell(o.unrealizedLossUsd.toFixed(2)),
+        csvCell(o.longTermLossUsd.toFixed(2)),
+        csvCell(o.shortTermLossUsd.toFixed(2)),
+      ].join(','),
+    );
+  }
+  return lines.join('\n');
+}
+
+async function exportTaxPacket(): Promise<DataOperationResult> {
+  if (!db) return { ok: false, error: 'Database is not open.' };
+  const options: OpenDialogOptions = {
+    title: 'Choose a folder for the tax packet',
+    properties: ['openDirectory', 'createDirectory'],
+  };
+  const picked = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options);
+  const parent = picked.filePaths[0];
+  if (picked.canceled || !parent) return { ok: false, error: 'Export cancelled.' };
+  try {
+    const dir = join(parent, `kokincrypto-tax-packet-${new Date().toISOString().slice(0, 10)}`);
+    mkdirSync(dir, { recursive: true });
+    const disposals = listDisposals(db);
+    const lots = listTaxLots(db, false);
+    const harvest = await getHarvestView();
+    writeFileSync(join(dir, 'disposals.csv'), disposalsToCsv(disposals), 'utf8');
+    writeFileSync(join(dir, 'tax-lots.csv'), lotsToCsv(lots), 'utf8');
+    writeFileSync(join(dir, 'harvest-opportunities.csv'), harvestToCsv(harvest), 'utf8');
+    writeFileSync(
+      join(dir, 'settings-summary.txt'),
+      [
+        `kokincrypto ${app.getVersion()}`,
+        `Generated: ${new Date().toISOString()}`,
+        `Cost-basis method: ${currentSettings().costBasisMethod.toUpperCase()}`,
+        `Short-term rate assumption: ${currentSettings().taxShortTermPct}%`,
+        `Long-term rate assumption: ${currentSettings().taxLongTermPct}%`,
+        '',
+        'This packet is an export from local app data. It is not tax advice and it does not file anything.',
+      ].join('\n'),
+      'utf8',
+    );
+    return { ok: true, path: dir };
+  } catch (e) {
+    return { ok: false, path: parent, error: e instanceof Error ? e.message : 'Tax packet export failed.' };
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1581,6 +1861,57 @@ async function getEvidenceTracker(): Promise<EvidenceTrackerView> {
       }))
     : [];
   return { snapshot, gate, history, asOf: now };
+}
+
+function evidenceReportMarkdown(view: EvidenceTrackerView): string {
+  const lines = [
+    '# kokincrypto evidence report',
+    '',
+    `Generated: ${new Date(view.asOf).toISOString()}`,
+    `Leader: ${view.snapshot.leader}`,
+    `Sample: ${view.snapshot.sampleDays} tradeable days`,
+    `DSR: ${view.snapshot.dsr === null ? 'n/a' : `${Math.round(view.snapshot.dsr * 100)}%`}`,
+    `PSR: ${view.snapshot.psr === null ? 'n/a' : `${Math.round(view.snapshot.psr * 100)}%`}`,
+    `Walk-forward verdict: ${view.snapshot.wfVerdict}`,
+    '',
+    '## LIVE gate checklist',
+    '',
+    ...view.gate.items.map((i) => `- ${i.met ? '[x]' : '[ ]'} ${i.label}: ${i.detail}`),
+    '',
+    view.gate.summary,
+    '',
+    '## DSR trail',
+    '',
+    'Date,DSR,Significance,Walk-forward',
+    ...view.history.map((h) =>
+      [
+        new Date(h.dayMs).toISOString().slice(0, 10),
+        h.dsr === null ? '' : h.dsr.toFixed(4),
+        h.sigVerdict,
+        h.wfVerdict,
+      ].join(','),
+    ),
+    '',
+    'LIVE trading remains disabled. This report is evidence tracking, not an activation switch.',
+  ];
+  return lines.join('\n');
+}
+
+async function exportEvidenceReport(): Promise<DataOperationResult> {
+  const view = await getEvidenceTracker();
+  const options: SaveDialogOptions = {
+    title: 'Export evidence report',
+    defaultPath: join(app.getPath('documents'), `kokincrypto-evidence-${new Date().toISOString().slice(0, 10)}.md`),
+    filters: [{ name: 'Markdown', extensions: ['md'] }],
+  };
+  const res = mainWindow ? await dialog.showSaveDialog(mainWindow, options) : await dialog.showSaveDialog(options);
+  if (res.canceled || !res.filePath) return { ok: false, error: 'Export cancelled.' };
+  try {
+    writeFileSync(res.filePath, evidenceReportMarkdown(view), 'utf8');
+    return { ok: true, path: res.filePath };
+  } catch (e) {
+    return { ok: false, path: res.filePath, error: e instanceof Error ? e.message : 'Evidence export failed.' };
+  }
 }
 
 /**
@@ -4128,6 +4459,7 @@ async function initCore(): Promise<void> {
     app.isPackaged && config.databasePath === defaultConfig.databasePath
       ? join(app.getPath('userData'), 'kokintrader.db')
       : config.databasePath;
+  activeDbPath = dbPath;
   db = openDatabase(dbPath);
   secretStore = createKeytarStore();
   loadTrackedCoins();
@@ -4200,6 +4532,7 @@ function registerIpc(): void {
     getContributionPlan(budgetUsd, cadence),
   );
   ipcMain.handle(IPC.EVIDENCE_TRACKER, () => getEvidenceTracker());
+  ipcMain.handle(IPC.EVIDENCE_EXPORT, () => exportEvidenceReport());
   ipcMain.handle(IPC.TAX_PREVIEW, (_event, assetId: string, quantity: number, proceedsUsd: number) =>
     getSaleTaxPreview(assetId, quantity, proceedsUsd),
   );
@@ -4289,6 +4622,15 @@ function registerIpc(): void {
     (_event, id: string, enabled: boolean): AlertsView => setPriceTargetEnabled(id, enabled),
   );
 
+  ipcMain.handle(IPC.APP_INFO, (): AppInfoView => getAppInfo());
+  ipcMain.handle(IPC.DATA_BACKUP, () => backupData());
+  ipcMain.handle(IPC.DATA_RESTORE, () => restoreData());
+  ipcMain.handle(IPC.DATA_REVEAL, () => revealDataFolder());
+  ipcMain.handle(IPC.CSV_IMPORT, () => importPortfolioCsv());
+  ipcMain.handle(IPC.TAX_PACKET_EXPORT, () => exportTaxPacket());
+  ipcMain.handle(IPC.LAUNCH_AT_LOGIN_SET, (_event, enabled: boolean): AppInfoView =>
+    setLaunchAtLogin(!!enabled),
+  );
   ipcMain.handle(IPC.SETTINGS_GET, (): UserSettings => currentSettings());
   ipcMain.handle(IPC.SETTINGS_SET, (_event, patch: Partial<UserSettings>): UserSettings =>
     saveUserSettings(patch),

@@ -612,6 +612,42 @@ export interface ExportResult {
   error?: string;
 }
 
+/** App + local data facts for the family setup/safety surface. */
+export interface AppInfoView {
+  version: string;
+  productName: string;
+  databasePath: string;
+  userDataPath: string;
+  packaged: boolean;
+  platform: NodeJS.Platform;
+  launchAtLogin: boolean;
+  /** LIVE trading is intentionally unavailable in this build. */
+  liveTradingEnabled: false;
+}
+
+/** Result for local backup/restore actions. */
+export interface DataOperationResult {
+  ok: boolean;
+  /** File/folder path involved in the operation, when available. */
+  path?: string;
+  /** Human-readable reason when cancelled or failed. */
+  error?: string;
+}
+
+export interface CsvImportWarning {
+  rowNumber: number;
+  reason: string;
+}
+
+export interface CsvImportResult {
+  ok: boolean;
+  importedLots: number;
+  importedDisposals: number;
+  skipped: CsvImportWarning[];
+  path?: string;
+  error?: string;
+}
+
 /** Fields the user supplies to record a sale (a disposal against open lots). */
 export interface RecordSaleInput {
   assetId: string;
@@ -852,6 +888,7 @@ export const IPC = {
   REALITY_CHECK: 'kokincrypto:autotrade:reality-check',
   CONTRIBUTION_PLAN: 'kokincrypto:portfolio:contribution-plan',
   EVIDENCE_TRACKER: 'kokincrypto:autotrade:evidence',
+  EVIDENCE_EXPORT: 'kokincrypto:autotrade:evidence-export',
   TAX_PREVIEW: 'kokincrypto:tax:preview',
   BOT_VIEW: 'kokincrypto:autotrade:bot-view',
   NEWS_VIEW: 'kokincrypto:news:view',
@@ -903,6 +940,13 @@ export const IPC = {
   PRICE_TARGET_ADD: 'kokincrypto:alerts:price-target-add',
   PRICE_TARGET_REMOVE: 'kokincrypto:alerts:price-target-remove',
   PRICE_TARGET_SET_ENABLED: 'kokincrypto:alerts:price-target-set-enabled',
+  APP_INFO: 'kokincrypto:app:info',
+  DATA_BACKUP: 'kokincrypto:data:backup',
+  DATA_RESTORE: 'kokincrypto:data:restore',
+  DATA_REVEAL: 'kokincrypto:data:reveal',
+  CSV_IMPORT: 'kokincrypto:data:csv-import',
+  TAX_PACKET_EXPORT: 'kokincrypto:data:tax-packet-export',
+  LAUNCH_AT_LOGIN_SET: 'kokincrypto:app:launch-at-login-set',
   SETTINGS_GET: 'kokincrypto:settings:get',
   SETTINGS_SET: 'kokincrypto:settings:set',
 } as const;
@@ -974,6 +1018,8 @@ export interface KokinCryptoAPI {
   getRealityCheck(): Promise<RealityCheckView>;
   getContributionPlan(budgetUsd: number, cadence: ContributionCadence): Promise<ContributionPlanView>;
   getEvidenceTracker(): Promise<EvidenceTrackerView>;
+  /** Export the current evidence-gate report to Markdown. */
+  exportEvidenceReport(): Promise<DataOperationResult>;
   getSaleTaxPreview(assetId: string, quantity: number, proceedsUsd: number): Promise<SaleTaxPreviewView>;
   getBotView(): Promise<BotView>;
   getNewsView(): Promise<NewsView>;
@@ -1078,6 +1124,20 @@ export interface KokinCryptoAPI {
   removePriceTarget(id: string): Promise<AlertsView>;
   /** Arm/disarm (or re-arm a triggered) price alert; returns the fresh view. */
   setPriceTargetEnabled(id: string, enabled: boolean): Promise<AlertsView>;
+  /** App version + local data locations + hard safety facts. */
+  getAppInfo(): Promise<AppInfoView>;
+  /** Save a SQLite backup of local app data via a save dialog. */
+  backupData(): Promise<DataOperationResult>;
+  /** Restore local app data from a selected SQLite backup. Keychain secrets are not included. */
+  restoreData(): Promise<DataOperationResult>;
+  /** Reveal the local app data folder in Finder. */
+  revealDataFolder(): Promise<DataOperationResult>;
+  /** Import buy/sell rows from a CSV exchange-history file into the manual lot/disposal ledger. */
+  importPortfolioCsv(): Promise<CsvImportResult>;
+  /** Export a tax-season packet folder (disposals, lots, harvest opportunities, settings summary). */
+  exportTaxPacket(): Promise<DataOperationResult>;
+  /** Toggle OS launch-at-login for background monitoring; off by default. */
+  setLaunchAtLogin(enabled: boolean): Promise<AppInfoView>;
   /** The user-editable settings (currency, cost-basis method, rebalance band, data sources). */
   getSettings(): Promise<UserSettings>;
   /** Update settings (partial); returns the merged + persisted result. */

@@ -114,6 +114,9 @@ const api: KokinCryptoAPI = {
   getEvidenceTracker: () =>
     ipcRenderer.invoke(IPC.EVIDENCE_TRACKER) as ReturnType<KokinCryptoAPI['getEvidenceTracker']>,
 
+  exportEvidenceReport: () =>
+    ipcRenderer.invoke(IPC.EVIDENCE_EXPORT) as ReturnType<KokinCryptoAPI['exportEvidenceReport']>,
+
   getSaleTaxPreview: (assetId, quantity, proceedsUsd) =>
     ipcRenderer.invoke(IPC.TAX_PREVIEW, assetId, quantity, proceedsUsd) as ReturnType<
       KokinCryptoAPI['getSaleTaxPreview']
@@ -280,6 +283,28 @@ const api: KokinCryptoAPI = {
   setPriceTargetEnabled: (id, enabled) =>
     ipcRenderer.invoke(IPC.PRICE_TARGET_SET_ENABLED, id, enabled) as ReturnType<
       KokinCryptoAPI['setPriceTargetEnabled']
+    >,
+
+  getAppInfo: () => ipcRenderer.invoke(IPC.APP_INFO) as ReturnType<KokinCryptoAPI['getAppInfo']>,
+
+  backupData: () =>
+    ipcRenderer.invoke(IPC.DATA_BACKUP) as ReturnType<KokinCryptoAPI['backupData']>,
+
+  restoreData: () =>
+    ipcRenderer.invoke(IPC.DATA_RESTORE) as ReturnType<KokinCryptoAPI['restoreData']>,
+
+  revealDataFolder: () =>
+    ipcRenderer.invoke(IPC.DATA_REVEAL) as ReturnType<KokinCryptoAPI['revealDataFolder']>,
+
+  importPortfolioCsv: () =>
+    ipcRenderer.invoke(IPC.CSV_IMPORT) as ReturnType<KokinCryptoAPI['importPortfolioCsv']>,
+
+  exportTaxPacket: () =>
+    ipcRenderer.invoke(IPC.TAX_PACKET_EXPORT) as ReturnType<KokinCryptoAPI['exportTaxPacket']>,
+
+  setLaunchAtLogin: (enabled) =>
+    ipcRenderer.invoke(IPC.LAUNCH_AT_LOGIN_SET, enabled) as ReturnType<
+      KokinCryptoAPI['setLaunchAtLogin']
     >,
 
   getRecommendations: () =>

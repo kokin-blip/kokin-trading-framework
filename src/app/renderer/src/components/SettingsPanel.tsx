@@ -9,6 +9,7 @@ import type {
   AdvisorStatus,
   TiltConfig,
   TiltPreset,
+  AppInfoView,
 } from '../../../ipc-types';
 import { InfoHint } from './InfoHint';
 import {
@@ -47,6 +48,25 @@ const WALLET_CHAINS: { id: WalletChain; label: string }[] = [
   { id: 'ethereum', label: 'Ethereum' },
   { id: 'solana', label: 'Solana' },
 ];
+
+const SETUP_KEY = 'family_setup_checklist_v1';
+const SETUP_ITEMS = [
+  { id: 'holding', label: 'Add at least one holding manually or by read-only Coinbase sync.' },
+  { id: 'coinbase', label: 'Use only a read-only Coinbase key if you connect Coinbase.' },
+  { id: 'wallet', label: 'Paste public wallet addresses only; never enter a seed phrase.' },
+  { id: 'backup', label: 'Make a local backup before tax season or before moving Macs.' },
+] as const;
+type SetupId = (typeof SETUP_ITEMS)[number]['id'];
+
+function loadSetup(): Record<SetupId, boolean> {
+  try {
+    const raw = localStorage.getItem(SETUP_KEY);
+    const parsed = raw ? (JSON.parse(raw) as Partial<Record<SetupId, boolean>>) : {};
+    return Object.fromEntries(SETUP_ITEMS.map((i) => [i.id, !!parsed[i.id]])) as Record<SetupId, boolean>;
+  } catch {
+    return Object.fromEntries(SETUP_ITEMS.map((i) => [i.id, false])) as Record<SetupId, boolean>;
+  }
+}
 
 /** Lightweight chain guess from an address shape (prefills the selector). */
 function guessChain(address: string): WalletChain | null {
@@ -146,6 +166,10 @@ function Toggle({ on, onClick }: { on: boolean; onClick: () => void }) {
 export function SettingsPanel() {
   const [theme, setTheme] = useState(loadTheme);
   const [settings, setSettings] = useState<UserSettings | null>(null);
+  const [appInfo, setAppInfo] = useState<AppInfoView | null>(null);
+  const [setup, setSetup] = useState<Record<SetupId, boolean>>(() => loadSetup());
+  const [dataBusy, setDataBusy] = useState(false);
+  const [dataMsg, setDataMsg] = useState<string | null>(null);
 
   // Coinbase connection state
   const [cb, setCb] = useState<CoinbaseStatus | null>(null);
@@ -206,6 +230,7 @@ export function SettingsPanel() {
   }
 
   useEffect(() => {
+    void window.kokincrypto.getAppInfo().then(setAppInfo);
     void window.kokincrypto.getSettings().then(setSettings);
     void window.kokincrypto.getCoinbaseStatus().then(setCb);
     void window.kokincrypto.listWallets().then(setWallets);
@@ -221,6 +246,69 @@ export function SettingsPanel() {
       setVoices((picked.length ? picked : all).slice(0, 4));
     });
   }, []);
+
+  function toggleSetup(id: SetupId) {
+    const next = { ...setup, [id]: !setup[id] };
+    setSetup(next);
+    localStorage.setItem(SETUP_KEY, JSON.stringify(next));
+  }
+
+  async function backupData() {
+    setDataBusy(true);
+    setDataMsg(null);
+    const r = await window.kokincrypto.backupData();
+    setDataMsg(r.ok ? `Backup saved: ${r.path}` : r.error ?? 'Backup cancelled.');
+    setDataBusy(false);
+  }
+
+  async function restoreData() {
+    setDataBusy(true);
+    setDataMsg(null);
+    const r = await window.kokincrypto.restoreData();
+    if (r.ok) {
+      setDataMsg('Backup restored. Keychain API keys are not included; reconnect Coinbase/Gemini if needed.');
+      void window.kokincrypto.getSettings().then(setSettings);
+      void window.kokincrypto.getCoinbaseStatus().then(setCb);
+      void window.kokincrypto.listWallets().then(setWallets);
+      void window.kokincrypto.getAppInfo().then(setAppInfo);
+    } else {
+      setDataMsg(r.error ?? 'Restore cancelled.');
+    }
+    setDataBusy(false);
+  }
+
+  async function revealDataFolder() {
+    const r = await window.kokincrypto.revealDataFolder();
+    setDataMsg(r.ok ? `Opened local data: ${r.path}` : r.error ?? 'Could not open the data folder.');
+  }
+
+  async function importPortfolioCsv() {
+    setDataBusy(true);
+    setDataMsg(null);
+    const r = await window.kokincrypto.importPortfolioCsv();
+    if (r.ok) {
+      setDataMsg(
+        `Imported ${r.importedLots} lot${r.importedLots === 1 ? '' : 's'} and ${r.importedDisposals} disposal${r.importedDisposals === 1 ? '' : 's'}` +
+          (r.skipped.length ? ` · ${r.skipped.length} skipped row${r.skipped.length === 1 ? '' : 's'}.` : '.'),
+      );
+    } else {
+      setDataMsg(r.error ?? 'Import cancelled.');
+    }
+    setDataBusy(false);
+  }
+
+  async function exportTaxPacket() {
+    setDataBusy(true);
+    setDataMsg(null);
+    const r = await window.kokincrypto.exportTaxPacket();
+    setDataMsg(r.ok ? `Tax packet exported: ${r.path}` : r.error ?? 'Export cancelled.');
+    setDataBusy(false);
+  }
+
+  function toggleLaunchAtLogin() {
+    if (!appInfo) return;
+    void window.kokincrypto.setLaunchAtLogin(!appInfo.launchAtLogin).then(setAppInfo);
+  }
 
   async function connectAdvisor() {
     if (!advKey.trim()) return;
@@ -296,7 +384,7 @@ export function SettingsPanel() {
     const r = await window.kokincrypto.syncCoinbase();
     setCbMsg(
       r.error
-        ? `Sync failed: ${r.error}`
+        ? `Sync failed: ${r.error}. Confirm the key is Coinbase Advanced Trade, read-only, and pasted with its full private key.`
         : `Imported ${r.imported} holding${r.imported === 1 ? '' : 's'} from Coinbase — see the Portfolio tab.`,
     );
     setCbBusy(false);
@@ -326,6 +414,99 @@ export function SettingsPanel() {
       <p style={{ ...hintStyle, marginTop: 0 }}>
         Accounting and data preferences for your portfolio. Saved automatically.
       </p>
+
+      {/* ── Family setup / safety / data ── */}
+      <h2 style={sectionTitle}>Family setup</h2>
+      <div className="glass-card" style={{ padding: '1rem 1.1rem', display: 'grid', gap: '0.85rem' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', gap: '1rem', flexWrap: 'wrap' }}>
+          <div>
+            <div style={labelStyle}>kokincrypto {appInfo?.version ?? ''}</div>
+            <div style={hintStyle}>Local portfolio tracker and paper simulator. LIVE trading is disabled.</div>
+          </div>
+          <span
+            style={{
+              alignSelf: 'flex-start',
+              border: '1px solid rgba(45,212,191,0.45)',
+              color: '#2dd4bf',
+              borderRadius: 999,
+              padding: '0.22rem 0.55rem',
+              fontSize: '0.65rem',
+              fontWeight: 750,
+            }}
+          >
+            PAPER ONLY
+          </span>
+        </div>
+
+        <div style={{ display: 'grid', gap: '0.45rem' }}>
+          {SETUP_ITEMS.map((item) => (
+            <label
+              key={item.id}
+              style={{ display: 'flex', gap: '0.55rem', alignItems: 'flex-start', fontSize: '0.76rem', color: 'var(--text-muted)' }}
+            >
+              <input
+                type="checkbox"
+                checked={setup[item.id]}
+                onChange={() => toggleSetup(item.id)}
+                style={{ marginTop: 2 }}
+              />
+              <span>{item.label}</span>
+            </label>
+          ))}
+        </div>
+
+        <div style={{ display: 'grid', gap: '0.35rem', borderTop: '1px solid var(--border)', paddingTop: '0.75rem' }}>
+          <div style={labelStyle}>Local data</div>
+          <div style={{ ...hintStyle, wordBreak: 'break-all' }}>
+            Database: {appInfo?.databasePath || 'Loading…'}
+          </div>
+          <div style={hintStyle}>
+            Backups include holdings, lots, disposals, alerts, settings, and paper activity. API keys stay in the macOS Keychain and are not backed up.
+          </div>
+          {appInfo && (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', flexWrap: 'wrap' }}>
+              <div style={hintStyle}>
+                Notifications and paper monitoring run only while kokincrypto is open. Launch at login can keep it available after restart.
+              </div>
+              <Toggle on={appInfo.launchAtLogin} onClick={toggleLaunchAtLogin} />
+            </div>
+          )}
+          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.25rem' }}>
+            <button className="btn-primary" disabled={dataBusy} onClick={() => void backupData()}>
+              Back up data
+            </button>
+            <button
+              disabled={dataBusy}
+              onClick={() => void restoreData()}
+              style={{ ...controlStyle, cursor: dataBusy ? 'default' : 'pointer' }}
+            >
+              Restore backup
+            </button>
+            <button
+              disabled={dataBusy}
+              onClick={() => void revealDataFolder()}
+              style={{ ...controlStyle, cursor: dataBusy ? 'default' : 'pointer' }}
+            >
+              Show data folder
+            </button>
+            <button
+              disabled={dataBusy}
+              onClick={() => void importPortfolioCsv()}
+              style={{ ...controlStyle, cursor: dataBusy ? 'default' : 'pointer' }}
+            >
+              Import CSV
+            </button>
+            <button
+              disabled={dataBusy}
+              onClick={() => void exportTaxPacket()}
+              style={{ ...controlStyle, cursor: dataBusy ? 'default' : 'pointer' }}
+            >
+              Tax packet
+            </button>
+          </div>
+          {dataMsg && <div style={{ ...hintStyle, color: 'var(--accent)', wordBreak: 'break-word' }}>{dataMsg}</div>}
+        </div>
+      </div>
 
       {/* ── Accounting ── */}
       <h2 style={sectionTitle}>Accounting</h2>
@@ -494,8 +675,9 @@ export function SettingsPanel() {
         >
           <div style={hintStyle}>
             Paste a <strong>read-only</strong> Coinbase Advanced Trade API key to auto-import your
-            holdings. Stored encrypted in your macOS keychain — it never leaves this machine. Manual
-            entry still works alongside it.
+            holdings. Enable view/balances only; do not enable trade, send, transfer, or withdraw.
+            Stored encrypted in your macOS keychain — it never leaves this machine. Manual entry still
+            works alongside it.
           </div>
           <input
             type="text"

@@ -80,13 +80,15 @@ export async function askGeminiSocialJudge(
 ): Promise<SocialJudgment | null> {
   if (!apiKey || !http.postJson) return null;
   const payload = { symbol: input.symbol, name: input.name, ...input.context };
-  const url = `${HOST}/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const url = `${HOST}/models/${model}:generateContent`;
   const body = {
     systemInstruction: { parts: [{ text: JUDGE_SYSTEM }] },
     contents: [{ role: 'user', parts: [{ text: `Asset context:\n${JSON.stringify(payload)}\n\nReturn the JSON read.` }] }],
     generationConfig: { responseMimeType: 'application/json', temperature: 0.4 },
   };
-  const res = await http.postJson<GeminiResponse>(url, body);
+  const res = await http.postJson<GeminiResponse>(url, body, {
+    headers: { 'x-goog-api-key': apiKey },
+  });
   if (!res.ok) return null;
   return parseSocialJudgment(input.symbol, res.data.candidates?.[0]?.content?.parts?.[0]?.text);
 }

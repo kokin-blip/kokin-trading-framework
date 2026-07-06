@@ -40,7 +40,7 @@ export interface HttpClient {
    * POST a JSON body (e.g. JSON-RPC); same retry/degrade-safe behavior as getJson.
    * Optional — not every client needs it; the standard clients always provide it.
    */
-  postJson?<T>(url: string, body: unknown): Promise<HttpResult<T>>;
+  postJson?<T>(url: string, body: unknown, init?: RequestInit): Promise<HttpResult<T>>;
   /**
    * GET a raw text body (e.g. RSS/XML feeds); same retry/degrade-safe behavior.
    * Optional — the standard clients always provide it.
@@ -157,10 +157,11 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
 
   return {
     getJson: <T>(url: string) => request<T>(url),
-    postJson: <T>(url: string, body: unknown) =>
+    postJson: <T>(url: string, body: unknown, init?: RequestInit) =>
       request<T>(url, {
+        ...init,
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { ...(init?.headers ?? {}), 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       }),
     getText: (url: string) => request<string>(url, undefined, true),

@@ -26,6 +26,7 @@ pnpm install
 pnpm test        # vitest
 pnpm typecheck   # tsc --noEmit
 pnpm lint        # eslint
+pnpm verify      # typecheck + lint + native rebuild + tests + app build
 ```
 
 Copy `.env.example` to `.env` and set the relevant `KOKINCRYPTO_*` overrides
