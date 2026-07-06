@@ -30,6 +30,49 @@ describe('HttpClient', () => {
     if (result.ok) expect(result.data).toEqual({ value: 1 });
   });
 
+  it('postJson sends a POST with a JSON body and returns the parsed result', async () => {
+    let captured: RequestInit | undefined;
+    const client = createHttpClient({
+      fetch: async (_url, init) => {
+        captured = init;
+        return makeResponse(true, 200, { result: '0x10' });
+      },
+      maxRetries: 0,
+    });
+    const result = await client.postJson!<{ result: string }>('https://rpc.example', {
+      method: 'eth_getBalance',
+    });
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.data.result).toBe('0x10');
+    expect(captured?.method).toBe('POST');
+    expect(JSON.parse(captured?.body as string)).toEqual({ method: 'eth_getBalance' });
+  });
+
+  it('postJson preserves caller-supplied headers', async () => {
+    let captured: RequestInit | undefined;
+    const client = createHttpClient({
+      fetch: async (_url, init) => {
+        captured = init;
+        return makeResponse(true, 200, { ok: true });
+      },
+      maxRetries: 0,
+    });
+    await client.postJson!('https://api.example', { ok: true }, { headers: { 'x-test': 'yes' } });
+    expect((captured?.headers as Record<string, string>)['x-test']).toBe('yes');
+    expect((captured?.headers as Record<string, string>)['Content-Type']).toBe('application/json');
+  });
+
+  it('postJson degrades to ok:false on a network error', async () => {
+    const client = createHttpClient({
+      fetch: async () => {
+        throw new Error('boom');
+      },
+      maxRetries: 0,
+    });
+    const result = await client.postJson!('https://rpc.example', {});
+    expect(result.ok).toBe(false);
+  });
+
   it('retries on 500 up to maxRetries times then returns ok:false', async () => {
     const fetchFn = vi.fn(async () => makeResponse(false, 500));
     const client = createHttpClient({ fetch: fetchFn, maxRetries: 2, baseDelayMs: 1 });
@@ -82,6 +125,39 @@ describe('HttpClient', () => {
     await vi.advanceTimersByTimeAsync(3000);
     const result = await promise;
 
+    expect(result.ok).toBe(true);
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+  });
+
+  it('respects Retry-After header on 5xx', async () => {
+    const fetchFn = vi.fn()
+      .mockResolvedValueOnce(makeResponse(false, 503, {}, '5'))
+      .mockResolvedValueOnce(makeResponse(true, 200, { ok: true }));
+    const client = createHttpClient({ fetch: fetchFn, maxRetries: 2, baseDelayMs: 1 });
+
+    const promise = client.getJson('https://example.com');
+    // Exponential backoff would be ~1ms; if the 5s Retry-After is honored, the
+    // retry has NOT fired yet after 100ms.
+    await vi.advanceTimersByTimeAsync(100);
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    // Advance past the 5-second Retry-After → the retry fires and succeeds.
+    await vi.advanceTimersByTimeAsync(5000);
+    const result = await promise;
+    expect(result.ok).toBe(true);
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+  });
+
+  it('caps an oversized Retry-After to a bounded wait', async () => {
+    const fetchFn = vi.fn()
+      .mockResolvedValueOnce(makeResponse(false, 503, {}, '3600')) // server asks for 1 hour
+      .mockResolvedValueOnce(makeResponse(true, 200, { ok: true }));
+    const client = createHttpClient({ fetch: fetchFn, maxRetries: 2, baseDelayMs: 1 });
+
+    const promise = client.getJson('https://example.com');
+    await vi.advanceTimersByTimeAsync(59_000); // still within the 60s cap → not yet
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(2_000); // past the cap, far short of the hour asked
+    const result = await promise;
     expect(result.ok).toBe(true);
     expect(fetchFn).toHaveBeenCalledTimes(2);
   });

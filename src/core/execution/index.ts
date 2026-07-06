@@ -1,112 +1,166 @@
-/**
- * Execution — the `TradeAdapter` seam and its implementations.
- *
- * Every execution path (paper, live-API, on-chain) is the SAME interface:
- * `OrderRequest → Trade`. The strategy/decision layers emit {@link Signal}s and
- * never know which adapter is wired in; paper-vs-live is chosen once, at the
- * adapter boundary, and never branched on inside strategy code. Risk limits,
- * the kill switch, and anti-sandwich submission (5.6–5.8) wrap adapters from
- * the outside (BUILD_PLAN 5.1; design notes §1).
- */
-
-import { randomUUID } from 'node:crypto';
-import type { OrderRequest, Trade, TradeMode } from '../types/trade';
-
 export {
-  computeFill,
-  marketStateFromSnapshot,
-  DEFAULT_FILL_MODEL,
-  PUMP_FUN_DECIMALS,
-  type MarketState,
-  type FillStatus,
-  type FillResult,
-} from './fill';
-
+  canExecute,
+  planAutoRebalance,
+  applyAutoTradeGuardrails,
+  DEFAULT_AUTO_TRADE_GUARDRAILS,
+  type AutoTradeMode,
+  type AutoTradeGuardrails,
+  type GuardedAutoRebalance,
+  type SkippedAutoTrade,
+} from './autotrade';
 export {
-  createPaperTradeAdapter,
-  type PaperTradeAdapter,
-  type PaperTradeAdapterOptions,
-  type MarketResolver,
-} from './paper';
-
+  assetConviction,
+  tiltTargets,
+  resolveTiltConfig,
+  DEFAULT_TILT_CONFIG,
+  TILT_PRESETS,
+  type TiltAction,
+  type AssetSignal,
+  type TiltDetail,
+  type TiltResult,
+  type TiltConfig,
+} from './signal-tilt';
 export {
-  runBacktest,
-  loadBacktestTicks,
-  type BacktestTick,
-  type BacktestOptions,
-} from './backtest';
-
+  momentumStat,
+  momentumTargets,
+  DEFAULT_MOMENTUM_CONFIG,
+  type MomentumConfig,
+  type MomentumStat,
+  type MomentumTargetResult,
+} from './momentum';
 export {
-  createGuardedAdapter,
-  type GuardedTradeAdapter,
-  type GuardOptions,
-  type PendingOrder,
-  type RejectReason,
-} from './guard';
-
+  volTargetTargets,
+  volTargetExposure,
+  realizedPortfolioVolPct,
+  DEFAULT_VOL_TARGET_CONFIG,
+  type VolTargetConfig,
+  type VolTargetResult,
+} from './vol-target';
 export {
-  createProtectedAdapter,
-  computeSlippageBps,
-  planSubmission,
-  DEFAULT_PROTECTION_POLICY,
-  type ProtectionPolicy,
-  type ProtectedAdapterOptions,
-} from './protection';
-
+  annotateCandidateBuyIntent,
+  buildBuyCandidateOverlay,
+  scoreBuyCandidate,
+  DEFAULT_BUY_CANDIDATE_CONFIG,
+  type BuyCandidateConfig,
+  type BuyCandidateMarket,
+  type BuyCandidateOverlay,
+  type BuyCandidateScore,
+} from './buy-candidates';
 export {
-  createPaperSession,
-  type PaperSession,
-  type PaperSessionOptions,
-} from './session';
-
-/**
- * One interface for every execution path. An adapter takes a sized
- * {@link OrderRequest} and returns the resulting {@link Trade} record — paper
- * adapters simulate the fill, live adapters submit it. Always async: live
- * paths do network/RPC I/O, and paper paths share the signature so callers are
- * agnostic to which is wired in.
- */
-export interface TradeAdapter {
-  /** Whether trades from this adapter are simulated (`paper`) or real (`live`). */
-  readonly mode: TradeMode;
-  /** Execute one order, producing its trade record. */
-  execute(order: OrderRequest): Promise<Trade>;
-}
-
-/** Construction options for {@link createNoopTradeAdapter}. */
-export interface NoopTradeAdapterOptions {
-  /** Injectable clock (unix ms) for deterministic tests; defaults to `Date.now`. */
-  now?: () => number;
-  /** Injectable id generator for deterministic tests; defaults to `randomUUID`. */
-  generateId?: () => string;
-}
-
-/**
- * A no-op adapter: it touches nothing and commits no funds, but faithfully
- * round-trips an {@link OrderRequest} into a `dry_run` {@link Trade}. It is the
- * reference implementation that proves the {@link TradeAdapter} contract
- * (BUILD_PLAN 5.1 AC) and a safe default before a real fill model exists.
- */
-export function createNoopTradeAdapter(opts: NoopTradeAdapterOptions = {}): TradeAdapter {
-  const now = opts.now ?? Date.now;
-  const generateId = opts.generateId ?? randomUUID;
-  return {
-    mode: 'paper',
-    execute(order: OrderRequest): Promise<Trade> {
-      const trade: Trade = {
-        id: generateId(),
-        mode: 'paper',
-        side: order.side,
-        mint: order.mint,
-        amountSol: order.amountSol,
-        // No fill model yet — a no-op cannot know tokens received on a buy.
-        tokenAmount: order.tokenAmount ?? '0',
-        feeSol: 0,
-        status: 'dry_run',
-        ...(order.signalId !== undefined ? { signalId: order.signalId } : {}),
-        createdAt: now(),
-      };
-      return Promise.resolve(trade);
-    },
-  };
-}
+  buyCandidateConfigForPortfolioSizing,
+  guardrailsForPortfolioSizing,
+  resolvePortfolioSizingPolicy,
+  type PortfolioSizingInput,
+  type PortfolioSizingPolicy,
+  type PortfolioSizeTier,
+} from './portfolio-sizing';
+export {
+  simulateRebalance,
+  type PaperTrade,
+  type PaperPosition,
+  type PaperResult,
+} from './paper-account';
+export {
+  estimateTradeCost,
+  estimatePlanCosts,
+  estimateTurnoverCostUsd,
+  DEFAULT_TRADE_COST_CONFIG,
+  type CostableTrade,
+  type TradeCostConfig,
+  type TradeCostEstimate,
+  type PlanCostEstimate,
+} from './trade-costs';
+export {
+  backtestStrategies,
+  type EquityPoint,
+  type StrategyMetrics,
+  type StrategyCostSummary,
+  type TrackResult,
+  type StrategyBacktestResult,
+  type StrategyBacktestOptions,
+  type SignalEvaluator,
+  type SignificanceReport,
+  type SignificanceVerdict,
+} from './strategy-backtest';
+export {
+  walkForwardSelection,
+  type WalkForwardResult,
+  type WalkForwardFold,
+  type WalkForwardVerdict,
+} from './walk-forward';
+export {
+  pickAutoStrategy,
+  MIN_PICK_DAYS,
+  type ConcreteAutoStrategy,
+  type StrategyPick,
+  type StrategyPickBasis,
+} from './strategy-pick';
+export {
+  rotationTargets,
+  backtestRotation,
+  DEFAULT_ROTATION_CONFIG,
+  type RotationConfig,
+  type RotationPick,
+  type RotationTargetsResult,
+  type RotationBacktestOptions,
+  type RotationBacktestResult,
+  type RotationTrackMetrics,
+} from './rotation';
+export {
+  realityCheckNotices,
+  smallPortfolioFloorUsd,
+  type RealityNotice,
+  type RealityNoticeKind,
+  type RealityNoticeSeverity,
+  type RealityCheckInput,
+} from './reality-check';
+export {
+  runMetaLabelStudy,
+  type MetaLabelResult,
+  type MetaLabelVerdict,
+  type FeatureWeight,
+} from './ml-meta-label';
+export {
+  evaluateMomentumResearch,
+  type MomentumResearchCandidate,
+  type MomentumResearchOptions,
+  type MomentumResearchResult,
+  type ResearchWindowScore,
+} from './research';
+export {
+  valuePositions,
+  backtestPaperWallet,
+  rotateIntoCandidate,
+  type PaperWalletPosition,
+  type ValuedPaperPosition,
+  type PaperWalletValue,
+  type PaperBacktest,
+  type PaperBacktestPoint,
+  type PaperBacktestOpts,
+  type CandidateRotation,
+} from './paper-wallet';
+export {
+  ALGORITHM_ACTION_NOTICES,
+  ACTION_REASON_TEXT,
+  actionNotice,
+  reasonCodeForSkippedTrade,
+  reasonCodeForTrade,
+  reasonLabel,
+  type AlgorithmAction,
+} from './action-notices';
+export {
+  evidenceFromBacktest,
+  evidenceGateChecklist,
+  EVIDENCE_MIN_SAMPLE_DAYS,
+  type EvidenceSnapshot,
+  type EvidenceGateItem,
+  type EvidenceGateStatus,
+} from './evidence';
+export {
+  mulberry32,
+  jointDailyReturns,
+  stationaryBootstrapIndices,
+  syntheticMarket,
+  bootstrapExcessPValue,
+  type BootstrapPValueResult,
+} from './monte-carlo';

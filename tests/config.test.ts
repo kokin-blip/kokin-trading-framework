@@ -1,37 +1,33 @@
 import { describe, expect, it } from 'vitest';
-import { loadConfig, defaultConfig, DEFAULT_RPC_URL } from '../src/core/config';
+import { loadConfig, defaultConfig } from '../src/core/config';
 
-// Phase 0.3 acceptance: config loads with sensible defaults; env overrides apply.
 describe('loadConfig', () => {
-  it('returns conservative defaults with no env or file', () => {
-    const { config, warnings } = loadConfig({ env: {} });
-
-    expect(config.paperTradingDefault).toBe(true);
-    expect(config.rpcUrl).toBe(DEFAULT_RPC_URL);
-    expect(config.tradeLimits.maxSolPerTrade).toBe(defaultConfig.tradeLimits.maxSolPerTrade);
-    expect(config.databasePath).toBe(defaultConfig.databasePath);
-    // Public RPC default must surface a warning (CLAUDE.md §3).
-    expect(warnings.some((w) => w.includes('public Solana RPC'))).toBe(true);
+  it('returns the built-in defaults with no overrides', () => {
+    const { config } = loadConfig({ env: {} });
+    expect(config).toEqual(defaultConfig);
   });
 
-  it('overlays environment variables over defaults', () => {
-    const { config, warnings } = loadConfig({
+  it('applies KOKINCRYPTO_* env overrides', () => {
+    const { config } = loadConfig({
       env: {
-        PUMPDECK_RPC_URL: 'https://example.helius-rpc.com/?api-key=test',
-        PUMPDECK_MAX_SOL_PER_TRADE: '0.25',
-        PUMPDECK_PAPER_TRADING: 'false',
+        KOKINCRYPTO_BASE_CURRENCY: 'EUR',
+        KOKINCRYPTO_COST_BASIS_METHOD: 'hifo',
+        KOKINCRYPTO_REBALANCE_BAND_PCT: '8',
+        KOKINCRYPTO_COINBASE_PRIMARY: 'false',
       },
     });
-
-    expect(config.rpcUrl).toContain('helius-rpc.com');
-    expect(config.tradeLimits.maxSolPerTrade).toBe(0.25);
-    expect(config.paperTradingDefault).toBe(false);
-    // A real RPC means no public-RPC warning.
-    expect(warnings.some((w) => w.includes('public Solana RPC'))).toBe(false);
+    expect(config.baseCurrency).toBe('EUR');
+    expect(config.costBasisMethod).toBe('hifo');
+    expect(config.rebalanceBandPct).toBe(8);
+    expect(config.dataSource.coinbasePrimary).toBe(false);
+    expect(config.dataSource.coinGeckoFallback).toBe(true); // untouched default
   });
 
-  it('rejects invalid configuration', () => {
-    expect(() => loadConfig({ env: { PUMPDECK_RPC_URL: 'not-a-url' } })).toThrow();
-    expect(() => loadConfig({ env: { PUMPDECK_MAX_SOL_PER_TRADE: '-1' } })).toThrow();
+  it('rejects an invalid cost-basis method', () => {
+    expect(() => loadConfig({ env: { KOKINCRYPTO_COST_BASIS_METHOD: 'wma' } })).toThrow();
+  });
+
+  it('rejects a non-positive rebalance band', () => {
+    expect(() => loadConfig({ env: { KOKINCRYPTO_REBALANCE_BAND_PCT: '0' } })).toThrow();
   });
 });

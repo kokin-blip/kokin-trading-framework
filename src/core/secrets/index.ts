@@ -1,5 +1,5 @@
-/** Named secrets PumpDeck stores in the OS keychain. */
-export type SecretKey = 'rpc-url' | 'pumpportal-key' | 'birdeye-key' | 'wallet-private-key';
+/** Named secrets kokincrypto stores in the OS keychain. */
+export type SecretKey = 'coinbase-api-key' | 'coinbase-api-secret' | 'gemini-api-key';
 
 /** Abstraction over keytar — injectable so tests use an in-memory fake. */
 export interface SecretStore {
@@ -11,14 +11,21 @@ export interface SecretStore {
 /** Result type for secret reads — never throws across layer boundaries. */
 export type SecretResult = { found: true; value: string } | { found: false; reason: string };
 
-const SERVICE = 'pumpdeck';
+// Keep the original keychain service so the app rename preserves existing keys.
+const SERVICE = 'kokintrader';
 
 /** Production SecretStore backed by the OS keychain via keytar. */
 export function createKeytarStore(): SecretStore {
   // Dynamic import keeps keytar out of test bundles that use createMemoryStore.
   let _keytar: typeof import('keytar') | undefined;
   async function keytar() {
-    if (!_keytar) _keytar = await import('keytar');
+    if (!_keytar) {
+      // keytar is CommonJS; bundlers (esbuild) expose its functions under `.default`.
+      const mod = (await import('keytar')) as typeof import('keytar') & {
+        default?: typeof import('keytar');
+      };
+      _keytar = mod.default ?? mod;
+    }
     return _keytar;
   }
 

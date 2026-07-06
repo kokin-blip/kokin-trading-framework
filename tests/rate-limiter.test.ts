@@ -47,16 +47,16 @@ describe('createRateLimiterRegistry', () => {
 
   it('returns the same instance for the same domain', () => {
     const reg = createRateLimiterRegistry();
-    const a = reg.forDomain('api.dexscreener.com');
-    const b = reg.forDomain('api.dexscreener.com');
+    const a = reg.forDomain('api.coingecko.com');
+    const b = reg.forDomain('api.coingecko.com');
     expect(a).toBe(b);
     reg.destroyAll();
   });
 
   it('returns different instances for different domains', () => {
     const reg = createRateLimiterRegistry();
-    const a = reg.forDomain('api.dexscreener.com');
-    const b = reg.forDomain('api.rugcheck.xyz');
+    const a = reg.forDomain('api.coingecko.com');
+    const b = reg.forDomain('api.exchange.coinbase.com');
     expect(a).not.toBe(b);
     reg.destroyAll();
   });

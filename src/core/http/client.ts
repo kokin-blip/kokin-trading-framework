@@ -36,6 +36,16 @@ export interface HttpClientOptions {
 
 export interface HttpClient {
   getJson<T>(url: string): Promise<HttpResult<T>>;
+  /**
+   * POST a JSON body (e.g. JSON-RPC); same retry/degrade-safe behavior as getJson.
+   * Optional — not every client needs it; the standard clients always provide it.
+   */
+  postJson?<T>(url: string, body: unknown, init?: RequestInit): Promise<HttpResult<T>>;
+  /**
+   * GET a raw text body (e.g. RSS/XML feeds); same retry/degrade-safe behavior.
+   * Optional — the standard clients always provide it.
+   */
+  getText?(url: string): Promise<HttpResult<string>>;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -46,6 +56,9 @@ function jitter(base: number): number {
   return Math.random() * base;
 }
 
+/** Never honor a large/hostile `Retry-After` for longer than this. */
+const MAX_RETRY_AFTER_MS = 60_000;
+
 function retryAfterMs(response: FetchLikeResponse): number | null {
   const header = response.headers.get('retry-after');
   if (header === null) return null;
@@ -54,6 +67,17 @@ function retryAfterMs(response: FetchLikeResponse): number | null {
   const date = Date.parse(header);
   if (!Number.isNaN(date)) return Math.max(0, date - Date.now());
   return null;
+}
+
+/**
+ * How long to wait before the next retry: honor a (capped) `Retry-After` when the
+ * server sends one — for 429 AND 5xx — otherwise fall back to jittered exponential
+ * backoff. Capping bounds an absurd/hostile header so a request can't hang for hours.
+ */
+function retryWaitMs(response: FetchLikeResponse, attempt: number, baseDelayMs: number): number {
+  const after = retryAfterMs(response);
+  if (after !== null) return Math.min(after, MAX_RETRY_AFTER_MS);
+  return baseDelayMs * Math.pow(2, attempt) + jitter(baseDelayMs);
 }
 
 function shouldRetry(status: number): boolean {
@@ -68,18 +92,17 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     fetch: fetchImpl = fetch,
   } = options;
 
-  return {
-    async getJson<T>(url: string): Promise<HttpResult<T>> {
-      let retried = 0;
+  async function request<T>(url: string, init?: RequestInit, asText = false): Promise<HttpResult<T>> {
+    let retried = 0;
 
-      for (let attempt = 0; attempt <= maxRetries; attempt++) {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), timeoutMs);
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
 
-        let response: FetchLikeResponse;
-        try {
-          response = await fetchImpl(url, { signal: controller.signal as AbortSignal | null });
-        } catch (err) {
+      let response: FetchLikeResponse;
+      try {
+        response = await fetchImpl(url, { ...init, signal: controller.signal as AbortSignal | null });
+      } catch (err) {
           clearTimeout(timer);
           const isAbort =
             err instanceof Error &&
@@ -99,8 +122,7 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
         if (response.status === 429) {
           if (attempt < maxRetries) {
             retried++;
-            const wait = retryAfterMs(response) ?? baseDelayMs * Math.pow(2, attempt) + jitter(baseDelayMs);
-            await sleep(wait);
+            await sleep(retryWaitMs(response, attempt, baseDelayMs));
             continue;
           }
           return { ok: false, status: 429, reason: 'http', retried };
@@ -109,7 +131,7 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
         if (!response.ok && shouldRetry(response.status)) {
           if (attempt < maxRetries) {
             retried++;
-            await sleep(baseDelayMs * Math.pow(2, attempt) + jitter(baseDelayMs));
+            await sleep(retryWaitMs(response, attempt, baseDelayMs));
             continue;
           }
           return { ok: false, status: response.status, reason: 'http', retried };
@@ -121,7 +143,7 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
 
         let data: T;
         try {
-          data = (await response.json()) as T;
+          data = (asText ? await response.text() : await response.json()) as T;
         } catch {
           return { ok: false, status: response.status, reason: 'parse', retried };
         }
@@ -131,6 +153,17 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
 
       // Unreachable, but satisfies TypeScript.
       return { ok: false, status: 0, reason: 'network', retried };
-    },
+  }
+
+  return {
+    getJson: <T>(url: string) => request<T>(url),
+    postJson: <T>(url: string, body: unknown, init?: RequestInit) =>
+      request<T>(url, {
+        ...init,
+        method: 'POST',
+        headers: { ...(init?.headers ?? {}), 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      }),
+    getText: (url: string) => request<string>(url, undefined, true),
   };
 }

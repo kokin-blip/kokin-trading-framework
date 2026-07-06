@@ -1,79 +1,94 @@
 # CLAUDE.md — Project Context
 
-> Codename: **PumpDeck** (rename freely). A cross-platform desktop app for analyzing
-> and (eventually) trading pump.fun memecoins on Solana. macOS first, Windows later.
+> Project: **Kokin Trading Framework**. A shared TypeScript trading/portfolio
+> framework. The current desktop app is **kokincrypto** (a.k.a. kokintrader): a
+> long-term, **Coinbase-centric crypto portfolio, allocation, tax, and paper-trading
+> tool**. USD-denominated, slow cadence (minutes → daily), no edge/timing claims in
+> the default path.
 >
 > Claude Code: read this file in full before writing any code. It defines the
-> architecture, the data model, and the hard rules. Then follow `BUILD_PLAN.md`.
+> architecture, the data model, and the hard rules. `BUILD_PLAN.md` has the roadmap;
+> the **living build log is the Obsidian vault** (`Documents/Obsidian Vault/kokintrader/`,
+> note `04 - Build Progress & Next Phase` is the source of truth for status).
+
+> **History / the pivot.** This app began as **PumpDeck**, a Solana / pump.fun memecoin
+> analyzer + trader. It was **deliberately pivoted** to the Coinbase portfolio tool and
+> the entire memecoin engine (risk/deployer/ingestion/pipeline/sentiment/on-chain
+> execution, the CLI, the pump.fun UI) was **retired and deleted**. That code is
+> preserved on the **`kokinmemecoin`** branch (and `archive/memecoin`) for a possible
+> future standalone memecoin app. **Do not reintroduce memecoin concepts** (pump.fun,
+> Solana trading, rug/honeypot checks, deployer profiling, MEV/arbitrage, holder-velocity)
+> into this app. SOL appears here only as one tradeable Coinbase major and as a
+> supported read-only on-chain wallet chain — not as a memecoin venue.
 
 ---
 
 ## 1. What this is (and what it is not)
 
-A **decision-support tool with protected execution** — not a guaranteed money-maker.
-The realistic edge for a solo builder on pump.fun is *defensive and informational*
-(don't get rugged, don't buy honeypots, size sanely, react to real signals fast),
-**not** out-racing professional sniper/bundler operations on raw execution speed.
-
-Design every feature to make the user a sharper, faster, better-protected trader.
-The auto-trade capability is the **last** thing built and the **most constrained**.
+A **decision-support tool with (paper-only, for now) protected execution** — not a
+guaranteed money-maker. The realistic edge for a solo builder is *defensive and
+informational*: preserve capital, understand cost basis and tax, size and allocate
+sanely, react to slow blue-chip signals, and prove any strategy in paper/backtests
+before trusting it. Any automated trading is the **last** thing built and the **most
+constrained**; **LIVE execution is hard-disabled** and only unlocks on evidence (§6).
 
 Build conservatively. Surface risk; never promise returns.
 
 ## 1A. Cost constraint — free / open-source only
 
-PumpDeck runs on **free APIs and open-source tooling only**. No feature in the
+kokincrypto runs on **free APIs and open-source tooling only**. No feature in the
 default path may require a paid subscription or metered service.
 
-- Prefer free, keyless providers (DexScreener, RugCheck, the PumpPortal *data*
-  feed) and the **free tiers** of keyed providers.
-- Any paid or quota-limited integration must be **optional, off by default**,
-  injected behind an interface, and must **fail safe** — return `null` / degrade
-  when the key or quota is absent, never block or error the core path. Sentiment
-  (LunarCrush, used via a free token allowance that resets) is the model: no key
-  or exhausted quota → sentiment goes dark, everything else still works.
-- For execution (Phase 5), prefer **direct on-chain** routing (RPC + your own
-  Jito tip) over any paid trade endpoint.
+- Free/keyless primary providers: **Coinbase** public REST (`api.exchange.coinbase.com`
+  for products/stats/candles), **CoinGecko** free tier (fallback pricing/metadata,
+  market caps), **DefiLlama** (yields), **alternative.me** (Fear & Greed), and public
+  chain endpoints (`blockstream.info`, public ETH/SOL RPC) for read-only wallet import.
+- Any keyed or quota-limited integration must be **optional, off by default**, injected
+  behind an interface, and must **fail safe** — return `null` / degrade when the key or
+  quota is absent, never block or error the core path. The **Coinbase authed account
+  import** (read-only API key → real balances/fills) and the **Gemini-backed Iznob
+  advisor** are the models: no key → that feature goes dark, everything else still works.
+- A future opt-in "intuition" layer (news / social / on-chain flows) may add paid/metered
+  RPC or API sources — but only behind the same off-by-default, fail-safe interface, never
+  in the free default path.
 
 ## 2. Core architectural principle — Single Source of Truth
 
 **Every piece of information the app shows the user is backed by a typed data
 structure, and the automation/decision engine reads from that same structure.**
 
-There is no display-only information. The UI is a pure *render* of core data
-structures; it never holds data the engine lacks, and the engine never acts on
-data the user can't see. This is non-negotiable and shapes the whole layout:
+There is no display-only information. The UI is a pure *render* of core data structures;
+it never holds data the engine lacks, and the engine never acts on data the user can't see.
 
-- All computed facts live as typed objects in `src/core/types` (the source of truth).
-- Ingestion, risk, deployer, sentiment, and decision modules read/write those types.
-- The CLI and the desktop UI are *thin renderers* of those types — nothing more.
-- If you ever find yourself formatting a number for display that isn't already a
-  field on a core type, stop and add it to the type first.
+- All computed facts live as typed objects in `src/core` (source of truth — see §5).
+- The engines (portfolio, allocation, tax, execution/strategy, alerts) read/write those types.
+- The Electron renderer is a **thin renderer** of those types via the
+  provider→main→IPC→preload→polled-UI pattern — nothing more.
+- If you find yourself formatting a value for display that isn't already a field on a core
+  type, stop and add it to the type first.
 
 ## 3. Tech stack (decisions are made — do not re-litigate)
 
-- **Language:** TypeScript everywhere. Node 20+. `strict` mode on.
+- **Language:** TypeScript everywhere. Node 20+ (dev on 24). `strict` mode on.
 - **Package manager:** pnpm. (One lockfile, never mix with npm/yarn.)
-- **Testing:** vitest.
-- **Phase 1–2:** headless core engine + a **CLI**. No GUI yet.
-- **App shell (Phase 3+):** Electron + React + Vite + TypeScript.
-  - Tauri is a lighter future alternative. To keep that option open, **all logic
-    lives in `src/core` and must never import from Electron or React.** The shell
-    is swappable; the core is not.
-- **Solana:** `@solana/web3.js`, `@solana/spl-token`.
-- **RPC:** the **free tier** of a low-latency provider (Helius / QuickNode /
-  Chainstack). The *public* `api.mainnet-beta` RPC is insufficient (rate-limited;
-  429s on holder lookups), but a free-tier dedicated key is fine and is what we
-  use. The RPC URL is config, never hardcoded; stay on free tiers (§1A).
-- **pump.fun data + trade access:** there is **no official first-party trading API**.
-  Use a third-party provider's **free data feed** (e.g. PumpPortal) for the
-  real-time WebSocket, behind an adapter interface. Avoid **paid** trade endpoints —
-  execution routes **direct on-chain** (RPC + Jito tip; §1A), which the adapter
-  design already anticipates.
-- **Risk baseline:** RugCheck (de facto standard) as a second opinion, merged with
-  our own on-chain checks. Enrich with DexScreener / Birdeye for liquidity/holders/price.
-- **Local storage:** SQLite via `better-sqlite3` (deployer history, trade log, token cache).
+- **Testing:** vitest. Pure `core` functions are tested headless.
+- **App shell:** Electron + React + Vite + TypeScript.
+  - **All logic lives in `src/core` and must never import from Electron or React.** The
+    shell is swappable; the core is not. (Keeps a Tauri future open.)
+- **Market data:** Coinbase primary (spot, candles, tradeable universe via `/products`);
+  CoinGecko as an optional fallback + market-cap source, behind the `PriceSource` /
+  `AssetCatalog` interfaces. All external HTTP goes through `src/core/http`.
+- **On-chain reads (optional):** read-only public-address balance import for BTC
+  (blockstream REST) and ETH/SOL (public JSON-RPC). Keyless, native-asset only, cost
+  basis starts at $0. This is portfolio import, NOT trading.
+- **Local storage:** SQLite via `better-sqlite3` (tax-lot ledger, disposals, allocation
+  targets, settings, alerts, paper state, snapshots). Migrations are ordered + append-only.
 - **Secrets:** OS keychain via `keytar`. Never store keys in code, config files, or logs.
+
+> ⚠️ **better-sqlite3 / keytar are native modules.** The Electron ABI and the Node (vitest)
+> ABI differ. `pnpm app:dev` runs `electron-rebuild` for Electron; running `pnpm test`
+> afterward needs `pnpm rebuild better-sqlite3` for Node (or run only non-DB tests). CI
+> handles this; locally it's the known "rebuild dance."
 
 ## 4. Repo structure
 
@@ -81,283 +96,101 @@ data the user can't see. This is non-negotiable and shapes the whole layout:
 /src
   /core              # framework-agnostic brain. NO UI, NO Electron/React imports.
     /types           # shared data model — THE source of truth (see §5)
-    /config          # user-config schema + loader (limits, thresholds, RPC, etc.)
-    /storage         # sqlite layer (deployer history, trades, token cache)
-    /ingestion       # websocket + RPC feeds -> normalized TokenSnapshots
-    /risk            # on-chain risk checks -> RiskReport (each check a pure fn)
-    /deployer        # deployer fingerprinting + history -> DeployerProfile
-    /sentiment       # social signal (rule-based first) -> SentimentScore
-    /decision        # rules + scores -> Signal[]
-    /execution       # TradeAdapter interface + impls (paper, api, onchain)
-  /cli               # Phase 1–2 entry point — renders core data to the terminal
-  /app               # Phase 3+ Electron + React — renders the SAME core data
+    /config          # config schema + loader (base currency, cost-basis, band, prefs)
+    /secrets         # keytar wrapper behind the SecretStore interface
+    /http            # HTTP client + per-domain rate limiter (no direct fetch elsewhere)
+    /cache           # generic TTL cache (lru-cache)
+    /concurrency     # p-limit semaphore
+    /storage         # sqlite layer + ordered migrations
+    /market          # Coinbase/CoinGecko adapters, catalog, candles, long-term signals,
+                     # Fear & Greed, yields, on-chain + Coinbase account import
+    /portfolio       # pure engines: cost basis (FIFO/LIFO/HIFO/avg), holdings,
+                     # allocation, rebalance plan (estimateOnly), tax summary
+    /execution       # paper-first strategy + sim: autotrade, paper-account/-wallet,
+                     # signal-tilt, momentum, strategy-backtest, trade-costs, sizing
+    /alerts          # pure alert rule engine (drift / regime / big move) + cooldown
+    /advisor         # Iznob Buddy — scripted help + optional Gemini Q&A (fail-safe)
+  /app
+    /main            # Electron main: adapters, IPC handlers, DB/HTTP lifecycle, timers
+    /renderer        # React UI — thin renderer of core types over IPC
 /tests
 CLAUDE.md
 BUILD_PLAN.md
 ```
 
-Dependency rule: `cli` and `app` depend on `core`. **`core` depends on neither.**
-Enforce with an eslint import boundary rule if practical.
+Dependency rule: `app` depends on `core`. **`core` depends on neither Electron nor React.**
 
 ## 5. The core data model (source of truth)
 
-These interfaces are the contract. Implement them in `src/core/types` first, then
-build everything to read/write them. Treat these sketches as the spec; refine field
-names as needed but keep the shape.
+Implemented in `src/core/types/portfolio.ts` — treat that file's doc comments as the spec.
+The shape, in three layers:
 
-```ts
-// One scored, observable token at a point in time.
-interface TokenSnapshot {
-  mint: string;                 // SPL mint address (the "contract address")
-  name: string;
-  symbol: string;
-  createdAt: number;            // unix ms
-  observedAt: number;           // unix ms when we captured this snapshot
-  priceSol: number | null;
-  marketCapSol: number | null;
-  liquiditySol: number | null;
-  totalSupply: string;          // raw integer as string (avoid float precision loss)
-  deployerWallet: string | null;
-  source: 'websocket' | 'rpc' | 'rugcheck' | 'dexscreener' | 'birdeye';
-}
+- **Layer 1 — stored ledger (source of truth):** `TaxLot` (one acquisition: quantity,
+  remaining, costUsd, acquiredAt, `source: 'coinbase'|'manual'|'onchain'`, externalId) and
+  `Disposal` (a realized sale matched against lots → proceeds, cost basis, realized P&L,
+  short/long term, `CostBasisMethod`). These are the atoms of cost basis and tax.
+- **Layer 2 — derived views (computed from lots + live prices, never stored):** `Holding`
+  (per-asset aggregate + live value + unrealized P&L), `AllocationSlice`/`Allocation`
+  (actual vs target weight + drift), `RebalancePlan`/`RebalanceTrade` (**`estimateOnly: true`**
+  invariant — v1 never executes off a plan).
+- **Layer 3 — forward seams (interfaces so v2 is additive):** `AssetRef` (one Coinbase-vetted
+  asset), `PriceSource`, `AccountSource`, `AssetCatalog`, `ExecutionIntent`, `Executor`,
+  `Candle`, plus `AllocationPolicy` (targets + `rebalanceBandPct`).
 
-type RiskTier = 'low' | 'medium' | 'high' | 'critical';
-type CheckStatus = 'pass' | 'warn' | 'fail' | 'unknown';
+Adjacent typed structures live with their modules: `Alert` (`src/core/alerts`), the paper
+`SimAccount`/`PaperTrade` (`src/core/execution`), strategy/backtest results, and the advisor
+briefing. **Rule of thumb: if the UI displays it, it is a field on a type. If it isn't, add it.**
 
-interface RiskCheck {
-  id: string;                   // e.g. 'mint_authority_revoked'
-  label: string;                // human-readable, used verbatim by every renderer
-  status: CheckStatus;
-  severity: 'info' | 'low' | 'medium' | 'high' | 'critical';
-  detail: string;               // short explanation of what was found
-}
+## 6. Guardrails (in effect for all execution/strategy code)
 
-interface RiskReport {
-  mint: string;
-  score: number;                // 0-100, higher = riskier (define direction once, keep it)
-  tier: RiskTier;
-  checks: RiskCheck[];          // mint auth, freeze auth, holder concentration,
-                                // LP locked/burned, token-2022 extensions, etc.
-  sources: string[];            // which providers contributed
-  computedAt: number;
-}
-
-interface DeployerProfile {
-  wallet: string;
-  firstSeen: number;
-  tokensLaunched: number;
-  knownRugs: number;            // launches later identified as rugs/honeypots
-  linkedWallets: string[];      // funding-graph neighbors, if computed
-  riskScore: number;            // 0-100
-  notes: string[];
-}
-
-interface SentimentScore {
-  subject: string;              // ticker or mint the sentiment is about
-  velocity: number;            // rate of new distinct mentions over a window
-  authenticityScore: number;   // 0-1, weighted by account age/follower quality
-  sampleSize: number;
-  computedAt: number;
-}
-
-type SignalType = 'buy' | 'sell' | 'avoid' | 'watch';
-interface Signal {
-  type: SignalType;
-  mint: string;
-  reason: string;               // why — references the structures above
-  confidence: number;           // 0-1
-  createdAt: number;
-}
-
-type TradeMode = 'paper' | 'live';
-interface Trade {
-  id: string;
-  mode: TradeMode;
-  side: 'buy' | 'sell';
-  mint: string;
-  amountSol: number;
-  tokenAmount: string;
-  feeSol: number;
-  status: 'pending' | 'filled' | 'failed' | 'dry_run';
-  txSignature?: string;         // live only
-  signalId?: string;            // the Signal that triggered it, if any
-  createdAt: number;
-}
-
-// A user's planned exit for a position they HOLD (any coin, bought or self-launched).
-// Pure position risk-management — NOT a tool for timing a dump on a coin's buyers (see §7).
-type ExitTrigger = 'take_profit' | 'stop_loss' | 'trailing_stop' | 'time' | 'manual';
-interface ExitRung {
-  trigger: ExitTrigger;
-  threshold: number;            // price / multiple / %-move that fires this rung
-  sellFraction: number;         // fraction of the REMAINING position to sell (0-1)
-}
-interface ExitPlan {
-  mint: string;
-  rungs: ExitRung[];            // laddered exits, evaluated in order
-  hardStopLossPct: number | null;
-  active: boolean;
-  createdAt: number;
-}
-
-// How realistically a SIMULATED order fills. Tune realistic-to-PESSIMISTIC; an
-// optimistic paper trader manufactures false confidence. Shared by live paper-trading
-// AND backtests so both reflect real-world friction.
-interface FillModel {
-  commissionPct: number;        // route commission, e.g. ~0.25%
-  priorityFeeSol: number;       // assumed priority fee / Jito tip per trade
-  latencyMs: number;            // fill is priced as of decision time + this delay
-  maxPriceImpactPct: number;    // above this, the order partially fills or fails
-  failOnThinLiquidity: boolean; // model failed fills on thin / fast markets
-}
-
-// A virtual portfolio for paper trading / backtests — "what would have happened."
-// Identical shape whether fed live data (forward) or recorded data (backtest).
-interface SimPosition {
-  mint: string;
-  tokenAmount: string;
-  avgEntrySol: number;
-}
-interface SimAccount {
-  id: string;
-  mode: 'forward' | 'backtest';
-  startingBalanceSol: number;
-  cashSol: number;
-  positions: SimPosition[];
-  realizedPnlSol: number;
-  unrealizedPnlSol: number;
-  trades: Trade[];                          // all paper Trades (mode: 'paper')
-  equityCurve: { t: number; equitySol: number }[];
-}
-```
-
-Rule of thumb: **if the UI displays it, it is a field above.** If it isn't, add it.
-
-## 6. Guardrails (build these in from the very first execution code)
-
-- **Global kill switch** that halts all automated execution immediately.
-- **Paper-trading is the default.** Live trading is opt-in and gated behind explicit
-  user confirmation.
-- **Hard limits enforced in code, not just UI:** max SOL per trade, max SOL per day,
-  and max total capital at risk. Trades exceeding a limit are rejected by the
-  execution layer regardless of where the request came from.
-- **Dedicated hot wallet** funded only with active trading capital — never the user's
-  main holdings. Private key in the OS keychain; never logged, never in config.
-- **Dry-run mode** logs the exact intended action without executing.
-- **Paper-trade fills are modeled realistically-to-pessimistically, never optimistically.**
-  A paper trader that flatters a strategy is worse than none — it manufactures the
-  confidence that loses real money later.
-- **Every trade** (paper or live) is written to SQLite with its full triggering context.
-
-## 6A. MEV posture (defensive + arbitrage only)
-
-The app's users are the *prey* in Solana's MEV food chain, not the predators —
-sandwich bots have extracted hundreds of millions in value from retail traders. The
-MEV stance follows from that:
-
-- **Defensive submission is the default for every live trade:** dynamic slippage
-  (never a static default), submission via Jito `dontfront` / a private relay, and
-  leader-aware routing to avoid known-malicious validators. Telegraph nothing.
-- **Arbitrage is the only profit-seeking MEV strategy** built in: align prices across
-  venues (PumpSwap ↔ Raydium / Jupiter / pools). It worsens no one's fill.
-- **Fast reaction to public on-chain events** (new launches, large liquidity adds) is
-  allowed — that's reacting to public state, not to a specific pending victim trade.
-- **No sandwiching or front-running of specific users.** It's predatory, it targets the
-  same retail traders we protect, and on Solana it now requires validator-level ordering
-  control we don't have (and that Jito actively bans). Do not build toward it.
+- **Paper-trading is the default and, today, the ONLY execution path. LIVE is hard-disabled**
+  in code (`canExecute` returns false for live regardless of settings; a live mode selection
+  is coerced off and never restored). Real Coinbase order execution is a separate, explicitly
+  authorized, evidence-gated future build — do not enable it casually.
+- **Global kill switch** halts all automated execution immediately (paper included).
+- **Hard limits enforced in code, not just UI:** per-trade / per-day / total-at-risk caps,
+  min trade size, max cost %, max trades per run, and a portfolio-turnover cap. A trade over
+  any limit is rejected by the guard layer regardless of where the request came from.
+- **Approval mode** (`auto` / `semi_auto` / `manual`) gates entries as an intermediate step
+  beyond hard caps + kill switch.
+- **Cost-aware:** paper fills and strategy backtests charge a conservative fee/spread/slippage
+  model. **Bias pessimistic** — an optimistic paper trader manufactures false confidence.
+- **Every paper trade / simulated fill** is written to SQLite with its full triggering context
+  and tagged `realTrade: false`.
+- **Evidence gate to LIVE:** LIVE only earns consideration when a signal-driven paper track
+  beats buy-and-hold AND pure-passive on risk-adjusted return (Sortino) over a meaningful
+  out-of-sample sample. Past paper ≠ future live — say so.
 
 ## 7. Ethical & legal boundaries (hard rules for all generated code)
 
-This tool is for analysis and the **user's own** trading. Do **not** implement, and
-refuse if asked:
+This tool is for analysis and the **user's own** portfolio. Do **not** implement, and refuse
+if asked: wash trading / fake-volume generation, coordinated pump-and-dump or multi-wallet
+manipulation, or any token-creation rug/honeypot mechanics (retained mint/freeze authority,
+hidden sell restrictions, concealed supply concentration, founder-dump-timing optimization).
 
-- Wash trading or any fake-volume / fake-activity generation.
-- Coordinated pump-and-dump tooling or multi-wallet manipulation.
-- Rug or honeypot mechanics in token creation: retaining mint authority to dump on
-  holders, freeze-to-trap, hidden sell restrictions, or anything that deceives buyers.
+Legitimate position-exit management (take-profit ladders, stop-losses, trailing exits) on
+positions the user *holds* is fine. Nothing here is financial or legal advice — the advisor
+says as much, and portfolio data never leaves the app.
 
-If/when token creation is built (Phase 6), it must produce **safe-by-default** tokens:
-mint authority and freeze authority revoked after supply creation.
+## 8. Coding conventions
 
-**On "making coins and exiting profitable":** a new memecoin has no intrinsic value, so
-*reliably* profitable exits mean the profit is transferred out of later buyers. Making it
-reliable requires deception — manufactured hype, concealed supply concentration (including
-bundled multi-wallet launches that disguise single-entity control), and dumping on buyers
-— i.e. the pump-and-dump / soft-rug pattern. The app does **not** provide founder-dump
-optimization, supply-concentration tooling, or hype/volume fabrication. These behaviors
-generate exactly the on-chain signals the risk engine flags (concentrated holders,
-dev-wallet dumps, live authorities): the app must never help a user become what it warns
-others about. Legitimate position-exit management (take-profit ladders, stop-losses,
-trailing exits) on positions the user *holds* is fine — that lives in the decision/execution
-layers and applies to coins bought on the open market.
-
-Nothing here is financial or legal advice. Market manipulation carries real legal
-liability; flag this to the user rather than implementing around it.
-
-## 8. External API notes — VERIFY before implementing (these change often)
-
-- pump.fun migrated to its **own DEX (PumpSwap / `pump-amm`)**; on-chain execution
-  must target it, not Raydium.
-- The pump.fun on-chain program had a **breaking change in 2026** that altered the
-  account lists of buy/sell instructions. **Always validate your account lists
-  against a recent successful on-chain transaction** before trusting any IDL.
-- Third-party trade APIs typically expose a **free real-time WebSocket** (new tokens,
-  trades, whale wallets) and charge a small commission (~0.25%) only on executed trades.
-- **Before writing any integration, fetch and read the current docs** for the chosen
-  RPC, data, and trade providers. Do not assume endpoint shapes or account layouts
-  from this file — confirm them live, then pin versions.
-
-## 9. Coding conventions
-
-- TS strict; prefer small pure functions in `core`; each risk check is independently testable.
+- TS strict; prefer small pure functions in `core`; each engine independently testable.
 - Return typed result objects across layer boundaries rather than throwing where avoidable.
-- No secrets in code, config, or logs. Ever.
-- Write a test alongside each `core` function (vitest). Phases 1–2 should be fully
-  testable headless before any UI exists.
-- Keep `core` synchronous-friendly and side-effect-light; push I/O to the edges.
+- `HttpResult<T>` never throws; all external calls go through `src/core/http` (no direct
+  `fetch`), respect `Retry-After`, and use the per-domain rate limiter registry.
+- No secrets in code, config, logs, error messages, or SQLite columns — ever. All secret
+  access goes through `src/core/secrets` (`SecretStore`); tests inject `createMemoryStore()`.
+- Write a vitest test alongside each `core` function. Keep `core` side-effect-light; push I/O
+  to the edges (adapters constructed in the shell and injected).
+- Renderer↔core imports are deep relative paths; verify them (a wrong depth silently blanks
+  the renderer). Migrations are append-only — never rewrite an existing migration; add a new one.
 
-## 10. Security & Performance Principles (Phase 1.5 — in effect from now on)
+## 9. Verification
 
-### Secret management
-- **All secrets go through `src/core/secrets/`** (keytar wrapper). This is the only file
-  that imports `keytar`. Everywhere else uses the `SecretStore` interface.
-- `SecretKey` values: `'rpc-url'`, `'pumpportal-key'`, `'birdeye-key'`, `'wallet-private-key'`.
-- Config loads the RPC URL from the keychain first; `PUMPDECK_RPC_URL` env var is a CI-only
-  fallback. Run `pnpm cli setup` to store secrets interactively.
-- Secret values must never appear in: `warnings[]`, `console.*`, thrown error messages,
-  `RiskCheck.detail`, or any SQLite column.
-- Tests always inject `createMemoryStore()` — keytar is never called in test code.
-
-### HTTP client
-- **All external HTTP calls go through `src/core/http/`** (`createHttpClient` /
-  `createFullHttpClient`). Direct `fetch()` calls are forbidden in new code.
-- `HttpResult<T>` never throws — all outcomes are typed return values.
-- Default policy: 10s timeout, up to 3 retries on 5xx / network errors with jitter backoff,
-  `Retry-After` respected on 429.
-- Rate limits per domain (token bucket): DexScreener 300req/5min, RugCheck 60req/min.
-  Use `createRateLimiterRegistry()` + `createFullHttpClient({ rateLimiter })` in Phase 2+.
-
-### RPC
-- **`getRpcClient(url, commitment?)` is the production entry point**, not `createRpcClient`.
-  It returns the same `Connection` instance for the same URL+commitment, avoiding repeated
-  TCP handshakes. `createRpcClient` is tests-only.
-- `clearRpcRegistry()` in `afterEach` when tests call `getRpcClient`.
-- `getMultipleAccounts` batches up to 100 addresses per RPC call; use it in Phase 2 bulk scoring.
-
-### Caching
-- `createTokenSnapshotCache()` — TTL 30s, max 1000 entries. Pass via `FetchSnapshotDeps.snapshotCache`.
-- `createRiskReportCache()` — TTL 60s, max 1000 entries. Pass via `assessRiskCached(snapshot, { riskCache })`.
-- When a fresh snapshot is stored, call `onSnapshotCached` to invalidate the risk cache for that mint.
-- Both caches use `lru-cache` (performance.now-based TTL — do not mock with fake timers).
-
-### Concurrency
-- Phase 2+ pipeline: create **one** shared `createSemaphore(5)` at startup and inject it into
-  every `fetchTokenSnapshot` call via `FetchSnapshotDeps.semaphore`. This caps enricher concurrency
-  at 5 slots process-wide, preventing provider floods during token launch bursts.
-- RPC calls (`getMintInfo`) are not semaphore-gated — they go through the connection singleton.
-
-### Ban prevention
-- Respect `Retry-After` headers (the HTTP client does this automatically).
-- Never make unbounded concurrent requests to the same external provider.
-- WebSocket reconnects must use exponential backoff (Phase 2.1 AC).
-- All provider calls go through the rate limiter registry — never bypass it.
+- Gates before considering work done: `pnpm typecheck` + `pnpm lint` clean, `pnpm test` green
+  (after the better-sqlite3 rebuild for the DB suite), and `pnpm app:build` compiles.
+- **Runtime-verify UI changes via CDP** (`scripts/cdp.mjs` against the live dev app) — the
+  established pattern. The Settings gear resists synthetic clicks (drag-region quirk); verify
+  those paths via IPC + typecheck instead.
+- Record substantive sessions in the Obsidian vault (`Documents/Obsidian Vault/kokintrader/`),
+  and keep note `04 - Build Progress & Next Phase` current.
