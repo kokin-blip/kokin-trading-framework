@@ -9,8 +9,14 @@
  */
 
 import type { AllocationPolicy, ExecutionIntent, Holding } from '../types';
-import { computeRebalancePlan } from '../portfolio';
-import { DEFAULT_TRADE_COST_CONFIG, estimatePlanCosts, type PlanCostEstimate } from './trade-costs';
+import { computeRebalancePlan, isStablecoin } from '../portfolio';
+import {
+  DEFAULT_TRADE_COST_CONFIG,
+  GUARD_TRADE_COST_CONFIG,
+  estimatePlanCosts,
+  estimateTradeCost,
+  type PlanCostEstimate,
+} from './trade-costs';
 
 export type AutoTradeMode = 'off' | 'paper' | 'live';
 
@@ -23,6 +29,21 @@ export interface AutoTradeGuardrails {
   maxTradeCostPct: number;
   /** Keep only the largest N moves in one automation cycle. */
   maxTrades: number;
+  /**
+   * Hard per-trade notional cap (USD). A larger move is CLAMPED down to it — the
+   * §6 "per-trade cap … enforced in code". Undefined = no cap.
+   */
+  maxTradeUsd?: number;
+  /**
+   * Post-trade position ceiling as a share of portfolio value [0..1]. A buy that
+   * would push a single asset above it is skipped. Undefined = no ceiling.
+   */
+  maxPositionPct?: number;
+  /**
+   * Total-at-risk ceiling as a share of portfolio value [0..1] — caps aggregate
+   * non-cash exposure after buys (the §6 "total-at-risk cap"). Undefined = no cap.
+   */
+  maxTotalAtRiskPct?: number;
   /** Optional hard block reason, e.g. drawdown limit. */
   blockReason?: string;
 }
@@ -83,6 +104,20 @@ function portfolioValue(holdings: Holding[]): number {
   return holdings.reduce((sum, h) => sum + Math.max(0, h.valueUsd ?? 0), 0);
 }
 
+/** Non-cash exposure: portfolio value held in anything but stablecoins. */
+function atRiskValue(holdings: Holding[]): number {
+  return holdings.reduce(
+    (sum, h) => sum + (isStablecoin(h.asset) ? 0 : Math.max(0, h.valueUsd ?? 0)),
+    0,
+  );
+}
+
+function valueByAsset(holdings: Holding[]): Map<string, number> {
+  const m = new Map<string, number>();
+  for (const h of holdings) m.set(h.asset.id, Math.max(0, h.valueUsd ?? 0));
+  return m;
+}
+
 function skip(intent: ExecutionIntent, reason: string): SkippedAutoTrade {
   return {
     assetId: intent.asset.id,
@@ -104,8 +139,9 @@ export function applyAutoTradeGuardrails(
 ): GuardedAutoRebalance {
   const warnings: string[] = [];
   const skippedTrades: SkippedAutoTrade[] = [];
-  const kept: ExecutionIntent[] = [];
+  let kept: ExecutionIntent[] = [];
   const value = portfolioValue(holdings);
+  const heldValue = valueByAsset(holdings);
 
   if (guardrails.blockReason) {
     return {
@@ -118,19 +154,57 @@ export function applyAutoTradeGuardrails(
     };
   }
 
-  const costs = estimatePlanCosts(intents);
+  for (const raw of intents) {
+    // Per-trade cap: clamp an oversized move down rather than dropping it.
+    const clampedUsd =
+      guardrails.maxTradeUsd != null ? Math.min(raw.amountUsd, guardrails.maxTradeUsd) : raw.amountUsd;
+    const intent: ExecutionIntent = clampedUsd === raw.amountUsd ? raw : { ...raw, amountUsd: clampedUsd };
 
-  for (const intent of intents) {
-    const cost = costs.trades.find((t) => t.assetId === intent.asset.id && t.side === intent.side);
     if (intent.amountUsd < guardrails.minTradeUsd) {
       skippedTrades.push(skip(intent, `below $${guardrails.minTradeUsd.toFixed(0)} minimum trade size`));
       continue;
     }
-    if (cost && cost.totalCostPct > guardrails.maxTradeCostPct) {
-      skippedTrades.push(skip(intent, `estimated cost ${cost.totalCostPct.toFixed(2)}% is too high`));
+    // Cost check uses the pessimistic, size-aware guard cost model so this actually
+    // bites large orders (the base model's cost% is flat).
+    const costPct = estimateTradeCost(intent, GUARD_TRADE_COST_CONFIG).totalCostPct;
+    if (costPct > guardrails.maxTradeCostPct) {
+      skippedTrades.push(skip(intent, `estimated cost ${costPct.toFixed(2)}% is too high`));
+      continue;
+    }
+    // Per-position ceiling: refuse a buy that would over-concentrate one asset.
+    if (
+      intent.side === 'buy' &&
+      guardrails.maxPositionPct != null &&
+      value > 0 &&
+      (heldValue.get(intent.asset.id) ?? 0) + intent.amountUsd > guardrails.maxPositionPct * value
+    ) {
+      skippedTrades.push(
+        skip(intent, `would push ${intent.asset.symbol} past the ${(guardrails.maxPositionPct * 100).toFixed(0)}% position cap`),
+      );
       continue;
     }
     kept.push(intent);
+  }
+
+  // Total-at-risk ceiling: admit buys (largest first) until aggregate non-cash
+  // exposure would breach the cap; sells free headroom. Sells are always kept.
+  if (guardrails.maxTotalAtRiskPct != null && value > 0) {
+    const sells = kept.filter((i) => i.side === 'sell');
+    const buys = kept.filter((i) => i.side === 'buy').sort((a, b) => b.amountUsd - a.amountUsd);
+    const sellTotal = sells.reduce((s, i) => s + i.amountUsd, 0);
+    let headroom = guardrails.maxTotalAtRiskPct * value - atRiskValue(holdings) + sellTotal;
+    const admittedBuys: ExecutionIntent[] = [];
+    for (const buy of buys) {
+      if (buy.amountUsd <= headroom + 1e-9) {
+        admittedBuys.push(buy);
+        headroom -= buy.amountUsd;
+      } else {
+        skippedTrades.push(
+          skip(buy, `would exceed the ${(guardrails.maxTotalAtRiskPct * 100).toFixed(0)}% total-at-risk cap`),
+        );
+      }
+    }
+    kept = [...sells, ...admittedBuys];
   }
 
   kept.sort((a, b) => b.amountUsd - a.amountUsd);

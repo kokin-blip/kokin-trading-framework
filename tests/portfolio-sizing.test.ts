@@ -34,6 +34,17 @@ describe('resolvePortfolioSizingPolicy', () => {
     expect(buyConfig.maxCandidateWeightPct).toBeCloseTo(0.08, 6);
   });
 
+  it('carries the position + total-at-risk ceilings into the guardrails', () => {
+    // medium tier: maxPositionPct 0.3, cashReservePct 0.04 → at-risk cap 0.96.
+    const guardrails = guardrailsForPortfolioSizing(resolvePortfolioSizingPolicy({ portfolioValueUsd: 5_000 }));
+    expect(guardrails.maxPositionPct).toBeCloseTo(0.3, 6);
+    expect(guardrails.maxTotalAtRiskPct).toBeCloseTo(0.96, 6);
+    // micro tier: maxPositionPct 0.7, cashReservePct 0.1 → at-risk cap 0.9.
+    const micro = guardrailsForPortfolioSizing(resolvePortfolioSizingPolicy({ portfolioValueUsd: 33 }));
+    expect(micro.maxPositionPct).toBeCloseTo(0.7, 6);
+    expect(micro.maxTotalAtRiskPct).toBeCloseTo(0.9, 6);
+  });
+
   it('scales risk down during drawdown and blocks after the hard loss limit', () => {
     const reduced = resolvePortfolioSizingPolicy({ portfolioValueUsd: 5_000, drawdownPct: -5.2 });
     expect(reduced.riskScale).toBeCloseTo(0.35, 6);

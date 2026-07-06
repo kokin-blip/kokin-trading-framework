@@ -137,6 +137,10 @@ export function guardrailsForPortfolioSizing(policy: PortfolioSizingPolicy): Aut
     minTradeUsd: Math.max(policy.minTradeUsd, DEFAULT_AUTO_TRADE_GUARDRAILS.minTradeUsd),
     maxTurnoverPct: clamp(policy.maxTurnoverPct, 0, DEFAULT_AUTO_TRADE_GUARDRAILS.maxTurnoverPct),
     maxTrades: Math.max(0, Math.floor(policy.maxTradesPerRun)),
+    // Carry the sizing policy's position caps to the guard layer — previously
+    // dropped, so a hand-built/tilted intent got no per-position ceiling.
+    maxPositionPct: clamp(policy.maxPositionPct, 0, 1),
+    maxTotalAtRiskPct: clamp(1 - policy.cashReservePct, 0, 1),
   };
   if (policy.blockReason) guardrails.blockReason = policy.blockReason;
   return guardrails;

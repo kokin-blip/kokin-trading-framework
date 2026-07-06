@@ -1368,7 +1368,13 @@ async function getStrategyComparison(): Promise<StrategyComparison> {
   await getLongTermSignals().catch(() => []);
   const holdings = await pricedHoldings();
   const base = basePolicy();
-  const passivePlan = applyAutoTradeGuardrails(planAutoRebalance(holdings, base, now), holdings);
+  // Size-aware guardrails, resolved once and applied to EVERY track so the
+  // scoreboard comparison (and the LIVE evidence gate that reads it) is fair —
+  // previously only the signal track got these; passive/momentum/voltarget/
+  // trendvol used defaults, so they weren't apples-to-apples.
+  const sizing = resolvePortfolioSizingPolicy({ portfolioValueUsd: portfolioValueUsdFromHoldings(holdings) });
+  const guardrails = guardrailsForPortfolioSizing(sizing);
+  const passivePlan = applyAutoTradeGuardrails(planAutoRebalance(holdings, base, now), holdings, guardrails);
   const passive = simulateRebalance(
     holdings,
     passivePlan.intents,
@@ -1381,7 +1387,6 @@ async function getStrategyComparison(): Promise<StrategyComparison> {
   let signalPolicy: AllocationPolicy = tilt
     ? { targets: tilt.targets, rebalanceBandPct: base.rebalanceBandPct }
     : base;
-  const sizing = resolvePortfolioSizingPolicy({ portfolioValueUsd: portfolioValueUsdFromHoldings(holdings) });
   const candidateOverlay = await candidateOverlayForStrategy('signal', holdings, signalPolicy, sizing);
   const signalHoldings = candidateOverlay ? [...holdings, ...candidateOverlay.candidateHoldings] : holdings;
   if (candidateOverlay) signalPolicy = { ...signalPolicy, targets: candidateOverlay.targets };
@@ -1389,7 +1394,7 @@ async function getStrategyComparison(): Promise<StrategyComparison> {
   const signalIntents = planAutoRebalance(signalHoldings, signalPolicy, now).map((intent) =>
     annotateCandidateBuyIntent(intent, candidatesById.get(intent.asset.id)),
   );
-  const signalPlan = applyAutoTradeGuardrails(signalIntents, signalHoldings, guardrailsForPortfolioSizing(sizing));
+  const signalPlan = applyAutoTradeGuardrails(signalIntents, signalHoldings, guardrails);
   const signal = simulateRebalance(
     signalHoldings,
     signalPlan.intents,
@@ -1403,6 +1408,7 @@ async function getStrategyComparison(): Promise<StrategyComparison> {
   const momPlan = applyAutoTradeGuardrails(
     planAutoRebalance(holdings, momPolicy ?? base, now),
     holdings,
+    guardrails,
   );
   const momentum = simulateRebalance(holdings, momPlan.intents, now, () => randomUUID(), {
     skippedTrades: momPlan.skippedTrades,
@@ -1413,6 +1419,7 @@ async function getStrategyComparison(): Promise<StrategyComparison> {
   const vtPlan = applyAutoTradeGuardrails(
     planAutoRebalance(holdings, vtPolicy ?? base, now),
     holdings,
+    guardrails,
   );
   const voltarget = simulateRebalance(holdings, vtPlan.intents, now, () => randomUUID(), {
     skippedTrades: vtPlan.skippedTrades,
@@ -1423,6 +1430,7 @@ async function getStrategyComparison(): Promise<StrategyComparison> {
   const tvPlan = applyAutoTradeGuardrails(
     planAutoRebalance(holdings, tvPolicy ?? base, now),
     holdings,
+    guardrails,
   );
   const trendvol = simulateRebalance(holdings, tvPlan.intents, now, () => randomUUID(), {
     skippedTrades: tvPlan.skippedTrades,
@@ -1717,7 +1725,12 @@ async function getBotView(): Promise<BotView> {
         .sort((a, b) => b.weight - a.weight)
         .slice(0, 8)
         .map((t) => ({ symbol: t.assetId, weightPct: t.weight * 100 }));
-      const guarded = applyAutoTradeGuardrails(planAutoRebalance(holdings, policy, now), holdings);
+      // Preview with the SAME size-aware guardrails the bot actually runs, so the
+      // Bot-tab dry-run matches runPaperAutoTrade rather than the looser defaults.
+      const botGuardrails = guardrailsForPortfolioSizing(
+        resolvePortfolioSizingPolicy({ portfolioValueUsd: portfolioValueUsdFromHoldings(holdings) }),
+      );
+      const guarded = applyAutoTradeGuardrails(planAutoRebalance(holdings, policy, now), holdings, botGuardrails);
       const turnoverUsd = guarded.intents.reduce((sum, i) => sum + Math.abs(i.amountUsd), 0);
       plan = {
         legs: guarded.intents.map((i) => ({
