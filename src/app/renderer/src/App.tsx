@@ -305,7 +305,7 @@ export function App() {
               color: 'var(--text)',
             }}
           >
-            kokin<span style={{ color: 'var(--accent)' }}>trader</span>
+            kokin<span style={{ color: 'var(--accent)' }}>crypto</span>
           </span>
         </div>
 
