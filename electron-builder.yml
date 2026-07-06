@@ -26,6 +26,26 @@ mac:
   identity: null
   hardenedRuntime: false
 
+win:
+  target:
+    - target: nsis
+      arch: x64
+    - target: zip
+      arch: x64
+  icon: build/icon.ico
+  artifactName: ${productName}-${version}-win-${arch}.${ext}
+  extraFiles:
+    - from: GETTING_STARTED_WINDOWS.md
+      to: READ FIRST - Getting Started (Windows).md
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: kokincrypto
+
 dmg:
   title: kokincrypto ${version}${arch}
   backgroundColor: '#101417'

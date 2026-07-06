@@ -35,7 +35,9 @@ when needed.
 ## Package for family installs
 
 Manual distribution is the intended path for now: no Apple Developer account,
-no signing, no notarization. Build the DMG locally:
+no signing, no notarization, and no Windows code-signing certificate.
+
+Build the macOS DMG locally:
 
 ```bash
 pnpm app:dist
@@ -44,6 +46,16 @@ pnpm app:dist
 The artifact lands in `dist/` as `kokincrypto-<version>-arm64.dmg`. The DMG includes
 the app, an Applications shortcut, and `READ FIRST - Getting Started.md` so recipients
 have the safety/install guide in the same download.
+
+Windows builds should be produced on a Windows runner so native modules are rebuilt
+for Windows instead of cross-built from macOS:
+
+```bash
+pnpm app:dist:win
+```
+
+The manual GitHub Actions workflow `.github/workflows/release-build.yml` runs the
+macOS and Windows packaging jobs and uploads the family-install artifacts.
 
 ## Architecture in one line
 

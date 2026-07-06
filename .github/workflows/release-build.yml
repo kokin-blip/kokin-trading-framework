@@ -1,0 +1,49 @@
+name: Release build
+
+on:
+  workflow_dispatch:
+
+jobs:
+  macos:
+    name: macOS arm64 DMG
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm verify
+      - run: pnpm app:dist:mac
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kokincrypto-macos-arm64
+          path: |
+            dist/*.dmg
+            dist/*-mac.zip
+
+  windows:
+    name: Windows x64 installer
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm verify
+      - run: pnpm app:dist:win
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kokincrypto-windows-x64
+          path: |
+            dist/*win-x64.exe
+            dist/*win-x64.zip
