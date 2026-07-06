@@ -30,6 +30,53 @@ describe('momentumStat', () => {
     expect(stat!.volatilityPct).toBeGreaterThanOrEqual(0);
     expect(Number.isFinite(stat!.riskAdjustedMomentum)).toBe(true);
   });
+
+  it('averages the trend return across a multi-lookback ensemble', () => {
+    // Anchor the return at each horizon: end=200, and the close `lb` days back is
+    // 100 (63d → +100%), 160 (126d → +25%), 50 (252d → +300%).
+    const closes = Array.from({ length: 253 }, () => 100);
+    closes[0] = 50; // 252d back
+    closes[126] = 160; // 126d back
+    closes[189] = 100; // 63d back
+    closes[252] = 200; // end
+    const cfg = {
+      lookbackDays: 63,
+      lookbackDaysEnsemble: [63, 126, 252],
+      volatilityDays: 30,
+      maxRelativeTilt: 0.35,
+      defensiveScale: 0.2,
+      targetVolatilityPct: 55,
+    };
+    const ens = momentumStat('BTC', closes, cfg)!;
+    expect(ens.returnPct).toBeCloseTo((1.0 + 0.25 + 3.0) / 3, 6); // 1.4167
+    // The single-lookback path (no ensemble field) uses only the 63d horizon → +100%.
+    const single = momentumStat('BTC', closes, {
+      lookbackDays: 63,
+      volatilityDays: 30,
+      maxRelativeTilt: 0.35,
+      defensiveScale: 0.2,
+      targetVolatilityPct: 55,
+    })!;
+    expect(single.returnPct).toBeCloseTo(1.0, 6);
+  });
+
+  it('uses only the ensemble lookbacks the history can cover', () => {
+    // 130 closes: the 63d + 126d horizons fit, 252d does not → averaged over two.
+    const closes = Array.from({ length: 130 }, () => 100);
+    closes[0] = 100;
+    closes[3] = 80; // 126d back (129-126=3) → 100/80-1 = +25%
+    closes[66] = 50; // 63d back (129-63=66) → 100/50-1 = +100%
+    closes[129] = 100; // end
+    const stat = momentumStat('BTC', closes, {
+      lookbackDays: 63,
+      lookbackDaysEnsemble: [63, 126, 252],
+      volatilityDays: 30,
+      maxRelativeTilt: 0.35,
+      defensiveScale: 0.2,
+      targetVolatilityPct: 55,
+    })!;
+    expect(stat.returnPct).toBeCloseTo((1.0 + 0.25) / 2, 6);
+  });
 });
 
 describe('momentumTargets', () => {

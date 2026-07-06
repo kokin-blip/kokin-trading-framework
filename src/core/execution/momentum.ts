@@ -13,6 +13,13 @@
 export interface MomentumConfig {
   /** Lookback used for absolute/relative momentum, in daily closes. */
   lookbackDays: number;
+  /**
+   * Optional multi-horizon trend ensemble (in daily closes). When set + non-empty,
+   * the momentum return is the AVERAGE of the returns over each lookback (Faber/AQR
+   * multi-timeframe trend — more robust than a single horizon). Unset ⇒ the single
+   * `lookbackDays` path, byte-identical to before.
+   */
+  lookbackDaysEnsemble?: number[];
   /** Window used for realized volatility, in daily returns. */
   volatilityDays: number;
   /** Max fraction of an asset's base weight that can rotate toward/away from it. */
@@ -85,18 +92,33 @@ function annualizedVolatilityPct(closes: number[], days: number): number {
   return Math.sqrt(variance) * Math.sqrt(YEAR) * 100;
 }
 
+/** Trend return over a single lookback, or null when history is insufficient. */
+function lookbackReturn(closes: number[], lookbackDays: number): number | null {
+  const lookback = Math.max(1, Math.floor(lookbackDays));
+  if (closes.length <= lookback) return null;
+  const start = closes[closes.length - 1 - lookback]!;
+  const end = closes[closes.length - 1]!;
+  if (start <= 0 || end <= 0) return null;
+  return end / start - 1;
+}
+
 /** Compute one asset's momentum stat, or null when history is insufficient. */
 export function momentumStat(
   assetId: string,
   closes: number[],
   config: MomentumConfig = DEFAULT_MOMENTUM_CONFIG,
 ): MomentumStat | null {
-  const lookback = Math.max(1, Math.floor(config.lookbackDays));
-  if (closes.length <= lookback) return null;
-  const start = closes[closes.length - 1 - lookback]!;
-  const end = closes[closes.length - 1]!;
-  if (start <= 0 || end <= 0) return null;
-  const returnPct = end / start - 1;
+  // Trend signal = a single lookback return, or the average across an ensemble of
+  // lookbacks (using only those the history can cover). Need at least one.
+  const lookbacks =
+    config.lookbackDaysEnsemble && config.lookbackDaysEnsemble.length > 0
+      ? config.lookbackDaysEnsemble
+      : [config.lookbackDays];
+  const rets = lookbacks
+    .map((lb) => lookbackReturn(closes, lb))
+    .filter((r): r is number => r !== null);
+  if (rets.length === 0) return null;
+  const returnPct = rets.reduce((s, r) => s + r, 0) / rets.length;
   const volatilityPct = annualizedVolatilityPct(closes, config.volatilityDays);
   const riskAdjustedMomentum = volatilityPct > 0 ? returnPct / (volatilityPct / 100) : returnPct;
   return { assetId, returnPct, volatilityPct, riskAdjustedMomentum };

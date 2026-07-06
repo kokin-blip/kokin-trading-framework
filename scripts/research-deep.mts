@@ -1045,11 +1045,89 @@ async function profitProtectStudy(): Promise<void> {
   }
 }
 
+/**
+ * Pre-registered multi-lookback trend-ensemble study (vault note 43). Compares the
+ * incumbent single-lookback-120 momentum config against a [63,126,252]-day trend
+ * ensemble (Faber/AQR), on the momentum + trendvol tracks, full-window + rolling.
+ * Run: pnpm exec tsx scripts/research-deep.mts --only-ensemble [--days 4300]
+ */
+async function ensembleStudy(): Promise<void> {
+  console.log(`\n=== Trend-ensemble study (pre-registered, vault 43) ===`);
+  console.log(`Fetching up to ${DAYS}d of Coinbase closes for ${MAJORS.length} majors…`);
+  const closesById: Record<string, number[]> = {};
+  for (const coin of MAJORS) {
+    const hist = await fetchCoinbaseDailyHistory(http, coin, { maxDays: DAYS });
+    if (hist.length > 0) closesById[coin.symbol] = hist.map((h) => h.close);
+    console.log(`  ${coin.symbol}: ${hist.length}d`);
+    await sleep(350);
+  }
+  const symbols = Object.keys(closesById);
+  const base = symbols.map((s) => ({ assetId: s, weight: 1 / symbols.length }));
+  const baseOpts: StrategyBacktestOptions = {
+    warmup: DEFAULT_LONG_TERM_PARAMS.trendPeriod,
+    rebalanceEveryDays: 14, // the app's frozen default cadence
+    commissionPct: 0.1,
+    evalSignal,
+  };
+
+  const configs: [string, StrategyBacktestOptions['momentum']][] = [
+    ['single-lb120 (incumbent)', DEFAULT_MOMENTUM_CONFIG],
+    ['ensemble [63,126,252]', { ...DEFAULT_MOMENTUM_CONFIG, lookbackDaysEnsemble: [63, 126, 252] }],
+    ['ensemble [21,63,126,252] 2ndary', { ...DEFAULT_MOMENTUM_CONFIG, lookbackDaysEnsemble: [21, 63, 126, 252] }],
+  ];
+
+  console.log(`\n  Full window (${symbols.join('/')}, 14d cadence):`);
+  console.log('  config                            momSort  momDD%   tvSort   tvDD%   leader    DSR%  walkFwd');
+  for (const [name, mom] of configs) {
+    const r = backtestStrategies(closesById, base, { ...baseOpts, momentum: mom });
+    console.log(
+      `  ${name.padEnd(32)}${fmt(r.momentum.metrics.sortino)} ${fmt(r.momentum.metrics.maxDrawdownPct, 1)}  ${fmt(r.trendvol.metrics.sortino)} ${fmt(r.trendvol.metrics.maxDrawdownPct, 1)}  ${r.significance.leader.padEnd(9)}${fmt(r.significance.dsr === null ? null : r.significance.dsr * 100, 0)}  ${r.walkForward.verdict}`,
+    );
+  }
+
+  // Rolling 2y windows (reject one-window luck), calendar-aligned.
+  const L = Math.min(...symbols.map((s) => closesById[s]!.length));
+  const alignedById: Record<string, number[]> = {};
+  for (const sym of symbols) alignedById[sym] = closesById[sym]!.slice(-L);
+  const windowDays = 730 + baseOpts.warmup;
+  const stepDays = 182;
+  const starts: number[] = [];
+  for (let s = 0; s + windowDays <= L; s += stepDays) starts.push(s);
+  if (starts.length === 0) starts.push(0);
+  const mean = (a: number[]) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : NaN);
+  const worst = (a: number[]) => (a.length ? Math.min(...a) : NaN); // maxDD is negative
+  console.log(`\n  Rolling ${starts.length} windows of ${windowDays}d (2y+warmup, 6mo step) over ${L}d:`);
+  console.log('  config                            mom:mSort worstDD%   tv:mSort worstDD%');
+  for (const [name, mom] of configs) {
+    const momS: number[] = [];
+    const momDD: number[] = [];
+    const tvS: number[] = [];
+    const tvDD: number[] = [];
+    for (const s of starts) {
+      const slice: Record<string, number[]> = {};
+      for (const sym of symbols) slice[sym] = alignedById[sym]!.slice(s, s + windowDays);
+      const r = backtestStrategies(slice, base, { ...baseOpts, momentum: mom });
+      if (Number.isFinite(r.momentum.metrics.sortino)) momS.push(r.momentum.metrics.sortino);
+      momDD.push(r.momentum.metrics.maxDrawdownPct);
+      if (Number.isFinite(r.trendvol.metrics.sortino)) tvS.push(r.trendvol.metrics.sortino);
+      tvDD.push(r.trendvol.metrics.maxDrawdownPct);
+    }
+    console.log(`  ${name.padEnd(32)}${fmt(mean(momS))}  ${fmt(worst(momDD), 1)}    ${fmt(mean(tvS))} ${fmt(worst(tvDD), 1)}`);
+  }
+  console.log(
+    '\n  Decision rule (vault 43 §3): adopt only if trendvol rolling mean Sortino > incumbent by >0.05, worst DD no worse (±1pp), walk-forward stays adds_value/matches, and full-window DSR not lower.',
+  );
+}
+
 const ONLY_ROTATION = process.argv.includes('--only-rotation');
 const WITH_ROTATION = ONLY_ROTATION || process.argv.includes('--rotation');
 const ONLY_SWEEP2 = process.argv.includes('--only-sweep2');
 
 async function run(): Promise<void> {
+  if (process.argv.includes('--only-ensemble')) {
+    await ensembleStudy();
+    return;
+  }
   if (process.argv.includes('--only-profitprotect')) {
     await profitProtectStudy();
     return;
