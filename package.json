@@ -24,8 +24,8 @@
     "app:preview": "electron-vite preview",
     "app:pack": "pnpm app:build && electron-builder --dir",
     "app:dist": "pnpm app:dist:mac",
-    "app:dist:mac": "pnpm app:build && electron-builder --mac --arm64",
-    "app:dist:win": "pnpm app:build && electron-builder --win --x64",
+    "app:dist:mac": "pnpm app:build && electron-builder --mac --arm64 --publish never",
+    "app:dist:win": "pnpm app:build && electron-builder --win --x64 --publish never",
     "icon:win": "node scripts/generate-win-icon.mjs",
     "verify": "pnpm typecheck && pnpm lint && pnpm rebuild better-sqlite3 keytar && pnpm test && pnpm app:build && pnpm rebuild better-sqlite3 keytar"
   },
