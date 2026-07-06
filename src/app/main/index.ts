@@ -4120,7 +4120,15 @@ function createWindow(): void {
 async function initCore(): Promise<void> {
   const { config } = await loadConfigAsync();
   appConfig = config;
-  db = openDatabase(config.databasePath);
+  // The default databasePath is relative ('./data/...'), which only resolves when
+  // the CWD is the repo root (dev). A packaged app has an unpredictable CWD, so put
+  // the DB in the per-user app-data dir. An explicit KOKINCRYPTO_DB_PATH override
+  // (config.databasePath !== default) is always honored.
+  const dbPath =
+    app.isPackaged && config.databasePath === defaultConfig.databasePath
+      ? join(app.getPath('userData'), 'kokintrader.db')
+      : config.databasePath;
+  db = openDatabase(dbPath);
   secretStore = createKeytarStore();
   loadTrackedCoins();
   userSettings = loadUserSettings(config);

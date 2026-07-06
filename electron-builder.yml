@@ -1,0 +1,27 @@
+appId: com.kokinmartinez.kokincrypto
+productName: kokincrypto
+directories:
+  output: dist
+  buildResources: build
+
+# electron-vite emits the app into out/; ship that + the manifest. Native addons
+# (better-sqlite3, keytar) must live OUTSIDE the asar so their .node binaries load.
+files:
+  - out/**/*
+  - package.json
+asarUnpack:
+  - '**/*.node'
+  - node_modules/better-sqlite3/**
+  - node_modules/keytar/**
+
+mac:
+  target:
+    - target: dmg
+      arch: arm64
+    - target: zip
+      arch: arm64
+  category: public.app-category.finance
+  # Unsigned local build — a Developer-ID signature + notarization is a follow-up
+  # (needs an Apple Developer account). Unsigned runs locally via right-click → Open.
+  identity: null
+  hardenedRuntime: false

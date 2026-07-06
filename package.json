@@ -21,7 +21,9 @@
     "kokincrypto": "pnpm app:dev",
     "app:dev": "pnpm app:rebuild && electron-vite dev",
     "app:build": "pnpm app:rebuild && electron-vite build",
-    "app:preview": "electron-vite preview"
+    "app:preview": "electron-vite preview",
+    "app:pack": "pnpm app:build && electron-builder --dir",
+    "app:dist": "pnpm app:build && electron-builder"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.2.9",
@@ -49,6 +51,7 @@
     "@types/ws": "^8.18.1",
     "@vitejs/plugin-react": "^6.0.2",
     "electron": "^35.7.5",
+    "electron-builder": "^26.15.3",
     "electron-vite": "^5.0.0",
     "eslint": "^10.5.0",
     "eslint-config-prettier": "^10.1.8",

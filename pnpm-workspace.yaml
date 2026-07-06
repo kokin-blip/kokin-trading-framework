@@ -11,3 +11,6 @@ allowBuilds:
   utf-8-validate: false
   keytar: true
   electron: true
+  # electron-builder pulls this in; it's a Windows-only installer builder we never
+  # run on macOS, so decline its build script.
+  electron-winstaller: false
