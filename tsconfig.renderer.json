@@ -6,5 +6,6 @@
     "types": ["node"],
     "noEmit": true
   },
-  "include": ["src/app/renderer/src", "src/app/ipc-types.ts"]
+  "include": ["src/app/renderer/src", "src/app/ipc-types.ts"],
+  "exclude": ["out", "dist", "node_modules"]
 }

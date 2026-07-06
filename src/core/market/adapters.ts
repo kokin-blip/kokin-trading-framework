@@ -185,7 +185,15 @@ export function createCoinbaseAssetCatalog(http: HttpClient): AssetCatalog {
   }
 
   function all(): Promise<AssetRef[]> {
-    return (cache ??= build());
+    if (cache) return cache;
+    const pending = build().catch((): AssetRef[] => []);
+    cache = pending;
+    // A transient outage yields an empty universe; don't let it stick — clear the
+    // cache so the next call re-fetches. Only a non-empty build stays memoized.
+    void pending.then((list) => {
+      if (list.length === 0 && cache === pending) cache = null;
+    });
+    return pending;
   }
 
   return {

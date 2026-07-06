@@ -19,10 +19,14 @@ export function computeAllocation(
   const totalValueUsd = holdings.reduce((s, h) => s + (h.valueUsd ?? 0), 0);
 
   const slices: AllocationSlice[] = holdings.map((h) => {
+    const priced = h.valueUsd !== null;
     const valueUsd = h.valueUsd ?? 0;
     const actualWeight = totalValueUsd > 0 ? valueUsd / totalValueUsd : 0;
     const targetWeight = targetById.has(h.asset.id) ? targetById.get(h.asset.id)! : null;
-    const driftPct = targetWeight !== null ? (actualWeight - targetWeight) * 100 : null;
+    // An unpriced holding's weight is unknown, so its drift is unknown — NOT a max
+    // underweight. Reporting -targetWeight here would fire false "under target"
+    // alerts and phantom rebalance buys during a transient price outage.
+    const driftPct = targetWeight !== null && priced ? (actualWeight - targetWeight) * 100 : null;
     return { asset: h.asset, valueUsd, actualWeight, targetWeight, driftPct };
   });
 

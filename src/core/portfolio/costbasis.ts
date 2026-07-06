@@ -119,7 +119,9 @@ export function disposeLots(
     if (take <= 0) continue;
 
     const unitCost = method === 'average' ? avgUnitCost : costPerUnit(lot);
-    const isLong = disposedAt - lot.acquiredAt >= ONE_YEAR_MS;
+    // IRS: long-term requires holding *more than* one year (strictly >). Matches
+    // harvest.ts, which uses the same boundary.
+    const isLong = disposedAt - lot.acquiredAt > ONE_YEAR_MS;
     const bucket = isLong ? buckets.long : buckets.short;
     bucket.qty += take;
     bucket.cost += take * unitCost;

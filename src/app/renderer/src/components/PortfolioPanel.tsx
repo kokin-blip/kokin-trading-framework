@@ -311,7 +311,7 @@ function Row({
 }: {
   h: Holding;
   weightPct: number | null;
-  yld?: CoinYield;
+  yld?: CoinYield | undefined;
   expanded: boolean;
   onToggle: () => void;
   onChanged: (v: PortfolioView) => void;

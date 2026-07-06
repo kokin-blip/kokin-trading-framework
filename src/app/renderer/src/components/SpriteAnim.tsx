@@ -31,7 +31,7 @@ export function SpriteAnim({
 }: {
   anim: IznobAnim;
   height: number;
-  onEnd?: () => void;
+  onEnd?: (() => void) | undefined;
   frame?: number;
   style?: CSSProperties;
 }) {

@@ -1061,7 +1061,7 @@ export function SettingsPanel() {
                   width: 16,
                   height: 16,
                   borderRadius: '50%',
-                  background: swatchGradient(c),
+                  background: swatchGradient(c.rgb),
                   boxShadow: '0 0 0 1px rgba(255,255,255,0.12) inset',
                 }}
               />

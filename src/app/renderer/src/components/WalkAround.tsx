@@ -48,8 +48,8 @@ export function WalkAround({ onOpen, guide }: { onOpen: () => void; guide: Guide
   const [coord, setCoord] = useState(corner);
   const [pose, setPose] = useState<IznobAnim>('idle');
   const guiding = !!guide;
-  const poseTimer = useRef<number>();
-  const revert = useRef<number>();
+  const poseTimer = useRef<number | undefined>(undefined);
+  const revert = useRef<number | undefined>(undefined);
   const lastPark = useRef<IznobAnim>('idle');
 
   const guideKey = guide ? (guide.kind === 'tour' ? `t${guide.step}` : `s${guide.tab}:${guide.text}`) : '';

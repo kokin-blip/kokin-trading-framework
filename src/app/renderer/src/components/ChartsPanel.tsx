@@ -71,7 +71,7 @@ function Candles({ candles }: { candles: Ohlc[] }) {
   );
 }
 
-export function ChartsPanel({ initialCoinId }: { initialCoinId?: string }) {
+export function ChartsPanel({ initialCoinId }: { initialCoinId?: string | undefined }) {
   const [catalog, setCatalog] = useState<CoinMeta[]>([]);
   const [coinId, setCoinId] = useState(initialCoinId ?? 'bitcoin');
   const [timeframe, setTimeframe] = useState<CandleTimeframe>('1D');

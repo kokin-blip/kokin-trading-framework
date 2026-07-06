@@ -119,6 +119,13 @@ describe('disposeLots — holding-period split', () => {
     expect(short).toMatchObject({ quantity: 1, costBasisUsd: 20_000, proceedsUsd: 30_000, realizedPnlUsd: 10_000 });
     expect(updatedLots).toHaveLength(0); // both consumed
   });
+
+  it('treats exactly one year as short-term (IRS: long needs MORE than a year)', () => {
+    const exactlyOneYear = lot('E', 'BTC', 1, 100, NOW - YEAR);
+    expect(disposeLots([exactlyOneYear], 'BTC', 1, 200, 'fifo', NOW).disposals[0]!.longTerm).toBe(false);
+    const oneMsOver = lot('E', 'BTC', 1, 100, NOW - YEAR - 1);
+    expect(disposeLots([oneMsOver], 'BTC', 1, 200, 'fifo', NOW).disposals[0]!.longTerm).toBe(true);
+  });
 });
 
 describe('disposeLots — partial + edge cases', () => {

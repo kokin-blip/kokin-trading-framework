@@ -77,6 +77,22 @@ describe('computeAllocation', () => {
     expect(alloc.slices[0]!.targetWeight).toBeNull();
     expect(alloc.slices[0]!.driftPct).toBeNull();
   });
+
+  it('reports null drift for an unpriced targeted holding (not a max underweight)', () => {
+    // BTC price feed is momentarily out; ETH is priced. BTC must not read as −50pp.
+    const holdings = [holding('BTC', 1, 0, null), holding('ETH', 1, 0, 40)];
+    const policy: AllocationPolicy = {
+      targets: [
+        { assetId: 'BTC', weight: 0.5 },
+        { assetId: 'ETH', weight: 0.5 },
+      ],
+      rebalanceBandPct: 5,
+    };
+    const alloc = computeAllocation(holdings, NOW, policy);
+    const btc = alloc.slices.find((s) => s.asset.id === 'BTC')!;
+    expect(btc.targetWeight).toBe(0.5);
+    expect(btc.driftPct).toBeNull(); // unknown, not −50pp
+  });
 });
 
 describe('computeRebalancePlan', () => {
@@ -118,5 +134,12 @@ describe('computeRebalancePlan', () => {
     expect(withUntargeted.trades).toHaveLength(0);
     const empty = computeRebalancePlan([holding('BTC', 1, 0, null)], policy, NOW);
     expect(empty.trades).toHaveLength(0);
+  });
+
+  it('emits no phantom trade for an unpriced holding in a priced book', () => {
+    // BTC unpriced, ETH priced → BTC would otherwise look −50pp and get a buy
+    // sized off $0 value with estimatedQty 0. It must simply be skipped.
+    const plan = computeRebalancePlan([holding('BTC', 1, 0, null), holding('ETH', 1, 0, 40)], policy, NOW);
+    expect(plan.trades.some((t) => t.asset.id === 'BTC')).toBe(false);
   });
 });

@@ -10,6 +10,8 @@ const KIND_COLOR: Record<AlertKind, string> = {
   paper_trade: 'var(--tier-medium)',
   paper_profit: 'var(--tier-low)',
   algo_alpha: '#a78bfa',
+  policy_event: '#818cf8',
+  evidence_change: '#2dd4bf',
 };
 
 const PANEL_WIDTH = 340;
@@ -19,7 +21,7 @@ function sameAlertsView(a: AlertsView | null, b: AlertsView): boolean {
     a?.unread === b.unread &&
     a.notificationsSupported === b.notificationsSupported &&
     a.alerts.length === b.alerts.length &&
-    a.alerts[0]?.id === b.alerts[0]?.id &&
+    a.alerts[0]?.key === b.alerts[0]?.key &&
     JSON.stringify(a.config) === JSON.stringify(b.config)
   );
 }

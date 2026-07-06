@@ -136,6 +136,27 @@ describe('createCoinbaseAssetCatalog', () => {
     const cat = createCoinbaseAssetCatalog(httpByUrl([]));
     expect(await cat.page(0, 50)).toEqual([]);
   });
+
+  it('re-fetches after a transient failure instead of caching the empty universe', async () => {
+    let routes: { match: string; payload: unknown }[] = []; // start offline
+    const flaky: HttpClient = {
+      getJson<T>(url: string): Promise<HttpResult<T>> {
+        const hit = routes.find((r) => url.includes(r.match));
+        return Promise.resolve(
+          hit
+            ? ({ ok: true, data: hit.payload as T, status: 200 } as HttpResult<T>)
+            : ({ ok: false, status: 503, reason: 'http', retried: 0 } as HttpResult<T>),
+        );
+      },
+    };
+    const cat = createCoinbaseAssetCatalog(flaky);
+    expect(await cat.page(0, 50)).toEqual([]); // outage → empty, not memoized
+    routes = [
+      { match: '/products', payload: products },
+      { match: '/currencies', payload: currencies },
+    ];
+    expect((await cat.page(0, 50)).map((a) => a.symbol)).toEqual(['AAVE', 'BTC', 'ETH']); // heals
+  });
 });
 
 describe('createManualAccountSource', () => {

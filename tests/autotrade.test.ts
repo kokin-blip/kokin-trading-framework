@@ -144,5 +144,23 @@ describe('simulateRebalance', () => {
       () => 'x',
     );
     expect(res.positions[0]!.quantity).toBe(0); // can't go negative
+    // Only $1000 of BTC was actually held, so the fill — and every value derived
+    // from it (logged amount, turnover, cost) — reflects $1000, not the $5000 ask.
+    expect(res.trades[0]!.amountUsd).toBe(1000);
+    expect(res.turnoverUsd).toBe(1000);
+    expect(res.costEstimate.turnoverUsd).toBe(1000);
+  });
+
+  it('keeps the requested amount when the asset is unpriced (quantity stays 0)', () => {
+    const holdings = [holding('BTC', 1, null)];
+    const res = simulateRebalance(
+      holdings,
+      [{ asset: asset('BTC'), side: 'sell', amountUsd: 500, origin: 'rebalance', urgency: 'passive' }],
+      NOW,
+      () => 'x',
+    );
+    expect(res.trades[0]!.quantity).toBe(0); // unpriced → no derivable quantity
+    expect(res.trades[0]!.amountUsd).toBe(500); // falls back to the request
+    expect(res.turnoverUsd).toBe(500);
   });
 });

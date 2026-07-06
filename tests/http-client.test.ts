@@ -115,6 +115,39 @@ describe('HttpClient', () => {
     expect(fetchFn).toHaveBeenCalledTimes(2);
   });
 
+  it('respects Retry-After header on 5xx', async () => {
+    const fetchFn = vi.fn()
+      .mockResolvedValueOnce(makeResponse(false, 503, {}, '5'))
+      .mockResolvedValueOnce(makeResponse(true, 200, { ok: true }));
+    const client = createHttpClient({ fetch: fetchFn, maxRetries: 2, baseDelayMs: 1 });
+
+    const promise = client.getJson('https://example.com');
+    // Exponential backoff would be ~1ms; if the 5s Retry-After is honored, the
+    // retry has NOT fired yet after 100ms.
+    await vi.advanceTimersByTimeAsync(100);
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    // Advance past the 5-second Retry-After → the retry fires and succeeds.
+    await vi.advanceTimersByTimeAsync(5000);
+    const result = await promise;
+    expect(result.ok).toBe(true);
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+  });
+
+  it('caps an oversized Retry-After to a bounded wait', async () => {
+    const fetchFn = vi.fn()
+      .mockResolvedValueOnce(makeResponse(false, 503, {}, '3600')) // server asks for 1 hour
+      .mockResolvedValueOnce(makeResponse(true, 200, { ok: true }));
+    const client = createHttpClient({ fetch: fetchFn, maxRetries: 2, baseDelayMs: 1 });
+
+    const promise = client.getJson('https://example.com');
+    await vi.advanceTimersByTimeAsync(59_000); // still within the 60s cap → not yet
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(2_000); // past the cap, far short of the hour asked
+    const result = await promise;
+    expect(result.ok).toBe(true);
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+  });
+
   it('times out and returns ok:false reason:timeout', async () => {
     // Mock fetch that rejects with an AbortError when the signal fires.
     const fetchFn = vi.fn((_url: string, init?: RequestInit): Promise<ReturnType<typeof makeResponse>> => {

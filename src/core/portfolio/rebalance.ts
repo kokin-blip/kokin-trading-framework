@@ -26,6 +26,9 @@ export function computeRebalancePlan(
     for (const h of holdings) {
       const target = targetById.get(h.asset.id);
       if (target === undefined) continue;
+      // Unpriced → its weight (and true drift) is unknown; sizing a trade off a
+      // $0 value would emit a phantom max-underweight buy with estimatedQty 0.
+      if (h.valueUsd === null) continue;
 
       const valueUsd = h.valueUsd ?? 0;
       const actualWeight = valueUsd / totalValueUsd;

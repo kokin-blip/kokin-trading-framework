@@ -10,6 +10,8 @@ const KIND_COLOR: Record<AlertKind, string> = {
   paper_trade: 'var(--tier-medium)',
   paper_profit: 'var(--tier-low)',
   algo_alpha: '#a78bfa',
+  policy_event: '#818cf8',
+  evidence_change: '#2dd4bf',
 };
 
 const KIND_LABEL: Record<AlertKind, string> = {
@@ -20,6 +22,8 @@ const KIND_LABEL: Record<AlertKind, string> = {
   paper_trade: 'Paper trade',
   paper_profit: 'Paper profit',
   algo_alpha: 'Algo alpha',
+  policy_event: 'Policy',
+  evidence_change: 'Evidence',
 };
 
 function timeAgo(ms: number): string {

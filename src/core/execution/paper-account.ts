@@ -86,7 +86,13 @@ export function simulateRebalance(
     };
     const delta = intent.side === 'buy' ? wantQty : -Math.min(wantQty, cur.quantity);
     positions.set(intent.asset.id, { ...cur, quantity: cur.quantity + delta });
-    turnoverUsd += intent.amountUsd;
+    // The amount actually filled. A long-only sell is clamped to the held
+    // quantity, so it can be less than the requested amountUsd — report the fill,
+    // not the ask, so amountUsd/turnover/cost stay true to the simulated position
+    // (CLAUDE.md §2). When the asset is unpriced we can't derive it from qty, so
+    // fall back to the request (quantity stays 0).
+    const filledUsd = price ? Math.abs(delta) * price : intent.amountUsd;
+    turnoverUsd += filledUsd;
     const action: AlgorithmAction = intent.side === 'buy' ? 'BUY' : 'SELL';
     const reasonCode = reasonCodeForTrade(intent.side, intent.reason);
     trades.push({
@@ -96,7 +102,7 @@ export function simulateRebalance(
       side: intent.side,
       action,
       reasonCode,
-      amountUsd: intent.amountUsd,
+      amountUsd: filledUsd,
       reason: intent.reason ?? null,
       explanation: intent.reason ?? (intent.side === 'buy' ? 'Strategy requested a simulated entry.' : 'Strategy requested a simulated exit.'),
       notice: actionNotice(action),
