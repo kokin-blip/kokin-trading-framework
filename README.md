@@ -31,6 +31,19 @@ pnpm lint        # eslint
 Copy `.env.example` to `.env` and set the relevant `KOKINCRYPTO_*` overrides
 when needed.
 
+## Package for family installs
+
+Manual distribution is the intended path for now: no Apple Developer account,
+no signing, no notarization. Build the DMG locally:
+
+```bash
+pnpm app:dist
+```
+
+The artifact lands in `dist/` as `kokincrypto-<version>-arm64.dmg`. The DMG includes
+the app, an Applications shortcut, and `READ FIRST - Getting Started.md` so recipients
+have the safety/install guide in the same download.
+
 ## Architecture in one line
 
 Everything an app shows is a typed object in `src/core`; app shells are thin

@@ -45,17 +45,19 @@ The passive loop and the paper/strategy layer are built end-to-end (see vault fo
 
 ## 🔜 Next (active)
 
-1. **Per-coin price-target alerts** — extend the alert engine with user-set price/percent
-   targets per held coin, firing the same native-notification path. (Top documented alerts
-   follow-up.)
-2. **Alerts tab + history** — promote alerts from the bell to a full tab: history page,
-   per-kind filters, and quiet hours.
-3. **Momentum → default algorithm** — wire the built-but-unused `src/core/execution/momentum.ts`
-   into the strategy scoreboard/auto-trade as an evidence-backed default candidate, ranked on
-   the scoreboard before any default changes. Paper-first; LIVE stays disabled.
+1. **Family-ready release polish** — make the unsigned/manual install path easy for family:
+   in-app safety/data guidance, setup checklist, local backup/export/restore, and a repeatable
+   release checklist.
+2. **Portfolio import/export completeness** — CSV import for manual exchange history and a
+   tax-season packet export (disposals, lots, harvest opportunities, settings summary).
+3. **Paper/evidence reporting** — export the latest evidence snapshot/scoreboard and keep
+   strategy work paper-only until the evidence gate remains convincing. LIVE stays disabled.
 
 ## 📋 Research / later
 
+- **Alerts refinement:** price targets and the Alerts tab are shipped; remaining polish is
+  searchable/persistent filters, clearer "app must be open" monitoring copy, and an optional
+  launch-at-login toggle.
 - **Effective default algorithm** (vault note 18): heavy backtest pass over momentum,
   vol-targeting, mean-reversion, rotation, regime detection, sizing — redesign the default
   `Balanced` preset to be demonstrably best, gated on the scoreboard.

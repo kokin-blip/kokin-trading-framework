@@ -15,11 +15,13 @@ account, no cloud, no server, and nothing you enter ever leaves your computer.
 Because this is a personal, un-notarized build, macOS Gatekeeper will warn the first
 time you open it. This is expected — do this once:
 
-1. Open the `.dmg` and drag **kokincrypto** into your **Applications** folder.
-2. In Applications, **right-click** `kokincrypto` → **Open** → **Open** again on the
+1. Open the `.dmg`. You should see **kokincrypto**, an **Applications** shortcut, and
+   **READ FIRST - Getting Started.md**.
+2. Drag **kokincrypto** onto **Applications**.
+3. In Applications, **right-click** `kokincrypto` → **Open** → **Open** again on the
    prompt. (A normal double-click will be blocked the first time; right-click → Open
    tells macOS you trust it.)
-3. If it still won't open, run this once in Terminal:
+4. If it still won't open, run this once in Terminal:
    `xattr -dr com.apple.quarantine /Applications/kokincrypto.app`
 
 After the first launch it opens normally.
