@@ -11,3 +11,4 @@ data/
 !.env.example
 .DS_Store
 out/
+2026-*.txt
