@@ -47,8 +47,11 @@ The passive loop and the paper/strategy layer are built end-to-end (see vault fo
 
 1. **Family-ready release QA** — run the repeatable release checklist against packaged builds
    before sharing with family; keep improving copy where real recipients get stuck.
-2. **CSV importer hardening** — the first manual buy/sell CSV importer is shipped; broaden
-   test fixtures as real exchange exports appear.
+2. **CSV importer hardening** — ✅ the importer now reads the official Coinbase transaction
+   report first-class (BOM + preamble header detection, fee-inclusive totals, Advanced Trade
+   rows, staking/learning rewards as lots at FMV) and has duplicate-import protection (content
+   fingerprints + a persistent ledger — re-importing a file never doubles the book). Deferred:
+   Kraken/Binance pair-symbol exports, Convert rows as sell+buy pairs.
 3. **Paper/evidence reporting** — evidence report export is shipped; continue collecting
    forward paper data. LIVE stays disabled.
 

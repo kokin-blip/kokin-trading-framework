@@ -101,6 +101,7 @@ import {
   compareSaleTax,
   isStablecoin,
   parsePortfolioCsv,
+  buildCsvImportPlan,
 } from '../../core/portfolio';
 import type {
   AssetRef,
@@ -108,7 +109,6 @@ import type {
   Holding,
   PriceSource,
   AllocationPolicy,
-  Disposal,
 } from '../../core/types';
 import {
   fetchMajorCoins,
@@ -537,6 +537,18 @@ async function revealDataFolder(): Promise<DataOperationResult> {
   return error ? { ok: false, path: target, error } : { ok: true, path: target };
 }
 
+const CSV_FINGERPRINTS_KEY = 'csv_import_fingerprints';
+
+function readCsvFingerprintLedger(dbRef: NonNullable<typeof db>): string[] {
+  try {
+    const raw = getSetting(CSV_FINGERPRINTS_KEY, dbRef);
+    const parsed: unknown = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.filter((f): f is string => typeof f === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
 async function resolveImportAsset(symbol: string): Promise<AssetRef | null> {
   const matches = await searchCatalog(symbol);
   const upper = symbol.toUpperCase();
@@ -558,69 +570,38 @@ async function importPortfolioCsv(): Promise<CsvImportResult> {
   }
 
   const parsed = parsePortfolioCsv(readFileSync(path, 'utf8'));
-  const skipped = [...parsed.skipped];
-  const newLots: TaxLot[] = [];
-  const newDisposals: Disposal[] = [];
-  const deletedLotIds = new Set<string>();
-  let openLots = listTaxLots(dbRef, true);
 
-  for (const row of parsed.trades) {
-    const asset = await resolveImportAsset(row.symbol);
-    if (!asset) {
-      skipped.push({ rowNumber: row.rowNumber, reason: `Unknown or unsupported asset symbol: ${row.symbol}.` });
-      continue;
-    }
-    if (row.action === 'buy') {
-      const lot: TaxLot = {
-        id: randomUUID(),
-        asset,
-        quantity: row.quantity,
-        remaining: row.quantity,
-        costUsd: row.usd,
-        acquiredAt: row.dateMs,
-        source: 'manual',
-        externalId: `csv:${row.rowNumber}`,
-      };
-      newLots.push(lot);
-      openLots.push(lot);
-      continue;
-    }
-
-    const result = disposeLots(
-      openLots,
-      asset.id,
-      row.quantity,
-      row.usd,
-      currentSettings().costBasisMethod,
-      row.dateMs,
-    );
-    if (result.shortfall > 0) {
-      skipped.push({
-        rowNumber: row.rowNumber,
-        reason: `Sell exceeded open ${asset.symbol} lots by ${result.shortfall}. Imported the covered portion only.`,
-      });
-    }
-    const beforeIds = new Set(openLots.filter((l) => l.asset.id === asset.id).map((l) => l.id));
-    const afterIds = new Set(result.updatedLots.filter((l) => l.asset.id === asset.id).map((l) => l.id));
-    for (const id of beforeIds) {
-      if (!afterIds.has(id)) deletedLotIds.add(id);
-    }
-    openLots = result.updatedLots;
-    newDisposals.push(...result.disposals.map((d) => ({ ...d, id: `${d.id}-csv-${row.rowNumber}` })));
+  // Duplicate protection: the fingerprint ledger survives fully-consumed lots being
+  // deleted, so re-importing the same or an overlapping file never doubles the book.
+  const ledger = readCsvFingerprintLedger(dbRef);
+  const seen = new Set(ledger);
+  for (const lot of listTaxLots(dbRef, false)) {
+    if (lot.externalId) seen.add(lot.externalId);
   }
 
+  const plan = await buildCsvImportPlan(
+    parsed.trades,
+    listTaxLots(dbRef, true),
+    seen,
+    currentSettings().costBasisMethod,
+    resolveImportAsset,
+  );
+
   const persist = dbRef.transaction(() => {
-    for (const id of deletedLotIds) deleteTaxLot(id, dbRef);
-    saveTaxLots(openLots, dbRef);
-    insertDisposals(newDisposals, dbRef);
+    for (const id of plan.deletedLotIds) deleteTaxLot(id, dbRef);
+    saveTaxLots(plan.updatedOpenLots, dbRef);
+    insertDisposals(plan.newDisposals, dbRef);
+    if (plan.importedFingerprints.length > 0) {
+      setSetting(CSV_FINGERPRINTS_KEY, JSON.stringify([...ledger, ...plan.importedFingerprints]), dbRef);
+    }
   });
   persist();
   void recordSnapshot();
   return {
     ok: true,
-    importedLots: newLots.length,
-    importedDisposals: newDisposals.length,
-    skipped,
+    importedLots: plan.newLotCount,
+    importedDisposals: plan.newDisposals.length,
+    skipped: [...parsed.skipped, ...plan.skipped],
     path,
   };
 }
