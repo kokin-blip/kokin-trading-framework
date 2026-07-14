@@ -13,12 +13,12 @@ no server, and nothing you enter is sent to a kokincrypto service.
 This is a personal unsigned family build, so Windows may show a SmartScreen warning.
 That is expected for this manual distribution path.
 
-1. Download `kokincrypto-0.2.0-win-x64-setup.exe`.
+1. Download `kokincrypto-0.2.1-win-x64-setup.exe`.
 2. If Windows shows "Windows protected your PC", click **More info**.
 3. Click **Run anyway**.
 4. Follow the installer prompts.
 
-If you received `kokincrypto-0.2.0-win-x64-portable.zip` instead, unzip it and open
+If you received `kokincrypto-0.2.1-win-x64-portable.zip` instead, unzip it and open
 `kokincrypto.exe` from the extracted folder.
 
 ## 2. First run

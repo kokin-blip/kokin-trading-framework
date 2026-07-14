@@ -5,7 +5,7 @@ automatic "Source code" downloads; those are source snapshots, not the app.
 
 ## macOS Apple Silicon
 
-Use `kokincrypto-0.2.0-mac-arm64.dmg`.
+Use `kokincrypto-0.2.1-mac-arm64.dmg`.
 
 1. Open the DMG.
 2. Drag `kokincrypto.app` to Applications.
@@ -22,7 +22,7 @@ The zip file is only a fallback if the DMG download does not work.
 
 ## Windows x64
 
-Use `kokincrypto-0.2.0-win-x64-setup.exe`.
+Use `kokincrypto-0.2.1-win-x64-setup.exe`.
 
 1. Run the installer.
 2. If SmartScreen appears, click More info.

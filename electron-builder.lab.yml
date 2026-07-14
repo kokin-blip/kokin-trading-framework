@@ -12,6 +12,8 @@ asarUnpack:
   - node_modules/better-sqlite3/**
   - node_modules/keytar/**
 
+afterSign: build/afterSignAdHoc.cjs
+
 mac:
   artifactName: kokincrypto-lab-${version}-mac-${arch}.${ext}
   target:

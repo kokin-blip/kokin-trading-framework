@@ -11,6 +11,7 @@ export default tseslint.config(
       'coverage/**',
       'data/**',
       'scripts/**',
+      'build/**',
       'research/python/.venv/**',
       'research/output/**',
       '*.config.js',
