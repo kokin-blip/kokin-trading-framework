@@ -20,19 +20,19 @@ then rebuilds for Electron packaging, then restores the terminal Node build.
 pnpm app:dist
 ```
 
-Expected artifacts for v0.1.1:
+Expected artifacts for v0.2.0:
 
-- `dist/kokincrypto-0.1.1-mac-arm64.dmg`
-- `dist/kokincrypto-0.1.1-mac-arm64.zip`
+- `dist/kokincrypto-0.2.0-mac-arm64.dmg`
+- `dist/kokincrypto-0.2.0-mac-arm64.zip`
 
 ## 3. Mount-check the macOS DMG
 
 ```bash
-hdiutil verify dist/kokincrypto-0.1.1-mac-arm64.dmg
-MOUNT=$(hdiutil attach -nobrowse -noautoopen dist/kokincrypto-0.1.1-mac-arm64.dmg | awk '/\/Volumes\// {print substr($0,index($0,"/Volumes/")); exit}')
+hdiutil verify dist/kokincrypto-0.2.0-mac-arm64.dmg
+MOUNT=$(hdiutil attach -nobrowse -noautoopen dist/kokincrypto-0.2.0-mac-arm64.dmg | awk '/\/Volumes\// {print substr($0,index($0,"/Volumes/")); exit}')
 ls "$MOUNT"
 hdiutil detach "$MOUNT"
-unzip -t dist/kokincrypto-0.1.1-mac-arm64.zip
+unzip -t dist/kokincrypto-0.2.0-mac-arm64.zip
 ```
 
 The mounted volume must contain:
@@ -45,9 +45,9 @@ The mounted volume must contain:
 
 Use the manual GitHub Actions workflow, **Release build**, with:
 
-- tag: `v0.1.1`
-- version: `0.1.1`
-- title: `kokincrypto v0.1.1`
+- tag: `v0.2.0`
+- version: `0.2.0`
+- title: `kokincrypto v0.2.0`
 - prerelease: `true`
 
 The workflow builds on native macOS/Windows runners, attaches the real installer
@@ -56,16 +56,16 @@ fresh-downloads the published assets and verifies them.
 
 Expected release assets:
 
-- `kokincrypto-0.1.1-mac-arm64.dmg`
-- `kokincrypto-0.1.1-mac-arm64.zip`
-- `kokincrypto-0.1.1-win-x64-setup.exe`
-- `kokincrypto-0.1.1-win-x64-portable.zip`
+- `kokincrypto-0.2.0-mac-arm64.dmg`
+- `kokincrypto-0.2.0-mac-arm64.zip`
+- `kokincrypto-0.2.0-win-x64-setup.exe`
+- `kokincrypto-0.2.0-win-x64-portable.zip`
 - `SHA256SUMS.txt`
 - `INSTALL.md`
 
 ## 5. Supersede v0.1.0
 
-The release workflow prepends a superseded notice to `v0.1.0` after `v0.1.1`
+The release workflow prepends a superseded notice to `v0.1.0` after `v0.2.0`
 publishes successfully. If the workflow cannot edit that release, do it manually
 before sharing the new links.
 
