@@ -14,6 +14,7 @@ import type {
   CoinYield,
   DcaResult,
 } from '../core/market';
+import type { WalletIcon } from '../core/wallets';
 import type {
   AssetRef,
   TaxLot,
@@ -69,6 +70,39 @@ import type {
   EvidenceSnapshot,
   EvidenceGateItem,
   EvidenceGateStatus,
+  VenueCostProfile,
+  RiskControlProfile,
+  RiskControlState,
+  MarketQualitySnapshot,
+  ExecutionPolicySimulation,
+  NaturalMarketLossAudit,
+  VolatilityForecastReport,
+  StressScenarioResult,
+  NetProfitabilityReport,
+  StrategyReadinessStatus,
+  TradeProfitabilityCheck,
+  SimulationLabReport,
+  SimulationCheckStatus,
+  SimulationLabCostShock,
+  SimulationLabAccountSize,
+  SimulationLabScenario,
+  BuildChannel,
+  LearningDecisionSnapshot,
+  LearningOutcome,
+  LearningLesson,
+  KokibotCrewReport,
+  KokibotSubBotReport,
+  KokibotWorkerProposal,
+  KokibotWorkerRun,
+  KokibotWorkerState,
+  AdaptiveControllerDecision,
+  ResearchSource,
+  ResearchTag,
+  ResearchStatus,
+  ResearchVerdict,
+  ResearchHypothesis,
+  ResearchTestResult,
+  ResearchInboxState,
 } from '../core/execution';
 import type { WalletChain, TrackedWallet, WatchEntry, WatchEntryInput, WatchCategory, NewsItem, PolicyItem } from '../core/market';
 import type { AdvisorTurn, TtsAudio } from '../core/advisor';
@@ -119,6 +153,40 @@ export type { ContributionCadence, ContributionPlan, ContributionProjection, Pla
 export type { EvidenceSnapshot, EvidenceGateItem, EvidenceGateStatus };
 export type { SaleTaxComparison, SaleTaxPreview, TaxRateAssumption };
 export type { NewsItem, PolicyItem };
+export type {
+  VenueCostProfile,
+  RiskControlProfile,
+  RiskControlState,
+  MarketQualitySnapshot,
+  ExecutionPolicySimulation,
+  NaturalMarketLossAudit,
+  VolatilityForecastReport,
+  StressScenarioResult,
+  NetProfitabilityReport,
+  StrategyReadinessStatus,
+  TradeProfitabilityCheck,
+};
+export type { SimulationLabReport };
+export type { SimulationCheckStatus, SimulationLabCostShock, SimulationLabAccountSize, SimulationLabScenario };
+export type {
+  BuildChannel,
+  LearningDecisionSnapshot,
+  LearningOutcome,
+  LearningLesson,
+  KokibotCrewReport,
+  KokibotSubBotReport,
+  KokibotWorkerProposal,
+  KokibotWorkerRun,
+  KokibotWorkerState,
+  AdaptiveControllerDecision,
+  ResearchSource,
+  ResearchTag,
+  ResearchStatus,
+  ResearchVerdict,
+  ResearchHypothesis,
+  ResearchTestResult,
+  ResearchInboxState,
+};
 
 /** Free news + official policy readout (never a trading signal). */
 export interface NewsView {
@@ -153,7 +221,7 @@ export interface BotView {
   /** Paper monitor (activity recording) enabled. */
   monitorEnabled: boolean;
   /** What book the dry-run plan below is against. */
-  planSource: 'paper' | 'real' | null;
+  planSource: 'paper' | null;
   /** Resolved policy exposure: invested vs cash, percent. */
   exposure: { investedPct: number; cashPct: number } | null;
   /** Live value of held stablecoins in the planning book — real-world dry powder. */
@@ -175,8 +243,13 @@ export interface BotView {
     warnings: string[];
     turnoverUsd: number;
     estCostUsd: number;
+    blockedByProfitability: number;
+    profitabilityChecks: TradeProfitabilityCheck[];
+    riskState: RiskControlState;
+    marketQuality: MarketQualitySnapshot;
     wouldTrade: boolean;
   } | null;
+  realReadiness: NetProfitabilityReport | null;
   lastRunAt: number | null;
   /** When the bot may act next (armed + monitor on); null when idle. */
   nextRunAt: number | null;
@@ -273,7 +346,35 @@ export interface StrategyBacktestView extends StrategyBacktestResult {
   baseMix: { assetId: string; weight: number }[];
   /** APR (%) credited to defensive cash in this run (Settings; 0 = none). */
   cashAprPct: number;
+  /** Net-after-cost paper readiness reports. Status can improve only from forward paper evidence. */
+  realism: {
+    costProfile: VenueCostProfile;
+    forwardPaperDays: number;
+    reports: Record<'passive' | 'signal' | 'momentum' | 'voltarget' | 'trendvol', NetProfitabilityReport>;
+    bestActive: NetProfitabilityReport | null;
+  };
   asOf: number;
+}
+
+/** Simulation-only stress lab. This never counts as forward real-readiness. */
+export interface SimulationLabView extends SimulationLabReport {
+  labAvailable: boolean;
+  /** Where the base mix came from: the user's saved targets, their holdings, or the majors. */
+  basedOn: 'targets' | 'holdings' | 'majors';
+  /** The base weights used (assetId -> weight), for display. */
+  baseMix: { assetId: string; weight: number }[];
+}
+
+export interface ResearchInboxView extends ResearchInboxState {
+  labAvailable: boolean;
+  manualOnly: boolean;
+  asOf: number;
+}
+
+export interface ResearchHypothesisInput {
+  source: ResearchSource;
+  note: string;
+  link?: string | null;
 }
 
 /** Honest situation-aware disclaimers (small portfolio, unproven edge, …). */
@@ -354,7 +455,7 @@ export interface PaperMonitorView {
   enabled: boolean;
   baselineUsd: number | null;
   baselineAt: number | null;
-  source: 'manual' | 'portfolio' | 'budget';
+  source: 'manual' | 'budget' | 'allocator';
   currentValueUsd: number;
   returnPct: number | null;
   holdValueUsd: number | null;
@@ -440,12 +541,12 @@ export interface PaperPositionInput {
   quantity: number;
 }
 
-export type PaperBudgetSeedSource = 'portfolio' | 'tracked';
+export type PaperBudgetSeedSource = 'tracked';
 
 /** Seed the pretend wallet by spreading a fake USD budget evenly across coins. */
 export interface PaperBudgetSeedInput {
   budgetUsd: number;
-  /** `portfolio` = currently imported holdings, `tracked` = coins selected in the app. */
+  /** `tracked` = coins selected in the app. */
   source?: PaperBudgetSeedSource;
 }
 
@@ -457,6 +558,24 @@ export interface PaperBudgetSeedResult {
   source: PaperBudgetSeedSource;
   usedSymbols: string[];
   skippedSymbols: string[];
+}
+
+/** Add new pretend capital to the paper wallet using saved target weights. */
+export interface PaperAutoAllocateInput {
+  amountUsd: number;
+}
+
+export type PaperAutoAllocateSource = 'targets' | 'tracked';
+
+/** Result of adding a paper-only auto allocation without touching bot budget. */
+export interface PaperAutoAllocateResult {
+  wallet: PaperWalletView;
+  amountUsd: number;
+  investedUsd: number;
+  source: PaperAutoAllocateSource;
+  usedSymbols: string[];
+  skippedSymbols: string[];
+  activeRunAdjusted: boolean;
 }
 
 export type { BuyCandidateScore };
@@ -616,13 +735,84 @@ export interface ExportResult {
 export interface AppInfoView {
   version: string;
   productName: string;
+  buildChannel: BuildChannel;
+  experimental: boolean;
   databasePath: string;
   userDataPath: string;
   packaged: boolean;
   platform: NodeJS.Platform;
+  arch: NodeJS.Architecture;
   launchAtLogin: boolean;
+  latestReleaseUrl: string;
+  installHelpUrl: string;
   /** LIVE trading is intentionally unavailable in this build. */
   liveTradingEnabled: false;
+  /** False when running with an explicit KOKINCRYPTO_DB_PATH override (dev/test bypass) —
+   * the renderer should hide the wallet switcher entirely in that mode. */
+  walletsEnabled: boolean;
+  /** True only on the launch that first registered pre-existing data as "Main Wallet" —
+   * shows a one-time explanatory banner. Naturally false on every later launch. */
+  justMigratedToMainWallet: boolean;
+}
+
+/** One named wallet profile as shown to the renderer (metadata only, no ledger data). */
+export interface WalletProfileView {
+  id: string;
+  name: string;
+  color: string;
+  icon: WalletIcon;
+  isActive: boolean;
+  createdAt: number;
+  lastOpenedAt: number;
+  order: number;
+}
+
+export interface WalletProfileCreateInput {
+  name: string;
+  color?: string;
+  icon?: WalletIcon;
+}
+
+export interface WalletProfileUpdateInput {
+  id: string;
+  name?: string;
+  color?: string;
+  icon?: WalletIcon;
+}
+
+export interface WalletProfileDuplicateInput {
+  id: string;
+  name: string;
+  /** Off by default — copying Coinbase/Gemini credentials to a new identity is opt-in. */
+  copyCredentials?: boolean;
+}
+
+/** Data-count preview shown before a destructive wallet delete. */
+export interface WalletProfileDeletePreview {
+  id: string;
+  name: string;
+  openLots: number;
+  disposals: number;
+  paperPositions: number;
+  paperTrades: number;
+  hasCoinbaseCredentials: boolean;
+  hasGeminiCredentials: boolean;
+  /** True when this is the only remaining wallet — deletion is blocked in that case. */
+  isLastWallet: boolean;
+}
+
+/** A lightweight, read-only per-wallet summary for the side-by-side Compare view. */
+export interface WalletCompareSummary {
+  id: string;
+  name: string;
+  color: string;
+  icon: WalletIcon;
+  totalValueUsd: number;
+  totalUnrealizedPnlUsd: number;
+  openLots: number;
+  disposals: number;
+  paperWalletValueUsd: number;
+  unpriced: number;
 }
 
 /** Result for local backup/restore actions. */
@@ -844,6 +1034,8 @@ export interface UserSettings {
   taxShortTermPct: number;
   /** Assumed rate (%) on long-term gains for tax previews (default 15). */
   taxLongTermPct: number;
+  /** Conservative venue/cost assumptions used by backtests and the paper profitability gate. */
+  venueCostProfile: VenueCostProfile;
 }
 
 // ---------------------------------------------------------------------------
@@ -884,6 +1076,16 @@ export const IPC = {
   AUTOTRADE_SET_STRATEGY: 'kokincrypto:autotrade:set-strategy',
   STRATEGY_COMPARE: 'kokincrypto:autotrade:compare',
   STRATEGY_BACKTEST: 'kokincrypto:autotrade:backtest',
+  SIMULATION_LAB: 'kokincrypto:autotrade:simulation-lab',
+  KOKIBOT_CREW: 'kokincrypto:kokibot:crew',
+  KOKIBOT_WORKERS_RUN: 'kokincrypto:kokibot:workers-run',
+  KOKIBOT_PROPOSALS_APPLY: 'kokincrypto:kokibot:proposals-apply',
+  KOKIBOT_AUTONOMY_SET: 'kokincrypto:kokibot:autonomy-set',
+  KOKIBOT_WORKERS_SET: 'kokincrypto:kokibot:workers-set',
+  KOKIBOT_CONTROLLER_AUTO_APPLY_SET: 'kokincrypto:kokibot:controller-auto-apply-set',
+  RESEARCH_INBOX: 'kokincrypto:research:inbox',
+  RESEARCH_ADD_HYPOTHESIS: 'kokincrypto:research:add-hypothesis',
+  RESEARCH_VALIDATE_HYPOTHESIS: 'kokincrypto:research:validate-hypothesis',
   META_LABEL_STUDY: 'kokincrypto:autotrade:meta-label',
   REALITY_CHECK: 'kokincrypto:autotrade:reality-check',
   CONTRIBUTION_PLAN: 'kokincrypto:portfolio:contribution-plan',
@@ -899,8 +1101,8 @@ export const IPC = {
   PAPER_WALLET_GET: 'kokincrypto:paper:get',
   PAPER_WALLET_SET: 'kokincrypto:paper:set',
   PAPER_WALLET_CLEAR: 'kokincrypto:paper:clear',
-  PAPER_WALLET_SEED_PORTFOLIO: 'kokincrypto:paper:seed-portfolio',
   PAPER_WALLET_SEED_BUDGET: 'kokincrypto:paper:seed-budget',
+  PAPER_WALLET_AUTO_ALLOCATE: 'kokincrypto:paper:auto-allocate',
   PAPER_MONITOR_GET: 'kokincrypto:paper:monitor:get',
   PAPER_MONITOR_SET: 'kokincrypto:paper:monitor:set',
   PAPER_RUN_START: 'kokincrypto:paper:run:start',
@@ -937,6 +1139,7 @@ export const IPC = {
   ALERTS_CONFIG_SET: 'kokincrypto:alerts:config-set',
   ALERTS_MARK_READ: 'kokincrypto:alerts:mark-read',
   ALERTS_CLEAR: 'kokincrypto:alerts:clear',
+  ALERTS_TEST_NOTIFICATION: 'kokincrypto:alerts:test-notification',
   PRICE_TARGET_ADD: 'kokincrypto:alerts:price-target-add',
   PRICE_TARGET_REMOVE: 'kokincrypto:alerts:price-target-remove',
   PRICE_TARGET_SET_ENABLED: 'kokincrypto:alerts:price-target-set-enabled',
@@ -944,11 +1147,22 @@ export const IPC = {
   DATA_BACKUP: 'kokincrypto:data:backup',
   DATA_RESTORE: 'kokincrypto:data:restore',
   DATA_REVEAL: 'kokincrypto:data:reveal',
+  OPEN_EXTERNAL: 'kokincrypto:app:open-external',
   CSV_IMPORT: 'kokincrypto:data:csv-import',
   TAX_PACKET_EXPORT: 'kokincrypto:data:tax-packet-export',
   LAUNCH_AT_LOGIN_SET: 'kokincrypto:app:launch-at-login-set',
   SETTINGS_GET: 'kokincrypto:settings:get',
   SETTINGS_SET: 'kokincrypto:settings:set',
+  PROFILE_LIST: 'kokincrypto:profile:list',
+  PROFILE_GET_ACTIVE: 'kokincrypto:profile:get-active',
+  PROFILE_CREATE: 'kokincrypto:profile:create',
+  PROFILE_UPDATE: 'kokincrypto:profile:update',
+  PROFILE_REORDER: 'kokincrypto:profile:reorder',
+  PROFILE_SWITCH: 'kokincrypto:profile:switch',
+  PROFILE_DUPLICATE: 'kokincrypto:profile:duplicate',
+  PROFILE_DELETE_PREVIEW: 'kokincrypto:profile:delete-preview',
+  PROFILE_DELETE: 'kokincrypto:profile:delete',
+  PROFILE_COMPARE: 'kokincrypto:profile:compare',
 } as const;
 
 /** Typed API exposed on `window.kokincrypto` via the preload contextBridge. */
@@ -1015,6 +1229,26 @@ export interface KokinCryptoAPI {
   getStrategyComparison(): Promise<StrategyComparison>;
   /** Backtest hold vs passive vs signal vs momentum over real daily history. */
   getStrategyBacktest(rebalanceEveryDays?: number): Promise<StrategyBacktestView>;
+  /** Stress-test strategies in simulation only; does not advance real-readiness. */
+  getSimulationLab(): Promise<SimulationLabView>;
+  /** Lab-only adaptive sub-bot diagnostics and paper-only controller state. */
+  getKokibotCrew(): Promise<KokibotCrewReport>;
+  /** Force a Lab worker check and update queued proposals. */
+  runKokibotWorkerChecks(): Promise<KokibotCrewReport>;
+  /** Mark safe queued worker proposals as active for the paper controller. */
+  applyKokibotSafeProposals(): Promise<KokibotCrewReport>;
+  /** Toggle Lab paper adaptation. Stable builds coerce this off. */
+  setKokibotAutonomy(enabled: boolean): Promise<KokibotCrewReport>;
+  /** Toggle Lab autonomous worker proposals. Stable builds coerce this off. */
+  setKokibotWorkersEnabled(enabled: boolean): Promise<KokibotCrewReport>;
+  /** Toggle Lab Controller auto-application of high-confidence safe paper proposals. */
+  setKokibotControllerAutoApply(enabled: boolean): Promise<KokibotCrewReport>;
+  /** Lab-only research inbox for Reddit/friend hypotheses. */
+  getResearchInbox(): Promise<ResearchInboxView>;
+  /** Add a sanitized manual/screenshot/reddit-api research hypothesis. */
+  addResearchHypothesis(input: ResearchHypothesisInput): Promise<ResearchInboxView>;
+  /** Run the supported validation for a hypothesis; currently Vol Filter Validation. */
+  validateResearchHypothesis(hypothesisId: string): Promise<ResearchInboxView>;
   getRealityCheck(): Promise<RealityCheckView>;
   getContributionPlan(budgetUsd: number, cadence: ContributionCadence): Promise<ContributionPlanView>;
   getEvidenceTracker(): Promise<EvidenceTrackerView>;
@@ -1038,15 +1272,15 @@ export interface KokinCryptoAPI {
   setPaperPosition(input: PaperPositionInput): Promise<PaperWalletView>;
   /** Empty the pretend wallet; returns the (empty) view. */
   clearPaperWallet(): Promise<PaperWalletView>;
-  /** Copy current real/imported holdings into the pretend wallet and start monitoring. */
-  seedPaperWalletFromPortfolio(): Promise<PaperWalletView>;
-  /** Spread a fake USD budget equally across current holdings or tracked coins. */
+  /** Spread a fake USD budget equally across tracked coins. */
   seedPaperWalletEvenBudget(input: PaperBudgetSeedInput): Promise<PaperBudgetSeedResult>;
+  /** Add a paper-only amount using saved target weights; does not change managed budget. */
+  autoAllocatePaperWallet(input: PaperAutoAllocateInput): Promise<PaperAutoAllocateResult>;
   /** Current paper-wallet monitor state. */
   getPaperMonitor(): Promise<PaperMonitorView>;
   /** Enable/disable paper-wallet notifications. */
   setPaperMonitor(enabled: boolean): Promise<PaperMonitorView>;
-  /** Start a fresh forward paper run from the paper wallet, or imported holdings when empty. */
+  /** Start a fresh forward paper run from the isolated paper wallet. */
   startPaperRun(): Promise<PaperActivityView>;
   /** End the active forward paper run without touching the paper wallet. */
   endPaperRun(): Promise<PaperActivityView>;
@@ -1118,6 +1352,8 @@ export interface KokinCryptoAPI {
   markAlertsRead(): Promise<AlertsView>;
   /** Clear the alert history; returns the (empty) view. */
   clearAlerts(): Promise<AlertsView>;
+  /** Fire a harmless native notification so users can test OS notification settings. */
+  testNotification(): Promise<DataOperationResult>;
   /** Create a per-coin price alert; returns the fresh view. */
   addPriceTarget(input: PriceTargetInput): Promise<AlertsView>;
   /** Delete a price alert by id; returns the fresh view. */
@@ -1132,6 +1368,8 @@ export interface KokinCryptoAPI {
   restoreData(): Promise<DataOperationResult>;
   /** Reveal the local app data folder in Finder. */
   revealDataFolder(): Promise<DataOperationResult>;
+  /** Open an allowlisted kokincrypto support/release URL in the user's browser. */
+  openExternalUrl(url: string): Promise<DataOperationResult>;
   /** Import buy/sell rows from a CSV exchange-history file into the manual lot/disposal ledger. */
   importPortfolioCsv(): Promise<CsvImportResult>;
   /** Export a tax-season packet folder (disposals, lots, harvest opportunities, settings summary). */
@@ -1142,6 +1380,26 @@ export interface KokinCryptoAPI {
   getSettings(): Promise<UserSettings>;
   /** Update settings (partial); returns the merged + persisted result. */
   setSettings(patch: Partial<UserSettings>): Promise<UserSettings>;
+  /** All wallet profiles, ordered for the switcher. Empty when wallets are disabled (dev override). */
+  listWalletProfiles(): Promise<WalletProfileView[]>;
+  /** The currently active wallet profile, or null when wallets are disabled. */
+  getActiveWalletProfile(): Promise<WalletProfileView | null>;
+  /** Create a new (not yet activated) wallet profile; its db file is created on first switch. */
+  createWalletProfile(input: WalletProfileCreateInput): Promise<WalletProfileView>;
+  /** Rename / recolor / re-icon a wallet. Never touches its db file or keychain secrets. */
+  updateWalletProfile(input: WalletProfileUpdateInput): Promise<WalletProfileView | null>;
+  /** Reorder wallets in the switcher; orderedIds must be a permutation of all wallet ids. */
+  reorderWalletProfiles(orderedIds: string[]): Promise<WalletProfileView[]>;
+  /** Switch the active wallet: closes the current db, opens the target's, reloads all state. */
+  switchWalletProfile(id: string): Promise<WalletProfileView | null>;
+  /** Duplicate a wallet's data into a new profile (credentials excluded unless opted in). */
+  duplicateWalletProfile(input: WalletProfileDuplicateInput): Promise<WalletProfileView | null>;
+  /** Data-count preview to show before a destructive delete. */
+  previewWalletProfileDelete(id: string): Promise<WalletProfileDeletePreview | null>;
+  /** Delete a wallet's db, keychain secrets, and manifest entry. Refuses to delete the last wallet. */
+  deleteWalletProfile(id: string): Promise<DataOperationResult>;
+  /** Read-only summaries for the side-by-side Compare view; defaults to all wallets. */
+  compareWalletProfiles(ids?: string[]): Promise<WalletCompareSummary[]>;
 }
 
 // Augment the global Window type so the renderer gets full type safety.

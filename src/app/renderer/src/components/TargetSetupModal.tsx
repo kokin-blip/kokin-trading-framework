@@ -38,8 +38,7 @@ function Legend({ targets }: { targets: AllocationTargetInput[] }) {
 /**
  * First-run target setup ("let the bot choose"): offers a risk-balanced mix
  * (recommended — every asset contributes similar RISK, the research-backed
- * construction), a mirror of the current wallet, or a market-cap mirror; when
- * the wallet is empty, a pretend budget seeds the paper wallet first. Saving
+ * construction), a mirror of the current wallet, or a market-cap mirror. Saving
  * writes normal allocation targets — the same ones the Allocation tab edits.
  */
 export function TargetSetupModal({ open, onClose, onSaved }: { open: boolean; onClose: () => void; onSaved: () => void }) {

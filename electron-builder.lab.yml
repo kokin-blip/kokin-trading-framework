@@ -1,0 +1,69 @@
+appId: com.kokinmartinez.kokincrypto.lab
+productName: kokincrypto Lab
+directories:
+  output: dist-lab
+  buildResources: build
+
+files:
+  - out/**/*
+  - package.json
+asarUnpack:
+  - '**/*.node'
+  - node_modules/better-sqlite3/**
+  - node_modules/keytar/**
+
+mac:
+  artifactName: kokincrypto-lab-${version}-mac-${arch}.${ext}
+  target:
+    - target: dmg
+      arch: arm64
+    - target: zip
+      arch: arm64
+  category: public.app-category.finance
+  identity: null
+  hardenedRuntime: false
+
+win:
+  artifactName: kokincrypto-lab-${version}-win-${arch}-portable.${ext}
+  target:
+    - target: nsis
+      arch: x64
+    - target: zip
+      arch: x64
+  icon: build/icon.ico
+  extraFiles:
+    - from: GETTING_STARTED_WINDOWS.md
+      to: READ FIRST - Getting Started (Windows).md
+
+nsis:
+  artifactName: kokincrypto-lab-${version}-win-${arch}-setup.${ext}
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: kokincrypto Lab
+
+dmg:
+  title: kokincrypto Lab ${version}${arch}
+  backgroundColor: '#101417'
+  iconSize: 96
+  iconTextSize: 12
+  window:
+    width: 620
+    height: 420
+  contents:
+    - x: 145
+      y: 170
+      type: file
+      path: dist-lab/mac-arm64/kokincrypto Lab.app
+      name: kokincrypto Lab.app
+    - x: 475
+      y: 170
+      type: link
+      path: /Applications
+    - x: 310
+      y: 320
+      type: file
+      path: GETTING_STARTED.md
+      name: READ FIRST - Getting Started.md

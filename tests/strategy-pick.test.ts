@@ -5,6 +5,7 @@ import type {
   StrategyMetrics,
   TrackResult,
 } from '../src/core/execution/strategy-backtest';
+import type { ConcreteAutoStrategy, NetProfitabilityReport } from '../src/core/execution';
 
 function metrics(over: Partial<StrategyMetrics>): StrategyMetrics {
   return {
@@ -63,6 +64,35 @@ function scoreboard(
     assets: ['BTC'],
     days,
     rebalanceEveryDays: 7,
+  };
+}
+
+function readiness(
+  strategy: ConcreteAutoStrategy,
+  over: Partial<NetProfitabilityReport>,
+): NetProfitabilityReport {
+  return {
+    strategy,
+    status: 'watching',
+    netReturnPct: 0,
+    excessVsHoldPct: 0,
+    excessVsPassivePct: 0,
+    netEdgeAfterCostsPct: 0,
+    maxDrawdownPct: 0,
+    sortino: null,
+    walkForwardVerdict: 'adds_value',
+    dsr: null,
+    turnoverUsd: 0,
+    costUsd: 0,
+    annualCostDragPct: 0,
+    expectedShortfallPct: 0,
+    drawdownState: 'normal',
+    volatilityShockCount: 0,
+    executionShortfallUsd: 0,
+    forwardPaperDays: 0,
+    blockedTrades: 0,
+    summary: '',
+    ...over,
   };
 }
 
@@ -127,5 +157,38 @@ describe('pickAutoStrategy', () => {
   it('degenerate flat tracks (null Sortino everywhere) fall back to passive, not a fake winner', () => {
     const pick = pickAutoStrategy(scoreboard(400, {}));
     expect(pick).toMatchObject({ strategy: 'passive', basis: 'fallback' });
+  });
+
+  it('stands down to passive when readiness rejects a high-return active strategy after costs', () => {
+    const pick = pickAutoStrategy(
+      scoreboard(400, {
+        passive: { totalReturnPct: 8, sortino: 0.2, annualizedReturnPct: 8 },
+        trendvol: { totalReturnPct: 25, sortino: 2, annualizedReturnPct: 25 },
+      }),
+      {
+        readiness: {
+          trendvol: readiness('trendvol', {
+            status: 'not_ready',
+            netReturnPct: 25,
+            excessVsPassivePct: -1,
+            netEdgeAfterCostsPct: -1,
+          }),
+        },
+      },
+    );
+
+    expect(pick).toMatchObject({ strategy: 'passive', basis: 'stand_down' });
+    expect(pick.reason).toContain('net-after-cost');
+  });
+
+  it('selects the best active track only after it clears the profitability gate', () => {
+    const pick = pickAutoStrategy(scoreboard(400, {}), {
+      readiness: {
+        momentum: readiness('momentum', { status: 'watching', netEdgeAfterCostsPct: 2 }),
+        trendvol: readiness('trendvol', { status: 'watching', netEdgeAfterCostsPct: 4 }),
+      },
+    });
+
+    expect(pick).toMatchObject({ strategy: 'trendvol', basis: 'risk_adjusted_growth' });
   });
 });

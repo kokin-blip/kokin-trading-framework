@@ -1,5 +1,6 @@
 node_modules/
 dist/
+dist-lab/
 coverage/
 data/
 *.log
@@ -12,3 +13,6 @@ data/
 .DS_Store
 out/
 2026-*.txt
+research/python/.venv/
+research/python/**/__pycache__/
+research/output/

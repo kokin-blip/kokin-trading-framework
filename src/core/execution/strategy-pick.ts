@@ -17,11 +17,12 @@
  */
 
 import type { StrategyBacktestResult, StrategyMetrics } from './strategy-backtest';
+import type { NetProfitabilityReport } from './realism';
 
 /** A concrete runnable strategy (never 'auto' itself). */
 export type ConcreteAutoStrategy = 'passive' | 'signal' | 'momentum' | 'voltarget' | 'trendvol';
 
-export type StrategyPickBasis = 'risk_adjusted_growth' | 'preservation' | 'fallback';
+export type StrategyPickBasis = 'risk_adjusted_growth' | 'preservation' | 'fallback' | 'stand_down';
 
 export interface StrategyPick {
   strategy: ConcreteAutoStrategy;
@@ -46,6 +47,8 @@ const ACTIVE_TRACKS: ConcreteAutoStrategy[] = [
   'trendvol',
 ];
 
+const SELECTABLE_ACTIVE_TRACKS: ConcreteAutoStrategy[] = ['signal', 'momentum', 'voltarget', 'trendvol'];
+
 const LABEL: Record<ConcreteAutoStrategy, string> = {
   passive: 'Passive',
   signal: 'Signal',
@@ -65,11 +68,15 @@ function f1(n: number): string {
   return `${n >= 0 ? '+' : ''}${n.toFixed(1)}%`;
 }
 
+export interface StrategyPickOptions {
+  readiness?: Partial<Record<ConcreteAutoStrategy, NetProfitabilityReport>>;
+}
+
 /**
  * Pick the auto strategy from the user's scoreboard. `bt` may be null (no data
  * yet) — the pick then falls back to passive rather than guessing.
  */
-export function pickAutoStrategy(bt: StrategyBacktestResult | null): StrategyPick {
+export function pickAutoStrategy(bt: StrategyBacktestResult | null, opts: StrategyPickOptions = {}): StrategyPick {
   if (!bt || bt.days < MIN_PICK_DAYS) {
     return bt && bt.days > 0
       ? {
@@ -78,6 +85,31 @@ export function pickAutoStrategy(bt: StrategyBacktestResult | null): StrategyPic
           reason: `Only ${bt.days}d of backtest history on your mix (need ${MIN_PICK_DAYS}+) — running Passive until there's enough to judge.`,
         }
       : FALLBACK;
+  }
+
+  if (opts.readiness) {
+    const ready = SELECTABLE_ACTIVE_TRACKS.map((strategy) => ({
+      strategy,
+      report: opts.readiness?.[strategy],
+      m: bt[strategy].metrics,
+    })).filter((r): r is { strategy: ConcreteAutoStrategy; report: NetProfitabilityReport; m: StrategyMetrics } =>
+      !!r.report && r.report.status !== 'not_ready' && r.report.netEdgeAfterCostsPct > 0,
+    );
+    if (ready.length > 0) {
+      const pick = ready.reduce((a, b) => (b.report.netEdgeAfterCostsPct > a.report.netEdgeAfterCostsPct ? b : a));
+      return {
+        strategy: pick.strategy,
+        basis: 'risk_adjusted_growth',
+        reason: `${LABEL[pick.strategy]} is the best net-after-cost active track: ${f1(pick.report.netEdgeAfterCostsPct)} edge after fees/spread/slippage with walk-forward ${pick.report.walkForwardVerdict}.`,
+        sampleDays: bt.days,
+      };
+    }
+    return {
+      strategy: 'passive',
+      basis: 'stand_down',
+      reason: `No active track clears the net-after-cost paper gate over ${bt.days}d — Auto is standing down to Passive until forward evidence improves.`,
+      sampleDays: bt.days,
+    };
   }
 
   const rated = ACTIVE_TRACKS.map((strategy) => ({ strategy, m: bt[strategy].metrics }));

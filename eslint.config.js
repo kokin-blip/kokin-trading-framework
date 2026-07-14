@@ -4,7 +4,18 @@ import prettier from 'eslint-config-prettier';
 
 export default tseslint.config(
   {
-    ignores: ['dist/**', 'out/**', 'node_modules/**', 'coverage/**', 'data/**', 'scripts/**', '*.config.js', '*.config.ts'],
+    ignores: [
+      'dist/**',
+      'out/**',
+      'node_modules/**',
+      'coverage/**',
+      'data/**',
+      'scripts/**',
+      'research/python/.venv/**',
+      'research/output/**',
+      '*.config.js',
+      '*.config.ts',
+    ],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,

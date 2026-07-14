@@ -2,10 +2,31 @@ name: Release build
 
 on:
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to create or update
+        required: true
+        default: v0.1.1
+      version:
+        description: App/package version expected in artifact names
+        required: true
+        default: 0.1.1
+      title:
+        description: GitHub Release title
+        required: true
+        default: kokincrypto v0.1.1
+      prerelease:
+        description: Mark as prerelease
+        required: true
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
 
 jobs:
   macos:
-    name: macOS arm64 DMG
+    name: macOS arm64
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -19,15 +40,20 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm verify
       - run: pnpm app:dist:mac
+      - name: Stage macOS release assets
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          cp "dist/kokincrypto-${{ inputs.version }}-mac-arm64.dmg" release-assets/
+          cp "dist/kokincrypto-${{ inputs.version }}-mac-arm64.zip" release-assets/
       - uses: actions/upload-artifact@v4
         with:
-          name: kokincrypto-macos-arm64
-          path: |
-            dist/*.dmg
-            dist/*-mac.zip
+          name: release-macos-arm64
+          path: release-assets/*
+          if-no-files-found: error
 
   windows:
-    name: Windows x64 installer
+    name: Windows x64
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -41,9 +67,129 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm verify
       - run: pnpm app:dist:win
+      - name: Stage Windows release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          cp "dist/kokincrypto-${{ inputs.version }}-win-x64-setup.exe" release-assets/
+          cp "dist/kokincrypto-${{ inputs.version }}-win-x64-portable.zip" release-assets/
       - uses: actions/upload-artifact@v4
         with:
-          name: kokincrypto-windows-x64
-          path: |
-            dist/*win-x64.exe
-            dist/*win-x64.zip
+          name: release-windows-x64
+          path: release-assets/*
+          if-no-files-found: error
+
+  publish:
+    name: Publish and verify release
+    runs-on: macos-15
+    needs: [macos, windows]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.tag }}
+      VERSION: ${{ inputs.version }}
+      TITLE: ${{ inputs.title }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Prepare release assets
+        run: |
+          set -euo pipefail
+          cp INSTALL.md release-assets/INSTALL.md
+          cd release-assets
+          shasum -a 256 kokincrypto-* > SHA256SUMS.txt
+          ls -lh
+      - name: Verify staged assets before upload
+        run: |
+          set -euo pipefail
+          cd release-assets
+          shasum -a 256 -c SHA256SUMS.txt
+          hdiutil verify "kokincrypto-${VERSION}-mac-arm64.dmg"
+          MOUNT="$(hdiutil attach -nobrowse -noautoopen "kokincrypto-${VERSION}-mac-arm64.dmg" | awk '/\/Volumes\// {print substr($0,index($0,"/Volumes/")); exit}')"
+          test -d "${MOUNT}/kokincrypto.app"
+          test -e "${MOUNT}/Applications"
+          test -f "${MOUNT}/READ FIRST - Getting Started.md"
+          hdiutil detach "$MOUNT"
+          unzip -t "kokincrypto-${VERSION}-mac-arm64.zip"
+          unzip -t "kokincrypto-${VERSION}-win-x64-portable.zip"
+          unzip -l "kokincrypto-${VERSION}-win-x64-portable.zip" | grep -F "kokincrypto.exe"
+          unzip -l "kokincrypto-${VERSION}-win-x64-portable.zip" | grep -F "READ FIRST - Getting Started (Windows).md"
+          file "kokincrypto-${VERSION}-win-x64-setup.exe" | grep -E "PE32|MS Windows|Nullsoft"
+      - name: Write release notes
+        run: |
+          set -euo pipefail
+          cat > RELEASE_NOTES.md <<EOF
+          # kokincrypto ${VERSION}
+
+          Replacement family prerelease for kokincrypto. Use these installer assets only; do not download GitHub's automatic "Source code" zip/tar.gz files because those are source snapshots, not the app.
+
+          ## Downloads
+
+          - macOS Apple Silicon DMG: [kokincrypto-${VERSION}-mac-arm64.dmg](https://github.com/kokin-blip/kokin-trading-framework/releases/download/${TAG}/kokincrypto-${VERSION}-mac-arm64.dmg)
+          - macOS Apple Silicon zip fallback: [kokincrypto-${VERSION}-mac-arm64.zip](https://github.com/kokin-blip/kokin-trading-framework/releases/download/${TAG}/kokincrypto-${VERSION}-mac-arm64.zip)
+          - Windows x64 installer: [kokincrypto-${VERSION}-win-x64-setup.exe](https://github.com/kokin-blip/kokin-trading-framework/releases/download/${TAG}/kokincrypto-${VERSION}-win-x64-setup.exe)
+          - Windows x64 portable zip: [kokincrypto-${VERSION}-win-x64-portable.zip](https://github.com/kokin-blip/kokin-trading-framework/releases/download/${TAG}/kokincrypto-${VERSION}-win-x64-portable.zip)
+          - Checksums: [SHA256SUMS.txt](https://github.com/kokin-blip/kokin-trading-framework/releases/download/${TAG}/SHA256SUMS.txt)
+          - Install help: [INSTALL.md](https://github.com/kokin-blip/kokin-trading-framework/releases/download/${TAG}/INSTALL.md)
+
+          ## Before opening
+
+          These are unsigned family/manual builds. macOS may require right-click -> Open the first time. Windows may show SmartScreen; choose More info -> Run anyway only if you trust this family test build.
+
+          ## Validation
+
+          Built by GitHub Actions from commit \`${GITHUB_SHA}\`. CI fresh-downloaded the published assets, verified SHA-256 checksums, mount-checked the macOS DMG, tested both zip archives, and confirmed the Windows portable zip contains \`kokincrypto.exe\` plus the Windows getting-started guide.
+
+          ## SHA-256
+
+          \`\`\`text
+          $(cat release-assets/SHA256SUMS.txt)
+          \`\`\`
+          EOF
+      - name: Create or update GitHub Release
+        run: |
+          set -euo pipefail
+          flags=()
+          if [ "${{ inputs.prerelease }}" = "true" ]; then
+            flags+=(--prerelease)
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+            gh release edit "$TAG" --title "$TITLE" --notes-file RELEASE_NOTES.md "${flags[@]}"
+          else
+            gh release create "$TAG" release-assets/* --title "$TITLE" --notes-file RELEASE_NOTES.md --target "$GITHUB_SHA" "${flags[@]}"
+          fi
+      - name: Verify published release assets from GitHub
+        run: |
+          set -euo pipefail
+          mkdir fresh-download
+          gh release download "$TAG" --dir fresh-download
+          cd fresh-download
+          shasum -a 256 -c SHA256SUMS.txt
+          hdiutil verify "kokincrypto-${VERSION}-mac-arm64.dmg"
+          MOUNT="$(hdiutil attach -nobrowse -noautoopen "kokincrypto-${VERSION}-mac-arm64.dmg" | awk '/\/Volumes\// {print substr($0,index($0,"/Volumes/")); exit}')"
+          test -d "${MOUNT}/kokincrypto.app"
+          test -e "${MOUNT}/Applications"
+          test -f "${MOUNT}/READ FIRST - Getting Started.md"
+          hdiutil detach "$MOUNT"
+          unzip -t "kokincrypto-${VERSION}-mac-arm64.zip"
+          unzip -t "kokincrypto-${VERSION}-win-x64-portable.zip"
+          unzip -l "kokincrypto-${VERSION}-win-x64-portable.zip" | grep -F "kokincrypto.exe"
+          unzip -l "kokincrypto-${VERSION}-win-x64-portable.zip" | grep -F "READ FIRST - Getting Started (Windows).md"
+      - name: Mark v0.1.0 as superseded
+        run: |
+          set -euo pipefail
+          if gh release view v0.1.0 >/dev/null 2>&1; then
+            old_body="$(gh release view v0.1.0 --json body -q .body)"
+            if ! printf '%s' "$old_body" | grep -q "Superseded by ${TAG}"; then
+              {
+                echo "> Superseded by ${TAG}: https://github.com/kokin-blip/kokin-trading-framework/releases/tag/${TAG}"
+                echo
+                printf '%s\n' "$old_body"
+              } > /tmp/v0.1.0-superseded.md
+              gh release edit v0.1.0 --notes-file /tmp/v0.1.0-superseded.md
+            fi
+          fi

@@ -32,6 +32,8 @@ export function MarketsPanel({ onOpenChart }: { onOpenChart: (coinId: string) =>
   const [trending, setTrending] = useState<TrendingCoin[]>([]);
   const [lens, setLens] = useState<Lens>('top');
   const [loaded, setLoaded] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [lastUpdated, setLastUpdated] = useState<number | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [tracked, setTracked] = useState<Set<string>>(new Set());
 
@@ -41,26 +43,27 @@ export function MarketsPanel({ onOpenChart }: { onOpenChart: (coinId: string) =>
       .then(({ tracked: t }) => setTracked(new Set(t.map((c) => c.id))));
   }, []);
 
+  const loadMarkets = useCallback(async () => {
+    setLoading(true);
+    const [marketRows, trendingRows] = await Promise.all([
+      window.kokincrypto.getMarkets(),
+      window.kokincrypto.getTrending(),
+    ]);
+    setRows(marketRows);
+    setTrending(trendingRows);
+    setLoaded(true);
+    setLastUpdated(Date.now());
+    setLoading(false);
+  }, []);
+
   useEffect(() => {
-    let alive = true;
-    const load = () => {
-      void window.kokincrypto.getMarkets().then((r) => {
-        if (!alive) return;
-        setRows(r);
-        setLoaded(true);
-      });
-    };
-    load();
-    void window.kokincrypto.getTrending().then((t) => {
-      if (alive) setTrending(t);
-    });
+    void loadMarkets();
     refreshTracked();
-    const id = setInterval(load, 120_000);
+    const id = setInterval(() => void loadMarkets(), 120_000);
     return () => {
-      alive = false;
       clearInterval(id);
     };
-  }, [refreshTracked]);
+  }, [loadMarkets, refreshTracked]);
 
   const visible = useMemo(() => {
     const withChange = rows.filter((r) => r.change24hPct !== null);
@@ -111,41 +114,51 @@ export function MarketsPanel({ onOpenChart }: { onOpenChart: (coinId: string) =>
             The whole market, ranked.
           </h1>
         </div>
-        <div
-          style={{
-            display: 'flex',
-            gap: '0.125rem',
-            padding: '0.15rem',
-            borderRadius: '0.6rem',
-            background: 'var(--surface-2)',
-            border: '1px solid var(--border)',
-          }}
-        >
-          {(['top', 'gainers', 'losers'] as Lens[]).map((l) => {
-            const active = lens === l;
-            return (
-              <button
-                key={l}
-                onClick={() => {
-                  setLens(l);
-                }}
-                style={{
-                  background: active ? 'var(--accent-soft)' : 'transparent',
-                  border: active ? '1px solid var(--border-bright)' : '1px solid transparent',
-                  color: active ? 'var(--accent)' : 'var(--text-muted)',
-                  borderRadius: '0.45rem',
-                  padding: '0.3rem 0.8rem',
-                  fontSize: '0.72rem',
-                  fontWeight: 700,
-                  textTransform: 'capitalize',
-                  cursor: 'pointer',
-                  fontFamily: 'inherit',
-                }}
-              >
-                {l}
-              </button>
-            );
-          })}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+          {lastUpdated && (
+            <span style={{ fontSize: '0.66rem', color: 'var(--text-dim)' }}>
+              Updated {new Date(lastUpdated).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
+            </span>
+          )}
+          <button className="btn-ghost" disabled={loading} onClick={() => void loadMarkets()}>
+            {loading ? 'Refreshing…' : 'Refresh'}
+          </button>
+          <div
+            style={{
+              display: 'flex',
+              gap: '0.125rem',
+              padding: '0.15rem',
+              borderRadius: '0.6rem',
+              background: 'var(--surface-2)',
+              border: '1px solid var(--border)',
+            }}
+          >
+            {(['top', 'gainers', 'losers'] as Lens[]).map((l) => {
+              const active = lens === l;
+              return (
+                <button
+                  key={l}
+                  onClick={() => {
+                    setLens(l);
+                  }}
+                  style={{
+                    background: active ? 'var(--accent-soft)' : 'transparent',
+                    border: active ? '1px solid var(--border-bright)' : '1px solid transparent',
+                    color: active ? 'var(--accent)' : 'var(--text-muted)',
+                    borderRadius: '0.45rem',
+                    padding: '0.3rem 0.8rem',
+                    fontSize: '0.72rem',
+                    fontWeight: 700,
+                    textTransform: 'capitalize',
+                    cursor: 'pointer',
+                    fontFamily: 'inherit',
+                  }}
+                >
+                  {l}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 
@@ -218,7 +231,7 @@ export function MarketsPanel({ onOpenChart }: { onOpenChart: (coinId: string) =>
               textAlign: 'center',
             }}
           >
-            Market data is rate-limited right now — it&apos;ll fill in shortly.
+            Market data is rate-limited or unreachable right now. It retries every two minutes, or use Refresh.
           </p>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', minWidth: 640 }}>

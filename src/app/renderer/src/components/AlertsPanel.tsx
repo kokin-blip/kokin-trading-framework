@@ -25,6 +25,7 @@ const KIND_LABEL: Record<AlertKind, string> = {
   policy_event: 'Policy',
   evidence_change: 'Evidence',
 };
+const PAPER_ALERT_KINDS = new Set<AlertKind>(['paper_trade', 'paper_profit', 'algo_alpha']);
 
 function timeAgo(ms: number): string {
   const s = Math.max(0, Math.floor((Date.now() - ms) / 1000));
@@ -305,7 +306,7 @@ const ALERT_SEARCH_KEY = 'alerts_history_search_v1';
 
 function loadFilter(): AlertKind | 'all' {
   const v = localStorage.getItem(ALERT_FILTER_KEY);
-  return v && v in KIND_LABEL ? (v as AlertKind) : 'all';
+  return v && v in KIND_LABEL && !PAPER_ALERT_KINDS.has(v as AlertKind) ? (v as AlertKind) : 'all';
 }
 
 /**
@@ -315,22 +316,22 @@ function loadFilter(): AlertKind | 'all' {
  */
 export function AlertsPanel() {
   const [view, setView] = useState<AlertsView | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
   const [filter, setFilterState] = useState<AlertKind | 'all'>(() => loadFilter());
   const [search, setSearchState] = useState(() => localStorage.getItem(ALERT_SEARCH_KEY) ?? '');
 
+  async function loadAlerts(markRead = false) {
+    setLoading(true);
+    const v = markRead ? await window.kokincrypto.markAlertsRead() : await window.kokincrypto.getAlerts();
+    setView(v);
+    setLoading(false);
+  }
+
   useEffect(() => {
-    let alive = true;
-    const load = () =>
-      void window.kokincrypto.getAlerts().then((v) => {
-        if (alive) setView(v);
-      });
-    load();
-    void window.kokincrypto.markAlertsRead().then((v) => {
-      if (alive) setView(v);
-    });
-    const t = setInterval(load, 20_000);
+    void loadAlerts(true);
+    const t = setInterval(() => void loadAlerts(), 20_000);
     return () => {
-      alive = false;
       clearInterval(t);
     };
   }, []);
@@ -355,14 +356,29 @@ export function AlertsPanel() {
     setSearchState(next);
     localStorage.setItem(ALERT_SEARCH_KEY, next);
   }
+  async function sendTestNotification() {
+    const r = await window.kokincrypto.testNotification();
+    setMsg(r.ok ? 'Test notification sent.' : r.error ?? 'Could not send a test notification.');
+  }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1.1rem', maxWidth: 860 }}>
-      <div>
-        <h1 style={{ margin: 0, fontSize: '1.4rem' }}>Alerts</h1>
-        <p style={{ margin: '0.25rem 0 0', color: 'var(--text-muted)', fontSize: '0.85rem' }}>
-          Price alerts, portfolio nudges, and paper-trade activity — the bell up top mirrors this. Native notifications require kokincrypto to be open.
-        </p>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: '1rem', flexWrap: 'wrap', alignItems: 'flex-start' }}>
+        <div>
+          <h1 style={{ margin: 0, fontSize: '1.4rem' }}>Alerts</h1>
+          <p style={{ margin: '0.25rem 0 0', color: 'var(--text-muted)', fontSize: '0.85rem' }}>
+            Price alerts and portfolio nudges. Paper-trade activity stays isolated on the Paper tab.
+          </p>
+          {msg && <p style={{ margin: '0.3rem 0 0', color: 'var(--accent)', fontSize: '0.76rem' }}>{msg}</p>}
+        </div>
+        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+          <button className="btn-ghost" disabled={loading} onClick={() => void loadAlerts(true)}>
+            {loading ? 'Refreshing…' : 'Refresh'}
+          </button>
+          <button className="btn-ghost" onClick={() => void sendTestNotification()}>
+            Test notification
+          </button>
+        </div>
       </div>
 
       <AddPriceTarget onChanged={setView} />
@@ -405,7 +421,7 @@ export function AlertsPanel() {
                 width: 120,
               }}
             />
-            {(['all', ...kinds] as (AlertKind | 'all')[]).map((k) => (
+            {(['all', ...kinds.filter((k) => !PAPER_ALERT_KINDS.has(k))] as (AlertKind | 'all')[]).map((k) => (
               <button
                 key={k}
                 type="button"
@@ -467,8 +483,6 @@ export function AlertsPanel() {
           <Toggle on={cfg.regimeEnabled} label="A major changing its long-term regime" onClick={() => setRule({ regimeEnabled: !cfg.regimeEnabled })} />
           <Toggle on={cfg.bigMoveEnabled} label={`Held coin moves ≥ ${cfg.bigMovePct}% in 24h`} onClick={() => setRule({ bigMoveEnabled: !cfg.bigMoveEnabled })} />
           <Toggle on={cfg.priceTargetEnabled} label="My per-coin price alerts" onClick={() => setRule({ priceTargetEnabled: !cfg.priceTargetEnabled })} />
-          <Toggle on={cfg.paperEnabled} label="Paper wallet profit and simulated trades" onClick={() => setRule({ paperEnabled: !cfg.paperEnabled })} />
-          <Toggle on={cfg.algoAlphaEnabled} label={`Algorithm beats/lags buy-and-hold by ≥ ${cfg.algoAlphaPct}pp`} onClick={() => setRule({ algoAlphaEnabled: !cfg.algoAlphaEnabled })} />
 
           <div style={{ height: 1, background: 'var(--border)', margin: '0.2rem 0' }} />
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.6rem', flexWrap: 'wrap' }}>

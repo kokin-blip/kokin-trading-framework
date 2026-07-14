@@ -90,17 +90,18 @@ function KokibotWidget({ onGoToBot }: { onGoToBot?: (() => void) | undefined }) 
 /** Free headlines + official policy items. Readout only — never a trading signal. */
 function NewsWidget() {
   const [view, setView] = useState<NewsView | null>(null);
+  const [loading, setLoading] = useState(false);
+  const load = () => {
+    setLoading(true);
+    void window.kokincrypto.getNewsView().then((v) => {
+      setView(v);
+      setLoading(false);
+    });
+  };
   useEffect(() => {
-    let alive = true;
-    const tick = () => {
-      void window.kokincrypto.getNewsView().then((v) => {
-        if (alive) setView(v);
-      });
-    };
-    tick();
-    const t = setInterval(tick, 5 * 60_000);
+    load();
+    const t = setInterval(load, 5 * 60_000);
     return () => {
-      alive = false;
       clearInterval(t);
     };
   }, []);
@@ -114,11 +115,14 @@ function NewsWidget() {
       <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
         <span className="eyebrow">News & policy</span>
         <InfoHint id="newsWidget" />
+        <button className="btn-ghost" disabled={loading} onClick={load} style={{ marginLeft: 'auto', padding: '0.25rem 0.6rem', fontSize: '0.66rem' }}>
+          {loading ? 'Refreshing…' : 'Refresh'}
+        </button>
       </div>
       {!view ? (
         <p style={{ margin: '0.6rem 0 0', fontSize: '0.72rem', color: 'var(--text-dim)' }}>Loading feeds…</p>
       ) : view.headlines.length === 0 && view.policy.length === 0 ? (
-        <p style={{ margin: '0.6rem 0 0', fontSize: '0.72rem', color: 'var(--text-dim)' }}>Feeds unreachable right now — they retry automatically.</p>
+        <p style={{ margin: '0.6rem 0 0', fontSize: '0.72rem', color: 'var(--text-dim)' }}>Feeds unreachable right now — they retry every five minutes, or use Refresh.</p>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', marginTop: '0.6rem' }}>
           {view.policy.slice(0, 2).map((p) => (

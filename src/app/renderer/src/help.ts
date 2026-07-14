@@ -26,7 +26,7 @@ export const HELP: Record<string, HelpEntry> = {
   },
   paperBudgetSeed: {
     title: 'Budget spread',
-    body: 'Takes a pretend dollar budget and divides it evenly across either your imported holdings or the tracked coin list. The app uses live prices to calculate paper quantities, replaces the pretend wallet, and starts a new paper baseline. No real holdings, lots, or orders are touched.',
+    body: 'Takes a pretend dollar budget and divides it evenly across the tracked coin list. The app uses live prices to calculate paper quantities, replaces the pretend wallet, and starts a new paper baseline. No real holdings, lots, or orders are touched.',
   },
   socialConsensus: {
     title: 'Social consensus',
@@ -216,7 +216,7 @@ export const HELP: Record<string, HelpEntry> = {
   },
   managedBudget: {
     title: 'Managed budget',
-    body: 'You explicitly grant the bot a specific dollar amount and choose how it would be funded on Coinbase: from a USDC balance (~0.6% per trade \u2014 recommended) or your debit card (~3\u20134% fee per purchase \u2014 Coinbase\u2019s card pricing, shown so the cost is never a surprise). Today the grant only sizes the PAPER wallet \u2014 no real money moves. The recorded consent (amount + funding source) is exactly what a future live sleeve would require, and live trading stays disabled until the evidence gate\u2019s four checks are met. Held stablecoins count as dry powder: cash the strategy redeploys when its tested re-entry conditions fire, not on dip guesses. The \u2726 Recommended amount is the paper profit your bot\u2019s most recent trim locked in \u2014 granting only \u201chouse money\u201d keeps your principal untouched.',
+    body: 'You explicitly grant the bot a specific dollar amount and choose how it would be funded on Coinbase in a future live sleeve: from a USDC balance (~0.6% per trade \u2014 recommended) or your debit card (~3\u20134% fee per purchase \u2014 Coinbase\u2019s card pricing, shown so the cost is never a surprise). Today the grant is only a consent record. It does not fund, seed, or resize the isolated PAPER wallet; use the Paper tab allocator for paper capital. Live trading stays disabled until the evidence gate\u2019s four checks are met. Held stablecoins count as dry powder in portfolio analytics: cash the strategy would redeploy when tested re-entry conditions fire, not on dip guesses. The \u2726 Recommended amount is the paper profit your bot\u2019s most recent trim locked in \u2014 granting only \u201chouse money\u201d keeps your principal untouched.',
   },
   botTab: {
     title: 'Bot',

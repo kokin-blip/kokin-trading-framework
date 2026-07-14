@@ -262,6 +262,7 @@ input[type="text"]:focus {
   font-family: inherit;
 }
 .btn-ghost:hover { border-color: var(--border-bright); color: var(--accent); background: var(--surface-3); }
+.btn-ghost:disabled { opacity: 0.45; cursor: not-allowed; color: var(--text-dim); border-color: var(--border); background: var(--surface-2); }
 
 /* ─── Skeleton shimmer ─── */
 .skeleton {

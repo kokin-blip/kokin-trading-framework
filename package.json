@@ -1,6 +1,6 @@
 {
   "name": "kokincrypto",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "description": "Long-term crypto portfolio, allocation & rebalancing tool. Coinbase-centric, paper-first. macOS first.",
@@ -11,7 +11,8 @@
   },
   "main": "out/main/index.cjs",
   "scripts": {
-    "test": "vitest run",
+    "native:node": "pnpm rebuild better-sqlite3 keytar",
+    "test": "pnpm native:node && vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.renderer.json --noEmit",
     "lint": "eslint .",
@@ -20,14 +21,24 @@
     "app:rebuild": "electron-rebuild -f -w better-sqlite3,keytar",
     "kokincrypto": "pnpm app:dev",
     "app:dev": "pnpm app:rebuild && electron-vite dev",
+    "app:dev:lab": "KOKINCRYPTO_BUILD_CHANNEL=lab KOKINCRYPTO_DB_PATH=./data/kokincrypto-lab.db pnpm app:dev",
     "app:build": "pnpm app:rebuild && electron-vite build",
+    "app:build:lab": "KOKINCRYPTO_BUILD_CHANNEL=lab pnpm app:build",
     "app:preview": "electron-vite preview",
     "app:pack": "pnpm app:build && electron-builder --dir",
     "app:dist": "pnpm app:dist:mac",
     "app:dist:mac": "pnpm app:build && electron-builder --mac --arm64 --publish never",
     "app:dist:win": "pnpm app:build && electron-builder --win --x64 --publish never",
+    "app:dist:lab:mac": "KOKINCRYPTO_BUILD_CHANNEL=lab pnpm app:build && electron-builder --config electron-builder.lab.yml --mac --arm64 --publish never",
+    "app:dist:lab:win": "KOKINCRYPTO_BUILD_CHANNEL=lab pnpm app:build && electron-builder --config electron-builder.lab.yml --win --x64 --publish never",
+    "research:setup": "node scripts/research-setup.mjs",
+    "research:export": "tsx scripts/research-export.mts",
+    "research:run": "node scripts/research-python.mjs run",
+    "research:report": "node scripts/research-python.mjs report",
+    "research:noise-audit": "node scripts/research-python.mjs noise-audit",
+    "research:test": "node scripts/research-python.mjs test",
     "icon:win": "node scripts/generate-win-icon.mjs",
-    "verify": "pnpm typecheck && pnpm lint && pnpm rebuild better-sqlite3 keytar && pnpm test && pnpm app:build && pnpm rebuild better-sqlite3 keytar"
+    "verify": "pnpm typecheck && pnpm lint && pnpm test && pnpm app:build && pnpm native:node"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.2.9",

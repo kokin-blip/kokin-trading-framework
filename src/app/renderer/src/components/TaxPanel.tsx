@@ -361,24 +361,26 @@ export function TaxPanel() {
   const [holdings, setHoldings] = useState<Holding[]>([]);
   const [method, setMethod] = useState<UserSettings['costBasisMethod'] | null>(null);
   const [harvest, setHarvest] = useState<HarvestView | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+
+  async function refreshTax() {
+    setBusy(true);
+    const [tax, portfolio, settings, harvestView] = await Promise.all([
+      window.kokincrypto.getTaxView(),
+      window.kokincrypto.getPortfolioView(),
+      window.kokincrypto.getSettings(),
+      window.kokincrypto.getHarvestView(),
+    ]);
+    setView(tax);
+    setHoldings(portfolio.holdings);
+    setMethod(settings.costBasisMethod);
+    setHarvest(harvestView);
+    setBusy(false);
+  }
 
   useEffect(() => {
-    let alive = true;
-    void window.kokincrypto.getTaxView().then((v) => {
-      if (alive) setView(v);
-    });
-    void window.kokincrypto.getPortfolioView().then((p) => {
-      if (alive) setHoldings(p.holdings);
-    });
-    void window.kokincrypto.getSettings().then((s) => {
-      if (alive) setMethod(s.costBasisMethod);
-    });
-    void window.kokincrypto.getHarvestView().then((h) => {
-      if (alive) setHarvest(h);
-    });
-    return () => {
-      alive = false;
-    };
+    void refreshTax();
   }, []);
 
   const disposals = view?.disposals ?? [];
@@ -387,6 +389,15 @@ export function TaxPanel() {
     const res = await window.kokincrypto.deleteDisposal(id);
     setView(res.taxView);
     setHoldings(res.portfolio.holdings);
+    setMsg('Manual sale removed and the sold amount was restored to holdings.');
+  }
+
+  async function exportTaxPacket() {
+    setBusy(true);
+    setMsg(null);
+    const r = await window.kokincrypto.exportTaxPacket();
+    setMsg(r.ok ? `Tax packet exported: ${r.path}` : r.error ?? 'Export cancelled.');
+    setBusy(false);
   }
 
   return (
@@ -399,13 +410,24 @@ export function TaxPanel() {
         gap: '1.1rem',
       }}
     >
-      <div className="fade-up">
-        <p className="eyebrow" style={{ marginBottom: '0.4rem' }}>
-          Tax
-        </p>
-        <h1 className="display" style={{ margin: 0, fontSize: '1.75rem', lineHeight: 1.05 }}>
-          Realized gains, lot by lot.
-        </h1>
+      <div className="fade-up" style={{ display: 'flex', justifyContent: 'space-between', gap: '1rem', alignItems: 'flex-start', flexWrap: 'wrap' }}>
+        <div>
+          <p className="eyebrow" style={{ marginBottom: '0.4rem' }}>
+            Tax
+          </p>
+          <h1 className="display" style={{ margin: 0, fontSize: '1.75rem', lineHeight: 1.05 }}>
+            Realized gains, lot by lot.
+          </h1>
+          {msg && <p style={{ margin: '0.35rem 0 0', color: 'var(--accent)', fontSize: '0.76rem' }}>{msg}</p>}
+        </div>
+        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+          <button className="btn-ghost" disabled={busy} onClick={() => void refreshTax()}>
+            {busy ? 'Working…' : 'Refresh'}
+          </button>
+          <button className="btn-ghost" disabled={busy} onClick={() => void exportTaxPacket()}>
+            Tax packet
+          </button>
+        </div>
       </div>
 
       {view && disposals.length > 0 && <SummaryCards view={view} />}

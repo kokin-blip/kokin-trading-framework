@@ -282,6 +282,33 @@ export function SettingsPanel() {
     setDataMsg(r.ok ? `Opened local data: ${r.path}` : r.error ?? 'Could not open the data folder.');
   }
 
+  async function openSupportUrl(url: string) {
+    const r = await window.kokincrypto.openExternalUrl(url);
+    setDataMsg(r.ok ? `Opened: ${r.path}` : r.error ?? 'Could not open that link.');
+  }
+
+  async function copyDiagnostics() {
+    if (!appInfo) return;
+    const text = [
+      `kokincrypto ${appInfo.version}`,
+      `product: ${appInfo.productName}`,
+      `buildChannel: ${appInfo.buildChannel}`,
+      `experimental: ${appInfo.experimental}`,
+      `platform: ${appInfo.platform}/${appInfo.arch}`,
+      `packaged: ${appInfo.packaged}`,
+      `liveTradingEnabled: ${appInfo.liveTradingEnabled}`,
+      `databasePath: ${appInfo.databasePath || '(not open)'}`,
+      `userDataPath: ${appInfo.userDataPath}`,
+      `latestReleaseUrl: ${appInfo.latestReleaseUrl}`,
+    ].join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      setDataMsg('Diagnostics copied. It contains paths and app facts only, no keys.');
+    } catch {
+      setDataMsg(text);
+    }
+  }
+
   async function importPortfolioCsv() {
     setDataBusy(true);
     setDataMsg(null);
@@ -362,6 +389,11 @@ export function SettingsPanel() {
     void window.kokincrypto.setSettings(patch).then(setSettings);
   }
 
+  function updateCostProfile(patch: Partial<UserSettings['venueCostProfile']>) {
+    if (!settings) return;
+    update({ venueCostProfile: { ...settings.venueCostProfile, ...patch } });
+  }
+
   function updateStrategy(patch: Partial<TiltConfig> & { preset?: TiltPreset }) {
     void window.kokincrypto.setStrategyConfig(patch).then(setStrat);
   }
@@ -414,6 +446,69 @@ export function SettingsPanel() {
       <p style={{ ...hintStyle, marginTop: 0 }}>
         Accounting and data preferences for your portfolio. Saved automatically.
       </p>
+
+      {/* ── Release / support ── */}
+      <h2 style={sectionTitle}>Release &amp; support</h2>
+      <div className="glass-card" style={{ padding: '1rem 1.1rem', display: 'grid', gap: '0.75rem' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', gap: '1rem', flexWrap: 'wrap' }}>
+          <div>
+            <div style={labelStyle}>kokincrypto {appInfo?.version ?? ''}</div>
+            <div style={hintStyle}>
+              {appInfo ? `${appInfo.platform}/${appInfo.arch}${appInfo.packaged ? ' packaged' : ' dev'} / ${appInfo.buildChannel}` : 'Loading app facts...'}
+            </div>
+          </div>
+          <span
+            style={{
+              alignSelf: 'flex-start',
+              border: '1px solid rgba(45,212,191,0.45)',
+              color: '#2dd4bf',
+              borderRadius: 999,
+              padding: '0.22rem 0.55rem',
+              fontSize: '0.65rem',
+              fontWeight: 750,
+            }}
+          >
+            PAPER ONLY
+          </span>
+        </div>
+        <div style={{ ...hintStyle, wordBreak: 'break-all' }}>
+          Database: {appInfo?.databasePath || 'Loading…'}
+        </div>
+        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+          <button
+            className="btn-primary"
+            disabled={!appInfo}
+            onClick={() => {
+              if (appInfo) void openSupportUrl(appInfo.latestReleaseUrl);
+            }}
+          >
+            Open latest release
+          </button>
+          <button
+            disabled={!appInfo}
+            onClick={() => {
+              if (appInfo) void openSupportUrl(appInfo.installHelpUrl);
+            }}
+            style={{ ...controlStyle, cursor: appInfo ? 'pointer' : 'default' }}
+          >
+            Open install help
+          </button>
+          <button
+            disabled={!appInfo}
+            onClick={() => void copyDiagnostics()}
+            style={{ ...controlStyle, cursor: appInfo ? 'pointer' : 'default' }}
+          >
+            Copy diagnostics
+          </button>
+          <button
+            disabled={dataBusy}
+            onClick={() => void revealDataFolder()}
+            style={{ ...controlStyle, cursor: dataBusy ? 'default' : 'pointer' }}
+          >
+            Show data folder
+          </button>
+        </div>
+      </div>
 
       {/* ── Family setup / safety / data ── */}
       <h2 style={sectionTitle}>Family setup</h2>
@@ -633,6 +728,127 @@ export function SettingsPanel() {
           />
           <span style={hintStyle}>% long</span>
         </div>
+      </Row>
+
+      <h2 style={sectionTitle}>Trading cost realism</h2>
+      <Row>
+        <div>
+          <div style={labelStyle}>Fee tier preset</div>
+          <div style={hintStyle}>Conservative uses a taker-first Coinbase Advanced-style model for paper readiness.</div>
+        </div>
+        <select
+          value={settings?.venueCostProfile.preset ?? 'conservative'}
+          disabled={!settings}
+          onChange={(e) => updateCostProfile({ preset: e.target.value === 'custom' ? 'custom' : 'conservative' })}
+          style={{ ...controlStyle, maxWidth: 220 }}
+        >
+          <option value="conservative">Conservative</option>
+          <option value="custom">Custom</option>
+        </select>
+      </Row>
+      <Row>
+        <div>
+          <div style={labelStyle}>Maker / taker fees</div>
+          <div style={hintStyle}>Basis points charged per trade; taker is the safer fallback for uncertain fills.</div>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+          <input
+            type="number"
+            min={0}
+            max={300}
+            step={1}
+            value={settings?.venueCostProfile.makerFeeBps ?? 40}
+            disabled={!settings || settings.venueCostProfile.preset !== 'custom'}
+            onChange={(e) => updateCostProfile({ makerFeeBps: Number(e.target.value) })}
+            style={{ ...controlStyle, width: 72, textAlign: 'right' }}
+          />
+          <span style={hintStyle}>maker bps</span>
+          <input
+            type="number"
+            min={0}
+            max={300}
+            step={1}
+            value={settings?.venueCostProfile.takerFeeBps ?? 60}
+            disabled={!settings || settings.venueCostProfile.preset !== 'custom'}
+            onChange={(e) => updateCostProfile({ takerFeeBps: Number(e.target.value) })}
+            style={{ ...controlStyle, width: 72, textAlign: 'right' }}
+          />
+          <span style={hintStyle}>taker bps</span>
+        </div>
+      </Row>
+      <Row>
+        <div>
+          <div style={labelStyle}>Spread / slippage buffer</div>
+          <div style={hintStyle}>Extra friction charged to every paper rebalance before readiness can improve.</div>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+          <input
+            type="number"
+            min={0}
+            max={500}
+            step={1}
+            value={settings?.venueCostProfile.spreadBps ?? 10}
+            disabled={!settings || settings.venueCostProfile.preset !== 'custom'}
+            onChange={(e) => updateCostProfile({ spreadBps: Number(e.target.value) })}
+            style={{ ...controlStyle, width: 72, textAlign: 'right' }}
+          />
+          <span style={hintStyle}>spread bps</span>
+          <input
+            type="number"
+            min={0}
+            max={500}
+            step={1}
+            value={settings?.venueCostProfile.slippageBps ?? 15}
+            disabled={!settings || settings.venueCostProfile.preset !== 'custom'}
+            onChange={(e) => updateCostProfile({ slippageBps: Number(e.target.value) })}
+            style={{ ...controlStyle, width: 72, textAlign: 'right' }}
+          />
+          <span style={hintStyle}>slippage bps</span>
+        </div>
+      </Row>
+      <Row>
+        <div>
+          <div style={labelStyle}>Trade floor / profit buffer</div>
+          <div style={hintStyle}>Trades must clear the modeled cost and tax drag by this multiple before paper execution.</div>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+          <input
+            type="number"
+            min={1}
+            step={1}
+            value={settings?.venueCostProfile.minUsefulTradeUsd ?? 25}
+            disabled={!settings || settings.venueCostProfile.preset !== 'custom'}
+            onChange={(e) => updateCostProfile({ minUsefulTradeUsd: Number(e.target.value) })}
+            style={{ ...controlStyle, width: 82, textAlign: 'right' }}
+          />
+          <span style={hintStyle}>min USD</span>
+          <input
+            type="number"
+            min={1}
+            max={10}
+            step={0.25}
+            value={settings?.venueCostProfile.profitBufferMultiple ?? 2}
+            disabled={!settings || settings.venueCostProfile.preset !== 'custom'}
+            onChange={(e) => updateCostProfile({ profitBufferMultiple: Number(e.target.value) })}
+            style={{ ...controlStyle, width: 72, textAlign: 'right' }}
+          />
+          <span style={hintStyle}>x cost</span>
+        </div>
+      </Row>
+      <Row>
+        <div>
+          <div style={labelStyle}>Fill assumption</div>
+          <div style={hintStyle}>Maker assumes resting orders; taker assumes immediate execution.</div>
+        </div>
+        <select
+          value={settings?.venueCostProfile.preferredLiquidity ?? 'taker'}
+          disabled={!settings || settings.venueCostProfile.preset !== 'custom'}
+          onChange={(e) => updateCostProfile({ preferredLiquidity: e.target.value === 'maker' ? 'maker' : 'taker' })}
+          style={{ ...controlStyle, maxWidth: 220 }}
+        >
+          <option value="taker">Taker first</option>
+          <option value="maker">Maker preferred</option>
+        </select>
       </Row>
 
       {/* ── Connect Coinbase ── */}

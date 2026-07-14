@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { createMemoryStore, readSecret } from '../src/core/secrets';
+import { createMemoryStore, keytarAccountFor, readSecret } from '../src/core/secrets';
+import { MAIN_WALLET_ID } from '../src/core/wallets';
 
 describe('createMemoryStore', () => {
   it('set → get → found', async () => {
@@ -36,5 +37,17 @@ describe('createMemoryStore', () => {
     if (!result.found) {
       expect(result.reason).toContain('Keychain is locked');
     }
+  });
+});
+
+describe('keytarAccountFor', () => {
+  it('keeps the unsuffixed account name for the Main Wallet (or no scope) — preserves existing keys', () => {
+    expect(keytarAccountFor(null, 'coinbase-api-key')).toBe('coinbase-api-key');
+    expect(keytarAccountFor(MAIN_WALLET_ID, 'coinbase-api-key')).toBe('coinbase-api-key');
+  });
+
+  it('suffixes the account name with the wallet id for every other wallet', () => {
+    expect(keytarAccountFor('abc123', 'coinbase-api-key')).toBe('coinbase-api-key:abc123');
+    expect(keytarAccountFor('abc123', 'gemini-api-key')).toBe('gemini-api-key:abc123');
   });
 });

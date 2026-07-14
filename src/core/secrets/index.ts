@@ -1,3 +1,5 @@
+import { MAIN_WALLET_ID } from '../wallets';
+
 /** Named secrets kokincrypto stores in the OS keychain. */
 export type SecretKey = 'coinbase-api-key' | 'coinbase-api-secret' | 'gemini-api-key';
 
@@ -14,8 +16,22 @@ export type SecretResult = { found: true; value: string } | { found: false; reas
 // Keep the original keychain service so the app rename preserves existing keys.
 const SERVICE = 'kokintrader';
 
-/** Production SecretStore backed by the OS keychain via keytar. */
-export function createKeytarStore(): SecretStore {
+/**
+ * The keytar account name for a secret, scoped to a wallet. The Main Wallet (null or
+ * `MAIN_WALLET_ID`) keeps the original unsuffixed account name so pre-existing keychain
+ * entries (e.g. an already-connected Coinbase key) keep working untouched after this ships.
+ * Every other wallet gets its own `${key}:${walletId}` account under the same service.
+ */
+export function keytarAccountFor(walletId: string | null, key: SecretKey): string {
+  return walletId && walletId !== MAIN_WALLET_ID ? `${key}:${walletId}` : key;
+}
+
+/**
+ * Production SecretStore backed by the OS keychain via keytar. `getScope` is read on every
+ * call (not just at construction) so a single store instance can follow the app's active
+ * wallet across a wallet switch without being recreated.
+ */
+export function createKeytarStore(getScope: () => string | null = () => null): SecretStore {
   // Dynamic import keeps keytar out of test bundles that use createMemoryStore.
   let _keytar: typeof import('keytar') | undefined;
   async function keytar() {
@@ -32,16 +48,16 @@ export function createKeytarStore(): SecretStore {
   return {
     async get(key) {
       const k = await keytar();
-      const value = await k.getPassword(SERVICE, key);
+      const value = await k.getPassword(SERVICE, keytarAccountFor(getScope(), key));
       return value ?? null;
     },
     async set(key, value) {
       const k = await keytar();
-      await k.setPassword(SERVICE, key, value);
+      await k.setPassword(SERVICE, keytarAccountFor(getScope(), key), value);
     },
     async delete(key) {
       const k = await keytar();
-      await k.deletePassword(SERVICE, key);
+      await k.deletePassword(SERVICE, keytarAccountFor(getScope(), key));
     },
   };
 }

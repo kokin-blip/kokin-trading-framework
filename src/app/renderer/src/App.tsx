@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import type { AppInfoView } from '../../ipc-types';
 import { DashboardPanel } from './components/DashboardPanel';
 import { LongTermPanel } from './components/LongTermPanel';
 import { MarketsPanel } from './components/MarketsPanel';
@@ -9,6 +10,7 @@ import { AllocationPanel } from './components/AllocationPanel';
 import { TaxPanel } from './components/TaxPanel';
 import { PerformancePanel } from './components/PerformancePanel';
 import { BotPanel } from './components/BotPanel';
+import { SimulationLabPanel } from './components/SimulationLabPanel';
 import { PaperWalletPanel } from './components/PaperWalletPanel';
 import { WatchlistPanel } from './components/WatchlistPanel';
 import { SettingsPanel } from './components/SettingsPanel';
@@ -18,6 +20,8 @@ import { AlertsPanel } from './components/AlertsPanel';
 import { RecommendationsPanel } from './components/RecommendationsPanel';
 import { SocialPanel } from './components/SocialPanel';
 import { Advisor } from './components/Advisor';
+import { WalletSwitcher } from './components/WalletSwitcher';
+import { ComparePanel } from './components/ComparePanel';
 
 export type Tab =
   | 'dashboard'
@@ -30,10 +34,12 @@ export type Tab =
   | 'longterm'
   | 'paper'
   | 'bot'
+  | 'lab'
   | 'recommend'
   | 'social'
   | 'watch'
   | 'alerts'
+  | 'compare'
   | 'settings';
 
 const ORDER: Tab[] = [
@@ -47,10 +53,12 @@ const ORDER: Tab[] = [
   'longterm',
   'paper',
   'bot',
+  'lab',
   'recommend',
   'social',
   'watch',
   'alerts',
+  'compare',
   'settings',
 ];
 
@@ -142,6 +150,15 @@ function Icon({ id }: { id: Tab }) {
         <path d="M9.5 15.5h5" />
       </svg>
     );
+  if (id === 'lab')
+    return (
+      <svg {...common}>
+        <path d="M9 3h6" />
+        <path d="M10 3v6l-4.8 8.4A2.4 2.4 0 0 0 7.3 21h9.4a2.4 2.4 0 0 0 2.1-3.6L14 9V3" />
+        <path d="M7.4 16h9.2" />
+        <path d="M9.4 13h5.2" opacity="0.55" />
+      </svg>
+    );
   if (id === 'watch')
     return (
       <svg {...common}>
@@ -171,6 +188,14 @@ function Icon({ id }: { id: Tab }) {
         <path d="M9 9.8l2 4.8M15 9.8l-2 4.8M9.4 8h5.2" />
       </svg>
     );
+  if (id === 'compare')
+    return (
+      <svg {...common}>
+        <rect x="3" y="4" width="8" height="16" rx="1.6" opacity="0.55" />
+        <rect x="13" y="4" width="8" height="16" rx="1.6" />
+        <path d="M7 9v6M17 9v6" />
+      </svg>
+    );
   // charts (and fallback)
   return (
     <svg {...common}>
@@ -191,10 +216,12 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'longterm', label: 'Long-term' },
   { id: 'paper', label: 'Paper' },
   { id: 'bot', label: 'Bot' },
+  { id: 'lab', label: 'Lab' },
   { id: 'recommend', label: 'Buys' },
   { id: 'social', label: 'Social' },
   { id: 'watch', label: 'Watch' },
   { id: 'alerts', label: 'Alerts' },
+  { id: 'compare', label: 'Compare' },
 ];
 
 const SPRING = [0.32, 0.72, 0, 1] as const;
@@ -247,8 +274,33 @@ export function App() {
   const [tab, setTab] = useState<Tab>('dashboard');
   const [prevIdx, setPrevIdx] = useState(0);
   const [chartCoin, setChartCoin] = useState<string | undefined>(undefined);
+  const [appInfo, setAppInfo] = useState<AppInfoView | null>(null);
+  const [activeWalletId, setActiveWalletId] = useState<string | null>(null);
+  const [migrationBannerDismissed, setMigrationBannerDismissed] = useState(false);
+  const labEnabled = appInfo?.experimental === true;
+  const walletsEnabled = appInfo?.walletsEnabled === true;
+  const visibleTabs = TABS.filter((t) => (t.id === 'lab' ? labEnabled : t.id === 'compare' ? walletsEnabled : true));
   const tabIdx = ORDER.indexOf(tab);
   const direction = tabIdx > prevIdx ? 1 : -1;
+
+  useEffect(() => {
+    void window.kokincrypto.getAppInfo().then(setAppInfo).catch(() => undefined);
+    void window.kokincrypto
+      .getActiveWalletProfile()
+      .then((w) => setActiveWalletId(w?.id ?? null))
+      .catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    if (appInfo && !appInfo.experimental && tab === 'lab') {
+      setPrevIdx(ORDER.indexOf('lab'));
+      setTab('dashboard');
+    }
+    if (appInfo && !appInfo.walletsEnabled && tab === 'compare') {
+      setPrevIdx(ORDER.indexOf('compare'));
+      setTab('dashboard');
+    }
+  }, [appInfo, tab]);
 
   function switchTab(next: Tab) {
     setPrevIdx(tabIdx);
@@ -326,7 +378,7 @@ export function App() {
             WebkitAppRegion: 'no-drag' as never,
           }}
         >
-          {TABS.map((t) => {
+          {visibleTabs.map((t) => {
             const active = tab === t.id;
             return (
               <button
@@ -389,6 +441,14 @@ export function App() {
             WebkitAppRegion: 'no-drag' as never,
           }}
         >
+          {walletsEnabled && (
+            <WalletSwitcher
+              onActiveWalletChange={(id) => {
+                setActiveWalletId(id);
+                setMigrationBannerDismissed(true);
+              }}
+            />
+          )}
           <AutoTradeControl />
           <AlertsBell />
           <button
@@ -434,12 +494,69 @@ export function App() {
         </div>
       </header>
 
+      {appInfo?.experimental && (
+        <div
+          style={{
+            flexShrink: 0,
+            padding: '0.48rem 1.25rem',
+            borderBottom: '1px solid rgba(250, 204, 21, 0.32)',
+            background: 'linear-gradient(90deg, rgba(250,204,21,0.16), rgba(34,197,94,0.08))',
+            color: '#fef3c7',
+            fontSize: '0.72rem',
+            fontWeight: 800,
+            letterSpacing: '0',
+            textAlign: 'center',
+          }}
+        >
+          kokincrypto Lab - EXPERIMENTAL PAPER ONLY - separate research database - live trading disabled
+        </div>
+      )}
+
+      {appInfo?.justMigratedToMainWallet && !migrationBannerDismissed && (
+        <div
+          style={{
+            flexShrink: 0,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '0.7rem',
+            padding: '0.48rem 1.25rem',
+            borderBottom: '1px solid var(--border-bright)',
+            background: 'var(--accent-soft)',
+            color: 'var(--text)',
+            fontSize: '0.74rem',
+            textAlign: 'center',
+          }}
+        >
+          <span>
+            Your existing data is now organized as <strong>Main Wallet</strong> — nothing moved, and you can add more
+            named wallets from the switcher above.
+          </span>
+          <button
+            onClick={() => setMigrationBannerDismissed(true)}
+            style={{
+              background: 'transparent',
+              border: '1px solid var(--border)',
+              borderRadius: '0.4rem',
+              padding: '0.15rem 0.55rem',
+              color: 'var(--text-muted)',
+              cursor: 'pointer',
+              fontFamily: 'inherit',
+              fontSize: '0.68rem',
+              flexShrink: 0,
+            }}
+          >
+            Got it
+          </button>
+        </div>
+      )}
+
       {/* ── Main content ── */}
       <main style={{ flex: 1, overflow: 'hidden', position: 'relative' }}>
         <AnimatePresence mode="wait" custom={direction}>
           <motion.div
             className="app-content"
-            key={tab}
+            key={`${activeWalletId ?? ''}:${tab}`}
             custom={direction}
             variants={tabVariants}
             initial="enter"
@@ -472,10 +589,12 @@ export function App() {
             {tab === 'longterm' && <LongTermPanel />}
             {tab === 'paper' && <PaperWalletPanel />}
             {tab === 'bot' && <BotPanel />}
+            {tab === 'lab' && labEnabled && <SimulationLabPanel />}
             {tab === 'recommend' && <RecommendationsPanel />}
             {tab === 'social' && <SocialPanel />}
             {tab === 'watch' && <WatchlistPanel />}
             {tab === 'alerts' && <AlertsPanel />}
+            {tab === 'compare' && walletsEnabled && <ComparePanel />}
             {tab === 'settings' && <SettingsPanel />}
           </motion.div>
         </AnimatePresence>

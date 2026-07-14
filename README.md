@@ -26,7 +26,7 @@ pnpm install
 pnpm test        # vitest
 pnpm typecheck   # tsc --noEmit
 pnpm lint        # eslint
-pnpm verify      # typecheck + lint + native rebuild + tests + app build
+pnpm verify      # typecheck + lint + Node-native tests + Electron app build
 ```
 
 Copy `.env.example` to `.env` and set the relevant `KOKINCRYPTO_*` overrides
@@ -43,7 +43,7 @@ Build the macOS DMG locally:
 pnpm app:dist
 ```
 
-The artifact lands in `dist/` as `kokincrypto-<version>-arm64.dmg`. The DMG includes
+The artifact lands in `dist/` as `kokincrypto-<version>-mac-arm64.dmg`. The DMG includes
 the app, an Applications shortcut, and `READ FIRST - Getting Started.md` so recipients
 have the safety/install guide in the same download.
 
@@ -55,7 +55,9 @@ pnpm app:dist:win
 ```
 
 The manual GitHub Actions workflow `.github/workflows/release-build.yml` runs the
-macOS and Windows packaging jobs and uploads the family-install artifacts.
+macOS and Windows packaging jobs, attaches the real installer assets to a GitHub
+Release, publishes `SHA256SUMS.txt` + `INSTALL.md`, and fresh-downloads the release
+assets to verify them before the release is considered done.
 
 ## Architecture in one line
 

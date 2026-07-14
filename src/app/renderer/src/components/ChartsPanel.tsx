@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, type CSSProperties } from 'react';
+import { useState, useEffect, useMemo, useCallback, type CSSProperties } from 'react';
 import type { CoinMeta, CandleTimeframe, CandleSeries, Ohlc, DcaResult } from '../../../ipc-types';
 
 const TIMEFRAMES: CandleTimeframe[] = ['1H', '1D', '1W', '1M', '1Y'];
@@ -77,6 +77,7 @@ export function ChartsPanel({ initialCoinId }: { initialCoinId?: string | undefi
   const [timeframe, setTimeframe] = useState<CandleTimeframe>('1D');
   const [series, setSeries] = useState<CandleSeries | null>(null);
   const [loading, setLoading] = useState(true);
+  const [lastUpdated, setLastUpdated] = useState<number | null>(null);
 
   useEffect(() => {
     void window.kokincrypto.getCoins().then(({ catalog: cat, tracked }) => {
@@ -86,23 +87,21 @@ export function ChartsPanel({ initialCoinId }: { initialCoinId?: string | undefi
     });
   }, []);
 
-  useEffect(() => {
-    let alive = true;
+  const loadCandles = useCallback(async () => {
     setLoading(true);
-    const load = () => {
-      void window.kokincrypto.getCoinCandles(coinId, timeframe).then((s) => {
-        if (!alive) return;
-        setSeries(s);
-        setLoading(false);
-      });
-    };
-    load();
-    const t = setInterval(load, 60_000); // refresh the latest candle gently
+    const s = await window.kokincrypto.getCoinCandles(coinId, timeframe);
+    setSeries(s);
+    setLastUpdated(Date.now());
+    setLoading(false);
+  }, [coinId, timeframe]);
+
+  useEffect(() => {
+    void loadCandles();
+    const t = setInterval(() => void loadCandles(), 60_000); // refresh the latest candle gently
     return () => {
-      alive = false;
       clearInterval(t);
     };
-  }, [coinId, timeframe]);
+  }, [loadCandles]);
 
   // Always include the selected coin in the dropdown, even if it came from
   // Markets/trending and isn't in the catalog.
@@ -206,40 +205,50 @@ export function ChartsPanel({ initialCoinId }: { initialCoinId?: string | undefi
             )}
           </div>
 
-          <div
-            style={{
-              display: 'flex',
-              gap: '0.125rem',
-              padding: '0.15rem',
-              borderRadius: '0.6rem',
-              background: 'var(--surface-2)',
-              border: '1px solid var(--border)',
-            }}
-          >
-            {TIMEFRAMES.map((tf) => {
-              const active = timeframe === tf;
-              return (
-                <button
-                  key={tf}
-                  onClick={() => {
-                    setTimeframe(tf);
-                  }}
-                  style={{
-                    background: active ? 'var(--accent-soft)' : 'transparent',
-                    border: active ? '1px solid var(--border-bright)' : '1px solid transparent',
-                    color: active ? 'var(--accent)' : 'var(--text-muted)',
-                    borderRadius: '0.45rem',
-                    padding: '0.3rem 0.7rem',
-                    fontSize: '0.72rem',
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                    fontFamily: 'inherit',
-                  }}
-                >
-                  {tf}
-                </button>
-              );
-            })}
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+            {lastUpdated && (
+              <span style={{ fontSize: '0.66rem', color: 'var(--text-dim)' }}>
+                Updated {new Date(lastUpdated).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
+              </span>
+            )}
+            <button className="btn-ghost" disabled={loading} onClick={() => void loadCandles()}>
+              {loading ? 'Refreshing…' : 'Refresh'}
+            </button>
+            <div
+              style={{
+                display: 'flex',
+                gap: '0.125rem',
+                padding: '0.15rem',
+                borderRadius: '0.6rem',
+                background: 'var(--surface-2)',
+                border: '1px solid var(--border)',
+              }}
+            >
+              {TIMEFRAMES.map((tf) => {
+                const active = timeframe === tf;
+                return (
+                  <button
+                    key={tf}
+                    onClick={() => {
+                      setTimeframe(tf);
+                    }}
+                    style={{
+                      background: active ? 'var(--accent-soft)' : 'transparent',
+                      border: active ? '1px solid var(--border-bright)' : '1px solid transparent',
+                      color: active ? 'var(--accent)' : 'var(--text-muted)',
+                      borderRadius: '0.45rem',
+                      padding: '0.3rem 0.7rem',
+                      fontSize: '0.72rem',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      fontFamily: 'inherit',
+                    }}
+                  >
+                    {tf}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
 
@@ -265,8 +274,8 @@ export function ChartsPanel({ initialCoinId }: { initialCoinId?: string | undefi
                 textAlign: 'center',
               }}
             >
-              No chart data for {coin?.symbol ?? 'this coin'} right now — the free price source is
-              rate-limited; it&apos;ll fill in shortly.
+              No chart data for {coin?.symbol ?? 'this coin'} right now. The free price source may be
+              rate-limited; it retries every minute, or use Refresh.
             </span>
           ) : (
             <Candles candles={candles} />

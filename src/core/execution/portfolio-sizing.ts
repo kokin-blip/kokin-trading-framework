@@ -8,6 +8,7 @@
 import type { AutoTradeGuardrails } from './autotrade';
 import { DEFAULT_AUTO_TRADE_GUARDRAILS } from './autotrade';
 import { DEFAULT_BUY_CANDIDATE_CONFIG, type BuyCandidateConfig } from './buy-candidates';
+import type { RiskControlState } from './risk-controls';
 
 export type PortfolioSizeTier = 'micro' | 'small' | 'medium' | 'large';
 
@@ -29,6 +30,7 @@ export interface PortfolioSizingInput {
   portfolioValueUsd: number;
   /** Negative percent drawdown/loss, e.g. -6.5. */
   drawdownPct?: number | null;
+  riskState?: RiskControlState | null;
 }
 
 function clamp(n: number, lo: number, hi: number): number {
@@ -110,8 +112,8 @@ export function resolvePortfolioSizingPolicy(input: PortfolioSizingInput): Portf
     : 0;
   const policy = basePolicy(accountSizeUsd, tierFor(accountSizeUsd));
 
-  let riskScale = 1;
-  let blockReason: string | null = null;
+  let riskScale = input.riskState?.exposureScale ?? 1;
+  let blockReason: string | null = input.riskState?.blockReason ?? null;
   if (drawdownPct <= -8) {
     riskScale = 0;
     blockReason = 'daily loss limit reached';
@@ -125,9 +127,10 @@ export function resolvePortfolioSizingPolicy(input: PortfolioSizingInput): Portf
     ...policy,
     riskScale,
     blockReason,
-    maxTurnoverPct: policy.maxTurnoverPct * riskScale,
-    maxTradesPerRun: riskScale === 0 ? 0 : Math.max(1, Math.floor(policy.maxTradesPerRun * riskScale)),
+    maxTurnoverPct: Math.min(policy.maxTurnoverPct, ((input.riskState?.maxTurnoverPct ?? 100) / 100)) * riskScale,
+    maxTradesPerRun: riskScale === 0 ? 0 : Math.max(1, Math.min(policy.maxTradesPerRun, Math.floor(input.riskState?.maxTradeCount ?? policy.maxTradesPerRun), Math.floor(policy.maxTradesPerRun * riskScale))),
     candidateSleevePct: policy.candidateSleevePct * riskScale,
+    maxPositionPct: Math.min(policy.maxPositionPct, ((input.riskState?.profile.maxPositionPct ?? policy.maxPositionPct * 100) / 100)),
   };
 }
 

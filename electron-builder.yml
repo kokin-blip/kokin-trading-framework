@@ -15,6 +15,7 @@ asarUnpack:
   - node_modules/keytar/**
 
 mac:
+  artifactName: ${productName}-${version}-mac-${arch}.${ext}
   target:
     - target: dmg
       arch: arm64
@@ -27,18 +28,19 @@ mac:
   hardenedRuntime: false
 
 win:
+  artifactName: ${productName}-${version}-win-${arch}-portable.${ext}
   target:
     - target: nsis
       arch: x64
     - target: zip
       arch: x64
   icon: build/icon.ico
-  artifactName: ${productName}-${version}-win-${arch}.${ext}
   extraFiles:
     - from: GETTING_STARTED_WINDOWS.md
       to: READ FIRST - Getting Started (Windows).md
 
 nsis:
+  artifactName: ${productName}-${version}-win-${arch}-setup.${ext}
   oneClick: false
   perMachine: false
   allowToChangeInstallationDirectory: true

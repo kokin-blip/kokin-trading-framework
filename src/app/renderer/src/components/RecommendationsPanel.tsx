@@ -176,7 +176,7 @@ export function RecommendationsPanel() {
 
       {view && !view.paperFunded && (
         <div className="glass-card" style={{ padding: '0.6rem 0.9rem', fontSize: '0.74rem', color: 'var(--text-dim)' }}>
-          Your paper wallet is empty — the first apply will seed it from a read-only snapshot of your holdings so there’s something to rotate from. Or stock it yourself on the Paper tab.
+          Your paper wallet is empty — fund it on the Paper tab before applying recommendations.
         </div>
       )}
 

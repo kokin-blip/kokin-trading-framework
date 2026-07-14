@@ -10,10 +10,21 @@ import {
   type OpenDialogOptions,
   type SaveDialogOptions,
 } from 'electron';
-import { join } from 'path';
-import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'path';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { loadConfigAsync, defaultConfig, type Config } from '../../core/config';
+import {
+  buildDefaultManifest,
+  createWalletRecord,
+  markWalletOpened,
+  reorderManifest,
+  removeWalletRecord,
+  updateWalletRecord,
+  type WalletManifest,
+  type WalletProfileRecord,
+} from '../../core/wallets';
+import { loadWalletManifest, saveWalletManifestAtomic } from '../../core/wallets/store';
 import {
   openDatabase,
   getSetting,
@@ -38,7 +49,7 @@ import {
   listEvidenceSnapshots,
   type Db,
 } from '../../core/storage';
-import { createKeytarStore, readSecret, type SecretStore } from '../../core/secrets';
+import { createKeytarStore, readSecret, type SecretKey, type SecretStore } from '../../core/secrets';
 import { askGemini, synthesizeSpeech, DEFAULT_AI_VOICE, DEFAULT_GEMINI_MODEL, type AdvisorTurn } from '../../core/advisor';
 import { combineSocialConsensus, type SocialSignal, type SocialJudgment } from '../../core/social';
 import { askGeminiSocialJudge } from '../../core/social/judge';
@@ -69,6 +80,35 @@ import {
   evidenceFromBacktest,
   evidenceGateChecklist,
   DEFAULT_TRADE_COST_CONFIG,
+  DEFAULT_VENUE_COST_PROFILE,
+  DEFAULT_RISK_CONTROL_PROFILE,
+  resolveVenueCostProfile,
+  tradeCostConfigFromVenue,
+  buildNetProfitabilityReports,
+  bestActiveReadiness,
+  applyProfitabilityGate,
+  marketQualityFromCosts,
+  resolveRiskControlState,
+  runSimulationLab,
+  DEFAULT_LEARNING_STATE,
+  DEFAULT_WORKER_STATE,
+  appendLearningDecisions,
+  applyAdaptivePaperController,
+  buildKokibotCrewReport,
+  decisionSnapshotsFromPaperResult,
+  markControllerAutoApplyProposals,
+  markSafeWorkerProposalsApplied,
+  runKokibotWorkerChecks as runCoreKokibotWorkerChecks,
+  sanitizeWorkerState,
+  sanitizeLearningState,
+  scoreLearningOutcome,
+  updateLearningLessons,
+  DEFAULT_RESEARCH_INBOX_STATE,
+  appendResearchHypothesis,
+  attachResearchResult,
+  createResearchHypothesis,
+  runVolFilterValidation,
+  sanitizeResearchInboxState,
   runMetaLabelStudy,
   valuePositions,
   backtestPaperWallet,
@@ -84,6 +124,16 @@ import {
   type BuyCandidateScore,
   type PortfolioSizingPolicy,
   type StrategyPick,
+  type ConcreteAutoStrategy,
+  type NetProfitabilityReport,
+  type RiskControlState,
+  type MarketQualitySnapshot,
+  type BuildChannel,
+  type LearningOutcome,
+  type LearningState,
+  type KokibotWorkerState,
+  type KokibotWorkerTelemetry,
+  type ResearchInboxState,
 } from '../../core/execution';
 import {
   holdingsFromLots,
@@ -99,6 +149,7 @@ import {
   planContribution,
   dayKey,
   compareSaleTax,
+  previewSaleTax,
   isStablecoin,
   parsePortfolioCsv,
 } from '../../core/portfolio';
@@ -106,6 +157,7 @@ import type {
   AssetRef,
   TaxLot,
   Holding,
+  ExecutionIntent,
   PriceSource,
   AllocationPolicy,
   Disposal,
@@ -198,6 +250,7 @@ import {
   type StrategyComparison,
   type StrategyConfigPatch,
   type StrategyBacktestView,
+  type SimulationLabView,
   type MetaLabelStudyView,
   type RealityCheckView,
   type SignificanceVerdict,
@@ -218,6 +271,9 @@ import {
   type PaperEquityPoint,
   type PaperTradeJournalEntry,
   type PaperPositionInput,
+  type PaperAutoAllocateInput,
+  type PaperAutoAllocateResult,
+  type PaperAutoAllocateSource,
   type PaperBudgetSeedInput,
   type PaperBudgetSeedResult,
   type PaperBudgetSeedSource,
@@ -237,8 +293,17 @@ import {
   type SynthSpeechInput,
   type UserSettings,
   type AppInfoView,
+  type KokibotCrewReport,
+  type ResearchHypothesisInput,
+  type ResearchInboxView,
   type DataOperationResult,
   type CsvImportResult,
+  type WalletProfileView,
+  type WalletProfileCreateInput,
+  type WalletProfileUpdateInput,
+  type WalletProfileDuplicateInput,
+  type WalletProfileDeletePreview,
+  type WalletCompareSummary,
 } from '../ipc-types';
 import { createFullHttpClient, createRateLimiterRegistry } from '../../core/http';
 import type { HttpClient, RateLimiterRegistry } from '../../core/http';
@@ -254,6 +319,12 @@ import {
 } from '../../core/alerts';
 import type { AlertsView, PriceTargetInput } from '../ipc-types';
 
+interface PaperAutoTradeRun {
+  result: PaperResult;
+  strategy: ResolvedAutoStrategy;
+  guardrails: ReturnType<typeof guardrailsForPortfolioSizing>;
+}
+
 // ---------------------------------------------------------------------------
 // App state (initialized in app.whenReady)
 // ---------------------------------------------------------------------------
@@ -261,8 +332,19 @@ import type { AlertsView, PriceTargetInput } from '../ipc-types';
 let mainWindow: BrowserWindow | null = null;
 let db: Db | null = null;
 let activeDbPath: string | null = null;
+const BUILD_CHANNEL: BuildChannel = process.env['KOKINCRYPTO_BUILD_CHANNEL'] === 'lab' ? 'lab' : 'stable';
+if (BUILD_CHANNEL === 'lab') app.setName('kokincrypto Lab');
 /** OS keychain (keytar) — holds the optional read-only Coinbase API key. */
 let secretStore: SecretStore | null = null;
+/** Active wallet profile id, or null when running with an explicit KOKINCRYPTO_DB_PATH
+ * override (dev/test) — in that mode the wallet-profile system is bypassed entirely and
+ * behavior is identical to the pre-multi-wallet app. */
+let activeWalletId: string | null = null;
+/** Bumped on every wallet switch; handlers that await then write re-check this to avoid
+ * writing a stale read into the newly-active wallet's db. */
+let walletEpoch = 0;
+/** True only for the launch that first registered pre-existing data as "Main Wallet". */
+let justMigratedToMainWallet = false;
 
 let rateRegistry: RateLimiterRegistry | null = null;
 /** HTTP client for the (free, keyless) CoinGecko market data. */
@@ -394,6 +476,7 @@ function defaultUserSettings(config: Config): UserSettings {
     cashYieldAprPct: 0,
     taxShortTermPct: 24,
     taxLongTermPct: 15,
+    venueCostProfile: DEFAULT_VENUE_COST_PROFILE,
   };
 }
 
@@ -403,7 +486,12 @@ function loadUserSettings(config: Config): UserSettings {
   const raw = getSetting(USER_SETTINGS_KEY, db);
   if (!raw) return defaults;
   try {
-    return { ...defaults, ...(JSON.parse(raw) as Partial<UserSettings>) };
+    const parsed = JSON.parse(raw) as Partial<UserSettings>;
+    return {
+      ...defaults,
+      ...parsed,
+      venueCostProfile: resolveVenueCostProfile(parsed.venueCostProfile ?? defaults.venueCostProfile),
+    };
   } catch {
     return defaults;
   }
@@ -431,6 +519,7 @@ function sanitizeSettingsPatch(patch: Partial<UserSettings>): Partial<UserSettin
     out.taxShortTermPct = Math.max(0, Math.min(60, patch.taxShortTermPct));
   if (typeof patch.taxLongTermPct === 'number' && Number.isFinite(patch.taxLongTermPct))
     out.taxLongTermPct = Math.max(0, Math.min(60, patch.taxLongTermPct));
+  if (patch.venueCostProfile) out.venueCostProfile = resolveVenueCostProfile(patch.venueCostProfile);
   return out;
 }
 
@@ -454,15 +543,23 @@ function reloadRuntimeStateFromDb(): void {
 }
 
 function getAppInfo(): AppInfoView {
+  const version = app.getVersion();
   return {
-    version: app.getVersion(),
+    version,
     productName: app.getName(),
+    buildChannel: BUILD_CHANNEL,
+    experimental: BUILD_CHANNEL === 'lab',
     databasePath: activeDbPath ?? '',
     userDataPath: app.getPath('userData'),
     packaged: app.isPackaged,
     platform: process.platform,
+    arch: process.arch,
     launchAtLogin: app.getLoginItemSettings().openAtLogin,
+    latestReleaseUrl: 'https://github.com/kokin-blip/kokin-trading-framework/releases/latest',
+    installHelpUrl: `https://github.com/kokin-blip/kokin-trading-framework/releases/download/v${version}/INSTALL.md`,
     liveTradingEnabled: false,
+    walletsEnabled: activeWalletId !== null,
+    justMigratedToMainWallet,
   };
 }
 
@@ -535,6 +632,43 @@ async function revealDataFolder(): Promise<DataOperationResult> {
   }
   const error = await shell.openPath(target);
   return error ? { ok: false, path: target, error } : { ok: true, path: target };
+}
+
+function allowedSupportUrl(raw: string): string | null {
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== 'https:') return null;
+    if (url.hostname !== 'github.com') return null;
+    if (!url.pathname.startsWith('/kokin-blip/kokin-trading-framework/releases')) return null;
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
+async function openExternalUrl(raw: string): Promise<DataOperationResult> {
+  const url = allowedSupportUrl(raw);
+  if (!url) return { ok: false, error: 'That support link is not allowlisted.' };
+  await shell.openExternal(url);
+  return { ok: true, path: url };
+}
+
+function openHttpUrl(raw: string): void {
+  try {
+    const url = new URL(raw);
+    if (url.protocol === 'https:' || url.protocol === 'http:') void shell.openExternal(url.toString());
+  } catch {
+    /* ignore malformed renderer links */
+  }
+}
+
+function testNotification(): DataOperationResult {
+  if (!Notification.isSupported()) return { ok: false, error: 'Native notifications are not supported on this system.' };
+  new Notification({
+    title: 'kokincrypto test notification',
+    body: 'Notifications are working. LIVE trading is still disabled.',
+  }).show();
+  return { ok: true };
 }
 
 async function resolveImportAsset(symbol: string): Promise<AssetRef | null> {
@@ -1284,6 +1418,8 @@ async function exportTaxCsv(year?: number): Promise<ExportResult> {
 const AUTO_TRADE_MODE_KEY = 'auto_trade_mode';
 const KILL_SWITCH_KEY = 'kill_switch';
 const AUTO_STRATEGY_KEY = 'auto_strategy';
+const REAL_READINESS_GATE_STARTED_AT_KEY = 'real_readiness_gate_started_at';
+const DAY_MS = 86_400_000;
 
 /** Read the persisted mode; `live` is never restored (reserved/disabled). */
 function readAutoTradeMode(): AutoTradeMode {
@@ -1303,6 +1439,25 @@ function readAutoStrategy(): AutoStrategy {
   return 'auto';
 }
 
+function readRealReadinessGateStartedAt(now = Date.now()): number {
+  if (!db) return now;
+  const raw = getSetting(REAL_READINESS_GATE_STARTED_AT_KEY, db);
+  const parsed = raw ? Number(raw) : NaN;
+  if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  setSetting(REAL_READINESS_GATE_STARTED_AT_KEY, String(now), db);
+  return now;
+}
+
+function forwardPaperDaysSinceGate(now = Date.now()): number {
+  const gateStartedAt = readRealReadinessGateStartedAt(now);
+  const activity = readPaperActivity();
+  const firstForward = activity.equity
+    .filter((p) => p.at >= gateStartedAt && p.totalUsd > 0)
+    .sort((a, b) => a.at - b.at)[0];
+  if (!firstForward) return 0;
+  return Math.max(0, Math.floor((now - firstForward.at) / DAY_MS));
+}
+
 /**
  * The cached `auto` pick (core `pickAutoStrategy` over the user's own scoreboard).
  * Sync readers (state, display) use the cache; async strategy consumers await
@@ -1318,7 +1473,7 @@ async function refreshStrategyPick(): Promise<StrategyPick> {
   }
   if (!strategyPickInFlight) {
     strategyPickInFlight = getStrategyBacktest(DEFAULT_SCOREBOARD_CADENCE_DAYS)
-      .then((bt) => pickAutoStrategy(bt))
+      .then((bt) => pickAutoStrategy(bt, { readiness: bt.realism.reports }))
       .catch(() => pickAutoStrategy(null))
       .then((pick) => {
         strategyPickCache = { pick, at: Date.now() };
@@ -1599,6 +1754,7 @@ function portfolioValueUsdFromHoldings(holdings: Holding[]): number {
 
 function paperSizingPolicy(holdings: Holding[]): PortfolioSizingPolicy {
   const valueUsd = portfolioValueUsdFromHoldings(holdings);
+  const riskState = paperRiskControlState();
   const monitor = readPaperMonitor();
   const activity = readPaperActivity();
   const baselineReturnPct =
@@ -1609,7 +1765,81 @@ function paperSizingPolicy(holdings: Holding[]): PortfolioSizingPolicy {
   return resolvePortfolioSizingPolicy({
     portfolioValueUsd: valueUsd,
     drawdownPct: Math.min(0, baselineReturnPct, maxDrawdownPct),
+    riskState,
   });
+}
+
+function paperRiskControlState(): RiskControlState {
+  const activity = readPaperActivity();
+  const equityValues = activity.equity.map((p) => p.totalUsd).filter((n) => Number.isFinite(n) && n > 0);
+  const volValues = (longTermCache?.signals ?? [])
+    .map((s) => s.volatilityPct)
+    .filter((n): n is number => typeof n === 'number' && Number.isFinite(n));
+  const latestVolatilityPct = volValues.length > 0 ? volValues.reduce((sum, n) => sum + n, 0) / volValues.length : null;
+  const marketDataAgeMs = longTermCache ? Date.now() - longTermCache.at : null;
+  return resolveRiskControlState({
+    equityValues,
+    latestVolatilityPct,
+    forecastVolatilityPct: DEFAULT_RISK_CONTROL_PROFILE.targetVolatilityPct,
+    marketDataAgeMs,
+  });
+}
+
+function paperMarketQuality(profile = resolveVenueCostProfile(currentSettings().venueCostProfile)): MarketQualitySnapshot {
+  return marketQualityFromCosts({
+    asOf: Date.now(),
+    feedAgeMs: longTermCache ? Date.now() - longTermCache.at : 0,
+    spreadBps: profile.spreadBps,
+    slippageBps: profile.slippageBps,
+    impactBps: 0,
+    profile: DEFAULT_RISK_CONTROL_PROFILE,
+  });
+}
+
+function expectedEdgePctForPaperTrade(
+  strategy: ResolvedAutoStrategy,
+  bt: StrategyBacktestView | null,
+): number {
+  if (!bt) return 0;
+  const report = bt.realism.reports[strategy as ConcreteAutoStrategy];
+  if (!report || report.status === 'not_ready') return 0;
+  return Math.max(0, report.netEdgeAfterCostsPct * (bt.rebalanceEveryDays / Math.max(1, bt.days)));
+}
+
+function sellTaxDragUsd(intent: ExecutionIntent, holdings: Holding[], now = Date.now()): number {
+  if (intent.side !== 'sell' || !db) return 0;
+  const holding = holdings.find((h) => h.asset.id === intent.asset.id);
+  const priceUsd = holding?.priceUsd;
+  if (!priceUsd || priceUsd <= 0) return 0;
+  const quantity = intent.amountUsd / priceUsd;
+  if (quantity <= 0) return 0;
+  const settings = currentSettings();
+  const preview = previewSaleTax(
+    listTaxLots(db),
+    intent.asset.id,
+    quantity,
+    intent.amountUsd,
+    settings.costBasisMethod,
+    { shortTermPct: settings.taxShortTermPct, longTermPct: settings.taxLongTermPct },
+    now,
+  );
+  return preview.shortfall > 0 ? 0 : preview.estTaxUsd;
+}
+
+async function latestReadinessForStrategy(strategy: ResolvedAutoStrategy): Promise<StrategyBacktestView | null> {
+  try {
+    const bt = await getStrategyBacktest(DEFAULT_SCOREBOARD_CADENCE_DAYS);
+    return bt.realism.reports[strategy as ConcreteAutoStrategy] ? bt : null;
+  } catch {
+    return null;
+  }
+}
+
+function withBlockedTrades(
+  report: NetProfitabilityReport | null,
+  blockedTrades: number,
+): NetProfitabilityReport | null {
+  return report ? { ...report, blockedTrades } : null;
 }
 
 /** One paper auto-rebalance simulation against current holdings; null when inert. */
@@ -1629,9 +1859,24 @@ async function runAutoTrade(): Promise<PaperResult | null> {
     annotateCandidateBuyIntent(intent, candidatesById.get(intent.asset.id)),
   );
   const guarded = applyAutoTradeGuardrails(intents, planningHoldings, guardrailsForPortfolioSizing(sizing));
-  return simulateRebalance(planningHoldings, guarded.intents, now, () => randomUUID(), {
-    skippedTrades: guarded.skippedTrades,
-    warnings: guarded.warnings,
+  const bt = await latestReadinessForStrategy(strategy);
+  const profile = resolveVenueCostProfile(currentSettings().venueCostProfile);
+  const riskState = paperRiskControlState();
+  const marketQuality = paperMarketQuality(profile);
+  const profitability = applyProfitabilityGate(
+    guarded.intents,
+    profile,
+    expectedEdgePctForPaperTrade(strategy, bt),
+    (intent) => sellTaxDragUsd(intent, planningHoldings, now),
+    { riskState, marketQuality },
+  );
+  const profitWarnings =
+    profitability.skippedTrades.length > 0
+      ? [`${profitability.skippedTrades.length} move${profitability.skippedTrades.length === 1 ? '' : 's'} blocked by profitability/tax gate.`]
+      : [];
+  return simulateRebalance(planningHoldings, profitability.intents, now, () => randomUUID(), {
+    skippedTrades: [...guarded.skippedTrades, ...profitability.skippedTrades],
+    warnings: [...guarded.warnings, ...profitWarnings],
   });
 }
 
@@ -1824,12 +2069,14 @@ async function getStrategyBacktest(rebalanceEveryDays = DEFAULT_SCOREBOARD_CADEN
   const cadence = Math.max(1, Math.min(60, Math.floor(Number(rebalanceEveryDays) || DEFAULT_SCOREBOARD_CADENCE_DAYS)));
   const now = Date.now();
   const mix = await resolveMixCloses();
+  const settings = currentSettings();
+  const costProfile = resolveVenueCostProfile(settings.venueCostProfile);
   const result = backtestStrategies(mix.closesById, mix.baseMix, {
     warmup: DEFAULT_LONG_TERM_PARAMS.trendPeriod,
     rebalanceEveryDays: cadence,
-    commissionPct: 0.1,
+    tradeCosts: tradeCostConfigFromVenue(costProfile),
     tilt: readStrategyConfig(),
-    cashAprPct: currentSettings().cashYieldAprPct,
+    cashAprPct: settings.cashYieldAprPct,
     evalSignal: backtestEvalSignal,
   });
   lastBacktestMeta = { verdict: result.significance.verdict, days: result.days };
@@ -1839,7 +2086,107 @@ async function getStrategyBacktest(rebalanceEveryDays = DEFAULT_SCOREBOARD_CADEN
     upsertEvidenceSnapshot(evidenceFromBacktest(result, dayKey(now)), db);
   }
   const basedOn: StrategyBacktestView['basedOn'] = mix.basedOn === 'coin' ? 'majors' : mix.basedOn;
-  return { ...result, basedOn, baseMix: mix.baseMix, cashAprPct: currentSettings().cashYieldAprPct, asOf: now };
+  const forwardPaperDays = forwardPaperDaysSinceGate(now);
+  const reports = buildNetProfitabilityReports(result, forwardPaperDays);
+  return {
+    ...result,
+    basedOn,
+    baseMix: mix.baseMix,
+    cashAprPct: settings.cashYieldAprPct,
+    realism: {
+      costProfile,
+      forwardPaperDays,
+      reports,
+      bestActive: bestActiveReadiness(reports),
+    },
+    asOf: now,
+  };
+}
+
+async function getSimulationLab(): Promise<SimulationLabView> {
+  const now = Date.now();
+  if (BUILD_CHANNEL !== 'lab') {
+    const costProfile = resolveVenueCostProfile(currentSettings().venueCostProfile);
+    return {
+      labAvailable: false,
+      status: 'fails',
+      summary: 'Simulation Lab is available only in kokincrypto Lab.',
+      candidate: null,
+      candidateReadiness: null,
+      days: 0,
+      assets: [],
+      rebalanceEveryDays: DEFAULT_SCOREBOARD_CADENCE_DAYS,
+      costProfile,
+      metrics: {} as SimulationLabView['metrics'],
+      frothCut: {
+        metric: {
+          strategy: 'frothcut',
+          netReturnPct: 0,
+          excessVsHoldPct: 0,
+          excessVsPassivePct: 0,
+          maxDrawdownPct: 0,
+          sortino: null,
+          turnoverUsd: 0,
+          costUsd: 0,
+          annualCostDragPct: 0,
+        },
+        trimmedUsd: 0,
+        cashReserveUsd: 0,
+        redeployedUsd: 0,
+        cutCount: 0,
+        redeployCount: 0,
+        missedUpsidePct: 0,
+        drawdownReductionPct: 0,
+        costShocks: [],
+        note: 'Unavailable in stable build.',
+      },
+      naturalMarketAudit: {
+        status: 'insufficient_data',
+        volatilityDeciles: [],
+        regime: { bullDays: 0, bearDays: 0, highVolChopDays: 0, crashDays: 0, correlationSpikeWindows: 0 },
+        risk: { maxDrawdownPct: 0, expectedShortfallPct: 0, drawdownState: 'normal' },
+        execution: { turnoverUsd: 0, costUsd: 0, annualCostDragPct: 0, implementationShortfallUsd: 0 },
+        notes: ['Unavailable in stable build.'],
+      },
+      volatilityForecast: {
+        status: 'insufficient_data',
+        realizedVolatilityPct: 0,
+        forecastVolatilityPct: 0,
+        realizedToForecastRatio: 0,
+        rmsePct: 0,
+        rmspe: 0,
+        missedVolShockCount: 0,
+        note: 'Unavailable in stable build.',
+      },
+      stressScenarios: [],
+      costShocks: [],
+      accountSizes: [],
+      scenarios: [],
+      lookahead: { status: 'skipped', checkedDays: 0, maxDiffPct: 0, note: 'Unavailable in stable build.' },
+      warnings: ['Simulation Lab is hidden in stable builds.'],
+      basedOn: 'majors',
+      baseMix: [],
+      asOf: now,
+    };
+  }
+  const mix = await resolveMixCloses();
+  const settings = currentSettings();
+  const costProfile = resolveVenueCostProfile(settings.venueCostProfile);
+  const lab = runSimulationLab(mix.closesById, mix.baseMix, {
+    warmup: DEFAULT_LONG_TERM_PARAMS.trendPeriod,
+    rebalanceEveryDays: DEFAULT_SCOREBOARD_CADENCE_DAYS,
+    costProfile,
+    cashAprPct: settings.cashYieldAprPct,
+    tilt: readStrategyConfig(),
+    evalSignal: backtestEvalSignal,
+  });
+  return {
+    ...lab,
+    labAvailable: true,
+    basedOn: mix.basedOn === 'coin' ? 'majors' : mix.basedOn,
+    baseMix: mix.baseMix,
+    asOf: now,
+  };
 }
 
 /**
@@ -1951,10 +2298,8 @@ function readManagedBudget(): ManagedBudget | null {
 }
 
 /**
- * Record (or revoke, with null) the explicitly-granted bot budget. PAPER ONLY
- * today: granting seeds/resizes the pretend wallet; the stored grant (amount +
- * funding source) is the consent record a future live sleeve would honor after
- * the evidence gate — nothing here charges or moves real money.
+ * Record (or revoke, with null) the explicitly-granted bot budget. This is a
+ * consent record for a future live sleeve; it does not fund or resize Paper.
  */
 async function setManagedBudget(
   budget: { amountUsd: number; fundingSource: BudgetFundingSource } | null,
@@ -1970,10 +2315,6 @@ async function setManagedBudget(
   if (amountUsd <= 0) return getBotView();
   const record: ManagedBudget = { amountUsd, fundingSource, grantedAt: Date.now() };
   setSetting(MANAGED_BUDGET_KEY, JSON.stringify(record), db);
-  // Seed/resize the paper wallet to the granted amount (holdings first, else tracked).
-  const holdings = await pricedHoldings();
-  const source = holdings.length > 0 ? 'portfolio' : 'tracked';
-  await seedPaperWalletEvenBudget({ budgetUsd: amountUsd, source }).catch(() => null);
   return getBotView();
 }
 
@@ -1990,6 +2331,7 @@ async function getBotView(): Promise<BotView> {
   let exposure: BotView['exposure'] = null;
   let targets: BotView['targets'] = [];
   let plan: BotView['plan'] = null;
+  let realReadiness: BotView['realReadiness'] = null;
   let dryPowderUsd = 0;
   const managedBudget = readManagedBudget();
 
@@ -2019,8 +2361,8 @@ async function getBotView(): Promise<BotView> {
       holdings = await paperHoldingsFromStoredPositions(stored);
       planSource = 'paper';
     } else {
-      holdings = await pricedHoldings();
-      planSource = holdings.length > 0 ? 'real' : null;
+      holdings = [];
+      planSource = null;
     }
     dryPowderUsd = holdings
       .filter((h) => isStablecoin(h.asset))
@@ -2041,6 +2383,7 @@ async function getBotView(): Promise<BotView> {
           recommendedBudgetUsd,
           targets: [],
           plan: null,
+          realReadiness,
           lastRunAt: lastApplied?.at ?? null,
           nextRunAt: armed && monitor.enabled ? (lastApplied ? lastApplied.at + TACTICAL_CADENCE_MS : now) : null,
           cooldownMs: TACTICAL_CADENCE_MS,
@@ -2058,23 +2401,58 @@ async function getBotView(): Promise<BotView> {
         .map((t) => ({ symbol: t.assetId, weightPct: t.weight * 100 }));
       // Preview with the SAME size-aware guardrails the bot actually runs, so the
       // Bot-tab dry-run matches runPaperAutoTrade rather than the looser defaults.
-      const botGuardrails = guardrailsForPortfolioSizing(
-        resolvePortfolioSizingPolicy({ portfolioValueUsd: portfolioValueUsdFromHoldings(holdings) }),
-      );
+      const riskState = paperRiskControlState();
+      const botSizing = resolvePortfolioSizingPolicy({
+        portfolioValueUsd: portfolioValueUsdFromHoldings(holdings),
+        riskState,
+      });
+      const botGuardrails = guardrailsForPortfolioSizing(botSizing);
       const guarded = applyAutoTradeGuardrails(planAutoRebalance(holdings, policy, now), holdings, botGuardrails);
-      const turnoverUsd = guarded.intents.reduce((sum, i) => sum + Math.abs(i.amountUsd), 0);
+      const bt = await latestReadinessForStrategy(running);
+      const profile = resolveVenueCostProfile(currentSettings().venueCostProfile);
+      const marketQuality = paperMarketQuality(profile);
+      const expectedEdgePct = expectedEdgePctForPaperTrade(running, bt);
+      const profitability = applyProfitabilityGate(
+        guarded.intents,
+        profile,
+        expectedEdgePct,
+        (intent) => sellTaxDragUsd(intent, holdings, now),
+        { riskState, marketQuality },
+      );
+      const blockedByProfitability = profitability.skippedTrades.length;
+      const readinessReport =
+        state.strategy === 'auto'
+          ? (bt?.realism.bestActive ?? null)
+          : (bt?.realism.reports[running as ConcreteAutoStrategy] ?? null);
+      realReadiness = withBlockedTrades(
+        readinessReport,
+        blockedByProfitability,
+      );
+      const turnoverUsd = profitability.intents.reduce((sum, i) => sum + Math.abs(i.amountUsd), 0);
+      const profitWarnings =
+        blockedByProfitability > 0
+          ? [`${blockedByProfitability} move${blockedByProfitability === 1 ? '' : 's'} blocked by profitability/tax gate.`]
+          : [];
       plan = {
-        legs: guarded.intents.map((i) => ({
+        legs: profitability.intents.map((i) => ({
           symbol: i.asset.symbol.toUpperCase(),
           side: i.side,
           amountUsd: i.amountUsd,
           reason: i.reason ?? null,
         })),
-        skipped: guarded.skippedTrades.map((t) => ({ symbol: t.symbol, side: t.side, reason: t.reason })),
-        warnings: guarded.warnings,
+        skipped: [...guarded.skippedTrades, ...profitability.skippedTrades].map((t) => ({
+          symbol: t.symbol,
+          side: t.side,
+          reason: t.reason,
+        })),
+        warnings: [...guarded.warnings, ...profitWarnings],
         turnoverUsd,
-        estCostUsd: estimateTurnoverCostUsd(turnoverUsd, DEFAULT_TRADE_COST_CONFIG),
-        wouldTrade: guarded.intents.length > 0,
+        estCostUsd: estimateTurnoverCostUsd(turnoverUsd, tradeCostConfigFromVenue(profile)),
+        blockedByProfitability,
+        profitabilityChecks: profitability.checks,
+        riskState,
+        marketQuality,
+        wouldTrade: profitability.intents.length > 0,
       };
     }
   }
@@ -2093,6 +2471,7 @@ async function getBotView(): Promise<BotView> {
     recommendedBudgetUsd,
     targets,
     plan,
+    realReadiness,
     lastRunAt: lastApplied?.at ?? null,
     nextRunAt,
     cooldownMs: TACTICAL_CADENCE_MS,
@@ -2364,6 +2743,9 @@ const PAPER_WALLET_KEY = 'paper_wallet';
 const PAPER_MONITOR_KEY = 'paper_monitor';
 const PAPER_ACTIVITY_KEY = 'paper_activity';
 const PAPER_AUTO_LAST_APPLIED_KEY = 'paper_auto_last_applied';
+const KOKIBOT_LEARNING_KEY = 'kokibot_learning_state';
+const KOKIBOT_WORKER_STATE_KEY = 'kokibot_worker_state';
+const RESEARCH_INBOX_KEY = 'lab_research_inbox_state';
 const PAPER_ACTIVITY_CAP = 100;
 const PAPER_EQUITY_CAP = 500;
 // The paper bot TRADES only at the tested cadence — every backtest, sweep,
@@ -2381,7 +2763,7 @@ interface StoredPaperMonitor {
   enabled: boolean;
   baselineUsd: number | null;
   baselineAt: number | null;
-  source: 'manual' | 'portfolio' | 'budget';
+  source: 'manual' | 'budget' | 'allocator';
   baselinePositions: StoredPaperPosition[];
 }
 
@@ -2437,10 +2819,19 @@ function normalizePaperTradeJournalEntry(raw: unknown): PaperTradeJournalEntry |
     ? t.reasonCode
     : action === 'BUY' ? 'BUY_ENTRY_SIGNAL_CONFIRMED' : 'SELL_REBALANCE_SIGNAL_CONFIRMED';
   const reason = typeof t.reason === 'string' ? t.reason : null;
+  const strategy: AutoStrategy =
+    t.strategy === 'auto' ||
+    t.strategy === 'signal' ||
+    t.strategy === 'momentum' ||
+    t.strategy === 'voltarget' ||
+    t.strategy === 'trendvol' ||
+    t.strategy === 'passive'
+      ? t.strategy
+      : 'passive';
   return {
     id: t.id,
     at: t.at,
-    strategy: t.strategy === 'signal' ? 'signal' : 'passive',
+    strategy,
     assetId: t.assetId,
     symbol: t.symbol,
     side,
@@ -2464,7 +2855,7 @@ function readPaperMonitor(): StoredPaperMonitor {
     enabled: raw.enabled === true,
     baselineUsd: typeof raw.baselineUsd === 'number' && Number.isFinite(raw.baselineUsd) ? raw.baselineUsd : null,
     baselineAt: typeof raw.baselineAt === 'number' && Number.isFinite(raw.baselineAt) ? raw.baselineAt : null,
-    source: raw.source === 'portfolio' || raw.source === 'budget' ? raw.source : 'manual',
+    source: raw.source === 'budget' || raw.source === 'allocator' ? raw.source : 'manual',
     baselinePositions: sanitizePaperPositions(raw.baselinePositions),
   };
 }
@@ -2552,12 +2943,6 @@ async function getPaperWallet(): Promise<PaperWalletView> {
   return valueStoredPaperPositions(listPaperPositions());
 }
 
-function paperPositionsFromHoldings(holdings: Holding[]): StoredPaperPosition[] {
-  return holdings
-    .filter((h) => h.quantity > 0)
-    .map((h) => ({ asset: h.asset, quantity: h.quantity }));
-}
-
 function uniquePaperAssets(assets: AssetRef[]): AssetRef[] {
   const byId = new Map<string, AssetRef>();
   for (const asset of assets) {
@@ -2570,18 +2955,59 @@ function uniquePaperAssets(assets: AssetRef[]): AssetRef[] {
 async function paperBudgetSeedAssets(
   source: PaperBudgetSeedSource | undefined,
 ): Promise<{ source: PaperBudgetSeedSource; assets: AssetRef[] }> {
-  if (source === 'tracked') {
-    return { source, assets: uniquePaperAssets(trackedCoins.map(coinMetaToAssetRef)) };
+  void source;
+  return { source: 'tracked', assets: uniquePaperAssets(trackedCoins.map(coinMetaToAssetRef)) };
+}
+
+function fallbackAssetRef(assetId: string): AssetRef {
+  const symbol = assetId.toUpperCase();
+  return { id: assetId, symbol, name: symbol, coinbaseProductId: `${symbol}-USD`, coingeckoId: null };
+}
+
+async function knownPaperAllocationAssets(): Promise<AssetRef[]> {
+  return uniquePaperAssets([
+    ...listPaperPositions().map((p) => p.asset),
+    ...trackedCoins.map(coinMetaToAssetRef),
+    ...COIN_CATALOG.map(coinMetaToAssetRef),
+  ]);
+}
+
+async function paperAutoAllocationTargets(): Promise<{
+  source: PaperAutoAllocateSource;
+  targets: { asset: AssetRef; weight: number }[];
+}> {
+  const stored = db ? getAllocationPolicy(db) : { targets: [], rebalanceBandPct: currentSettings().rebalanceBandPct };
+  const savedTargets = stored.targets.filter((t) => Number.isFinite(t.weight) && t.weight > 0);
+  if (savedTargets.length > 0) {
+    const known = await knownPaperAllocationAssets();
+    const byId = new Map(known.map((a) => [a.id, a]));
+    const bySymbol = new Map(known.map((a) => [a.symbol.toUpperCase(), a]));
+    const targets = savedTargets.map((t) => ({
+      asset: byId.get(t.assetId) ?? bySymbol.get(t.assetId.toUpperCase()) ?? fallbackAssetRef(t.assetId),
+      weight: t.weight,
+    }));
+    return { source: 'targets', targets };
   }
 
-  const holdings = await pricedHoldings();
-  const portfolioAssets = uniquePaperAssets(
-    holdings.filter((h) => h.quantity > 0).map((h) => h.asset),
-  );
-  if (source === 'portfolio' || portfolioAssets.length > 0) {
-    return { source: 'portfolio', assets: portfolioAssets };
+  const assets = uniquePaperAssets(trackedCoins.map(coinMetaToAssetRef));
+  const weight = assets.length > 0 ? 1 / assets.length : 0;
+  return { source: 'tracked', targets: assets.map((asset) => ({ asset, weight })) };
+}
+
+function mergePaperPositionAdds(
+  current: StoredPaperPosition[],
+  additions: StoredPaperPosition[],
+): StoredPaperPosition[] {
+  const byId = new Map<string, StoredPaperPosition>();
+  for (const pos of current) byId.set(pos.asset.id, { asset: pos.asset, quantity: pos.quantity });
+  for (const add of additions) {
+    const prev = byId.get(add.asset.id);
+    byId.set(add.asset.id, {
+      asset: prev?.asset ?? add.asset,
+      quantity: (prev?.quantity ?? 0) + add.quantity,
+    });
   }
-  return { source: 'tracked', assets: uniquePaperAssets(trackedCoins.map(coinMetaToAssetRef)) };
+  return [...byId.values()].filter((p) => p.quantity > 0.0000000001);
 }
 
 async function paperHoldingsFromStoredPositions(stored: StoredPaperPosition[]): Promise<Holding[]> {
@@ -2700,6 +3126,7 @@ async function getPaperActivity(): Promise<PaperActivityView> {
 
 async function clearPaperActivity(): Promise<PaperActivityView> {
   savePaperActivity({ trades: [], equity: [], events: [] });
+  saveLearningState({ ...DEFAULT_LEARNING_STATE, decisions: [], outcomes: [], lessons: [] });
   return getPaperActivity();
 }
 
@@ -2774,15 +3201,356 @@ function resetPaperAutoApplied(): void {
   if (db) setSetting(PAPER_AUTO_LAST_APPLIED_KEY, '{}', db);
 }
 
-async function runPaperAutoTrade(now: number): Promise<PaperResult | null> {
+function readLearningState(): LearningState {
+  if (!db) return { ...DEFAULT_LEARNING_STATE, decisions: [], outcomes: [], lessons: [] };
+  const raw = getSetting(KOKIBOT_LEARNING_KEY, db);
+  if (!raw) return { ...DEFAULT_LEARNING_STATE, decisions: [], outcomes: [], lessons: [] };
+  try {
+    return sanitizeLearningState(JSON.parse(raw) as unknown);
+  } catch {
+    return { ...DEFAULT_LEARNING_STATE, decisions: [], outcomes: [], lessons: [] };
+  }
+}
+
+function saveLearningState(state: LearningState): void {
+  if (db) setSetting(KOKIBOT_LEARNING_KEY, JSON.stringify(sanitizeLearningState(state)), db);
+}
+
+function readWorkerState(): KokibotWorkerState {
+  if (!db || BUILD_CHANNEL !== 'lab') return { ...DEFAULT_WORKER_STATE, proposals: [], runs: [] };
+  const raw = getSetting(KOKIBOT_WORKER_STATE_KEY, db);
+  if (!raw) return { ...DEFAULT_WORKER_STATE, proposals: [], runs: [] };
+  try {
+    return sanitizeWorkerState(JSON.parse(raw) as unknown);
+  } catch {
+    return { ...DEFAULT_WORKER_STATE, proposals: [], runs: [] };
+  }
+}
+
+function saveWorkerState(state: KokibotWorkerState): void {
+  if (db && BUILD_CHANNEL === 'lab') setSetting(KOKIBOT_WORKER_STATE_KEY, JSON.stringify(sanitizeWorkerState(state)), db);
+}
+
+function reviewableDecisionCount(state: LearningState, now = Date.now()): number {
+  const outcomes = new Set(state.outcomes.map((o) => o.id));
+  let count = 0;
+  for (const snapshot of state.decisions) {
+    if (snapshot.reviewWindowsDays.some((days) => now - snapshot.at >= days * DAY_MS && !outcomes.has(`${snapshot.id}:${days}`))) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+async function reviewedLearningState(now = Date.now()): Promise<LearningState> {
+  const state = readLearningState();
+  const activity = await getPaperActivity();
+  const existing = new Set(state.outcomes.map((outcome) => outcome.id));
+  const outcomes = [...state.outcomes];
+  const newOutcomes: LearningOutcome[] = [];
+  const botReturnPct = activity.summary.returnPct ?? 0;
+  const holdReturnPct = activity.summary.holdReturnPct ?? botReturnPct;
+  const passiveReturnPct = holdReturnPct;
+  const maxDrawdownPct = activity.summary.maxDrawdownPct;
+
+  for (const snapshot of state.decisions) {
+    for (const windowDays of snapshot.reviewWindowsDays) {
+      if (now - snapshot.at < windowDays * DAY_MS) continue;
+      const id = `${snapshot.id}:${windowDays}`;
+      if (existing.has(id)) continue;
+      const outcome = scoreLearningOutcome({
+        snapshot,
+        reviewedAt: now,
+        windowDays,
+        botReturnPct,
+        holdReturnPct,
+        passiveReturnPct,
+        maxDrawdownPct,
+      });
+      existing.add(outcome.id);
+      outcomes.unshift(outcome);
+      newOutcomes.push(outcome);
+    }
+  }
+
+  const next = sanitizeLearningState({
+    ...state,
+    outcomes,
+    lessons: newOutcomes.length > 0
+      ? updateLearningLessons(state.lessons, state.decisions, newOutcomes, now)
+      : state.lessons,
+  });
+  saveLearningState(next);
+  return next;
+}
+
+async function recordLearningSnapshots(
+  strategy: ResolvedAutoStrategy,
+  result: PaperResult,
+  guardrails: ReturnType<typeof guardrailsForPortfolioSizing>,
+  now: number,
+): Promise<void> {
+  if (!db) return;
+  const activity = await getPaperActivity();
+  const decisions = decisionSnapshotsFromPaperResult(result, {
+    now,
+    strategy,
+    accountSizeUsd: activity.summary.currentValueUsd,
+    botReturnPct: activity.summary.returnPct,
+    holdReturnPct: activity.summary.holdReturnPct,
+    algoVsHoldPct: activity.summary.algoVsHoldPct,
+    maxDrawdownPct: activity.summary.maxDrawdownPct,
+    regime: longTermCache?.signals[0]?.regime ?? 'unknown',
+    guardrails,
+    taxDragUsd: result.skippedTrades.reduce(
+      (sum, skipped) => sum + (skipped.reason.toLowerCase().includes('tax') ? skipped.amountUsd : 0),
+      0,
+    ),
+  });
+  if (decisions.length === 0) return;
+  saveLearningState(appendLearningDecisions(readLearningState(), decisions));
+}
+
+async function buildWorkerTelemetry(state: LearningState, labStatus: string | null): Promise<KokibotWorkerTelemetry> {
+  const activity = await getPaperActivity();
+  const inbox = readResearchInboxState();
+  const rejectedResearchCount = inbox.results.filter((r) => r.outOfSampleVerdict === 'rejected_overfit').length;
+  const pendingResearchCount = inbox.hypotheses.filter((h) => h.status === 'queued' || h.status === 'ready_to_test').length;
+  const regimeSignal = longTermCache?.signals[0] ?? null;
+  return {
+    paper: {
+      currentValueUsd: activity.summary.currentValueUsd,
+      returnPct: activity.summary.returnPct,
+      holdReturnPct: activity.summary.holdReturnPct,
+      algoVsHoldPct: activity.summary.algoVsHoldPct,
+      maxDrawdownPct: activity.summary.maxDrawdownPct,
+      tradeCount: activity.summary.tradeCount,
+      estimatedCostUsd: activity.summary.estimatedCostUsd,
+    },
+    recentDecisions: state.decisions.slice(0, 40),
+    reviewableDecisions: reviewableDecisionCount(state),
+    labStatus,
+    rejectedResearchCount,
+    pendingResearchCount,
+    regime: regimeSignal?.regime ?? null,
+    volatilityPct: regimeSignal?.volatilityPct ?? null,
+  };
+}
+
+async function runKokibotWorkerChecks(force = true, labStatus: string | null = null): Promise<KokibotWorkerState> {
+  if (BUILD_CHANNEL !== 'lab') return { ...DEFAULT_WORKER_STATE, proposals: [], runs: [] };
+  const current = readWorkerState();
+  const now = Date.now();
+  if (!force && current.runs.length > 0 && current.runs.every((r) => r.nextCheckAt > now)) {
+    return sanitizeWorkerState(current, now);
+  }
+  const state = await reviewedLearningState(now);
+  const telemetry = await buildWorkerTelemetry(state, labStatus);
+  const next = runCoreKokibotWorkerChecks(current, telemetry, now);
+  saveWorkerState(next);
+  return next;
+}
+
+async function getKokibotCrew(
+  forceWorkerChecks = false,
+  options: { refreshLabStatus?: boolean; refreshReadiness?: boolean; reviewOutcomes?: boolean } = {},
+): Promise<KokibotCrewReport> {
+  const state = options.reviewOutcomes ? await reviewedLearningState() : readLearningState();
+  const auto = getAutoTrade();
+  const strategy = auto.strategy === 'auto' ? (auto.resolvedStrategy ?? 'auto') : auto.strategy;
+  let labStatus: string | null;
+  if (options.refreshLabStatus) {
+    try {
+      labStatus = (await getSimulationLab()).status;
+    } catch {
+      labStatus = null;
+    }
+  } else {
+    labStatus = null;
+  }
+  const workerState = forceWorkerChecks ? await runKokibotWorkerChecks(true, labStatus) : readWorkerState();
+  const autoAppliedWorkerState = markControllerAutoApplyProposals(
+    workerState,
+    BUILD_CHANNEL,
+    auto.mode,
+    auto.killed,
+    state.autonomyEnabled,
+    state.controllerAutoApplyEnabled,
+  );
+  if (autoAppliedWorkerState !== workerState) saveWorkerState(autoAppliedWorkerState);
+  const controller = applyAdaptivePaperController({
+    buildChannel: BUILD_CHANNEL,
+    mode: auto.mode,
+    killed: auto.killed,
+    autonomyEnabled: state.autonomyEnabled,
+    baseStrategy: strategy,
+    guardrails: DEFAULT_AUTO_TRADE_GUARDRAILS,
+    lessons: state.lessons,
+    proposals: autoAppliedWorkerState.proposals,
+  });
+  const readiness =
+    options.refreshReadiness && auto.resolvedStrategy && auto.resolvedStrategy !== 'passive'
+      ? (await latestReadinessForStrategy(auto.resolvedStrategy))?.realism.reports[auto.resolvedStrategy]?.status ?? null
+      : null;
+  return buildKokibotCrewReport({
+    buildChannel: BUILD_CHANNEL,
+    state,
+    controller,
+    labStatus,
+    realReadiness: readiness,
+    workerState: autoAppliedWorkerState,
+    mode: auto.mode,
+    killed: auto.killed,
+    asOf: Date.now(),
+  });
+}
+
+async function applyKokibotSafeProposals(): Promise<KokibotCrewReport> {
+  const auto = getAutoTrade();
+  const next = markSafeWorkerProposalsApplied(
+    readWorkerState(),
+    BUILD_CHANNEL,
+    auto.mode,
+    auto.killed,
+    readLearningState().autonomyEnabled,
+  );
+  saveWorkerState(next);
+  return getKokibotCrew(false, { reviewOutcomes: false });
+}
+
+async function setKokibotAutonomy(enabled: boolean): Promise<KokibotCrewReport> {
+  const state = readLearningState();
+  saveLearningState({
+    ...state,
+    autonomyEnabled: BUILD_CHANNEL === 'lab' && enabled,
+    autonomousWorkersEnabled: BUILD_CHANNEL === 'lab' && enabled ? state.autonomousWorkersEnabled : false,
+    controllerAutoApplyEnabled: BUILD_CHANNEL === 'lab' && enabled ? state.controllerAutoApplyEnabled : false,
+  });
+  return getKokibotCrew(false, { reviewOutcomes: false });
+}
+
+async function setKokibotWorkersEnabled(enabled: boolean): Promise<KokibotCrewReport> {
+  const state = readLearningState();
+  saveLearningState({
+    ...state,
+    autonomousWorkersEnabled: BUILD_CHANNEL === 'lab' && state.autonomyEnabled && enabled,
+  });
+  return getKokibotCrew(false, { reviewOutcomes: false });
+}
+
+async function setKokibotControllerAutoApply(enabled: boolean): Promise<KokibotCrewReport> {
+  const state = readLearningState();
+  saveLearningState({
+    ...state,
+    controllerAutoApplyEnabled: BUILD_CHANNEL === 'lab' && state.autonomyEnabled && enabled,
+  });
+  return getKokibotCrew(false, { reviewOutcomes: false });
+}
+
+function readResearchInboxState(): ResearchInboxState {
+  if (!db || BUILD_CHANNEL !== 'lab') return { ...DEFAULT_RESEARCH_INBOX_STATE, hypotheses: [], results: [] };
+  const raw = getSetting(RESEARCH_INBOX_KEY, db);
+  if (!raw) return { ...DEFAULT_RESEARCH_INBOX_STATE, hypotheses: [], results: [] };
+  try {
+    return sanitizeResearchInboxState(JSON.parse(raw) as unknown);
+  } catch {
+    return { ...DEFAULT_RESEARCH_INBOX_STATE, hypotheses: [], results: [] };
+  }
+}
+
+function saveResearchInboxState(state: ResearchInboxState): void {
+  if (db && BUILD_CHANNEL === 'lab') setSetting(RESEARCH_INBOX_KEY, JSON.stringify(sanitizeResearchInboxState(state)), db);
+}
+
+function researchInboxView(state = readResearchInboxState()): ResearchInboxView {
+  return {
+    ...state,
+    labAvailable: BUILD_CHANNEL === 'lab',
+    manualOnly: !state.redditApi.enabled,
+    asOf: Date.now(),
+  };
+}
+
+function addResearchHypothesis(input: ResearchHypothesisInput): ResearchInboxView {
+  if (BUILD_CHANNEL !== 'lab') return researchInboxView();
+  const note = typeof input.note === 'string' ? input.note.trim() : '';
+  if (!note) return researchInboxView();
+  const source = input.source === 'screenshot' || input.source === 'reddit_api' ? input.source : 'manual_note';
+  const hypothesis = createResearchHypothesis({ source, note, link: input.link ?? null });
+  const next = appendResearchHypothesis(readResearchInboxState(), hypothesis);
+  saveResearchInboxState(next);
+  return researchInboxView(next);
+}
+
+async function validateResearchHypothesis(hypothesisId: string): Promise<ResearchInboxView> {
+  if (BUILD_CHANNEL !== 'lab') return researchInboxView();
+  const state = readResearchInboxState();
+  const hypothesis = state.hypotheses.find((h) => h.id === hypothesisId);
+  if (!hypothesis) return researchInboxView(state);
+
+  const now = Date.now();
+  if (!hypothesis.tags.includes('vol-filter')) {
+    const unsupported = attachResearchResult(state, {
+      id: `research-result:${now}:${hypothesis.id}`,
+      hypothesisId: hypothesis.id,
+      ranAt: now,
+      testName: 'Vol Filter Validation',
+      tunedPeriod: { rawReturnPct: 0, filteredReturnPct: 0, edgePct: 0, rawMaxDrawdownPct: 0, filteredMaxDrawdownPct: 0, falseSignalReductionPct: 0 },
+      untouchedPeriod: { rawReturnPct: 0, filteredReturnPct: 0, edgePct: 0, rawMaxDrawdownPct: 0, filteredMaxDrawdownPct: 0, falseSignalReductionPct: 0 },
+      crossAsset: { rawReturnPct: 0, filteredReturnPct: 0, edgePct: 0, rawMaxDrawdownPct: 0, filteredMaxDrawdownPct: 0, falseSignalReductionPct: 0 },
+      costShock: { rawReturnPct: 0, filteredReturnPct: 0, edgePct: 0, rawMaxDrawdownPct: 0, filteredMaxDrawdownPct: 0, falseSignalReductionPct: 0 },
+      outOfSampleVerdict: 'unsupported',
+      costSlippageVerdict: 'unsupported',
+      recommendation: 'This hypothesis is queued for research, but only Vol Filter Validation is implemented in this pass.',
+    });
+    saveResearchInboxState(unsupported);
+    return researchInboxView(unsupported);
+  }
+
+  const mix = await resolveMixCloses();
+  const profile = resolveVenueCostProfile(currentSettings().venueCostProfile);
+  const result = runVolFilterValidation(hypothesis.id, mix.closesById, mix.baseMix, {
+    costBps: profile.takerFeeBps + profile.spreadBps + profile.slippageBps,
+    costShockMultiplier: 3,
+    now,
+  });
+  const next = attachResearchResult(state, result);
+  saveResearchInboxState(next);
+  return researchInboxView(next);
+}
+
+async function runPaperAutoTrade(now: number): Promise<PaperAutoTradeRun | null> {
   const { mode, killed } = getAutoTrade();
   if (!canExecute(mode, killed)) return null;
   const stored = listPaperPositions();
   if (stored.length === 0) return null;
-  const strategy = await resolveStrategyChoice();
+  const baseStrategy = await resolveStrategyChoice();
   const holdings = await paperHoldingsFromStoredPositions(stored);
-  let policy = policyForStrategy(strategy, holdings);
   const sizing = paperSizingPolicy(holdings);
+  const baseGuardrails = guardrailsForPortfolioSizing(sizing);
+  const state = readLearningState();
+  const workerState = markControllerAutoApplyProposals(
+    readWorkerState(),
+    BUILD_CHANNEL,
+    mode,
+    killed,
+    state.autonomyEnabled,
+    state.controllerAutoApplyEnabled,
+    now,
+  );
+  saveWorkerState(workerState);
+  const controller = applyAdaptivePaperController({
+    buildChannel: BUILD_CHANNEL,
+    mode,
+    killed,
+    autonomyEnabled: state.autonomyEnabled,
+    baseStrategy,
+    guardrails: baseGuardrails,
+    lessons: state.lessons,
+    proposals: workerState.proposals,
+  });
+  const strategy = controller.strategy === 'auto' ? baseStrategy : (controller.strategy as ResolvedAutoStrategy);
+  let policy = policyForStrategy(strategy, holdings);
   const overlay = await candidateOverlayForStrategy(strategy, holdings, policy, sizing);
   const planningHoldings = overlay ? [...holdings, ...overlay.candidateHoldings] : holdings;
   if (overlay) policy = { ...policy, targets: overlay.targets };
@@ -2790,11 +3558,27 @@ async function runPaperAutoTrade(now: number): Promise<PaperResult | null> {
   const intents = planAutoRebalance(planningHoldings, policy, now).map((intent) =>
     annotateCandidateBuyIntent(intent, candidatesById.get(intent.asset.id)),
   );
-  const guarded = applyAutoTradeGuardrails(intents, planningHoldings, guardrailsForPortfolioSizing(sizing));
-  return simulateRebalance(planningHoldings, guarded.intents, now, () => randomUUID(), {
-    skippedTrades: guarded.skippedTrades,
-    warnings: guarded.warnings,
+  const guarded = applyAutoTradeGuardrails(intents, planningHoldings, controller.guardrails);
+  const bt = await latestReadinessForStrategy(strategy);
+  const profile = resolveVenueCostProfile(currentSettings().venueCostProfile);
+  const riskState = paperRiskControlState();
+  const marketQuality = paperMarketQuality(profile);
+  const profitability = applyProfitabilityGate(
+    guarded.intents,
+    profile,
+    expectedEdgePctForPaperTrade(strategy, bt),
+    (intent) => sellTaxDragUsd(intent, planningHoldings, now),
+    { riskState, marketQuality },
+  );
+  const profitWarnings =
+    profitability.skippedTrades.length > 0
+      ? [`${profitability.skippedTrades.length} paper move${profitability.skippedTrades.length === 1 ? '' : 's'} blocked by profitability/tax gate.`]
+      : [];
+  const result = simulateRebalance(planningHoldings, profitability.intents, now, () => randomUUID(), {
+    skippedTrades: [...guarded.skippedTrades, ...profitability.skippedTrades],
+    warnings: [...guarded.warnings, ...profitWarnings, ...controller.notes.filter((note) => controller.applied && note)],
   });
+  return { result, strategy, guardrails: controller.guardrails };
 }
 
 function applyPaperResultToWallet(result: PaperResult): void {
@@ -2826,16 +3610,16 @@ async function setPaperMonitor(enabled: boolean): Promise<PaperMonitorView> {
 }
 
 async function startPaperRun(): Promise<PaperActivityView> {
-  let positions = listPaperPositions();
-  let source: StoredPaperMonitor['source'] = positions.length > 0 ? readPaperMonitor().source : 'manual';
-  let copiedFromPortfolio = false;
+  const positions = listPaperPositions();
+  const source: StoredPaperMonitor['source'] = positions.length > 0 ? readPaperMonitor().source : 'manual';
   if (positions.length === 0) {
-    positions = paperPositionsFromHoldings(await pricedHoldings());
-    if (positions.length > 0) {
-      savePaperPositions(positions);
-      source = 'portfolio';
-      copiedFromPortfolio = true;
-    }
+    appendPaperEvent({
+      at: Date.now(),
+      kind: 'paper_run',
+      title: 'Paper run not started',
+      body: 'Paper wallet is empty. Add a coin, spread a tracked-coin budget, or use Auto allocator first.',
+    });
+    return getPaperActivity();
   }
 
   const wallet = await valueStoredPaperPositions(positions);
@@ -2858,7 +3642,7 @@ async function startPaperRun(): Promise<PaperActivityView> {
     at: now,
     kind: 'paper_run',
     title: 'Paper run started',
-    body: `Started from ${formatUsd(wallet.totalUsd)} using ${copiedFromPortfolio ? 'the imported portfolio snapshot' : 'the paper wallet'}. Simulated fills only; no real order placed.`,
+    body: `Started from ${formatUsd(wallet.totalUsd)} using the isolated paper wallet. Simulated fills only; no real order placed.`,
   });
   return getPaperActivity();
 }
@@ -2882,32 +3666,9 @@ async function endPaperRun(): Promise<PaperActivityView> {
   return getPaperActivity();
 }
 
-async function seedPaperWalletFromPortfolio(): Promise<PaperWalletView> {
-  const holdings = await pricedHoldings();
-  const positions = paperPositionsFromHoldings(holdings);
-  savePaperPositions(positions);
-  const wallet = await getPaperWallet();
-  const canMonitor = wallet.positions.length > 0 && wallet.totalUsd > 0;
-  savePaperMonitor({
-    enabled: canMonitor,
-    baselineUsd: canMonitor ? wallet.totalUsd : null,
-    baselineAt: canMonitor ? Date.now() : null,
-    source: 'portfolio',
-    baselinePositions: canMonitor ? positions : [],
-  });
-  const monitor = readPaperMonitor();
-  const point = canMonitor ? await buildPaperEquityPoint(wallet, monitor, Date.now()) : null;
-  savePaperActivity({
-    trades: [],
-    events: [],
-    equity: point ? [point] : [],
-  });
-  return wallet;
-}
-
 async function seedPaperWalletEvenBudget(input: PaperBudgetSeedInput): Promise<PaperBudgetSeedResult> {
   const budgetUsd = Number(input?.budgetUsd);
-  const requestedSource = input?.source === 'tracked' || input?.source === 'portfolio' ? input.source : undefined;
+  const requestedSource = input?.source === 'tracked' ? input.source : undefined;
   const { source, assets } = await paperBudgetSeedAssets(requestedSource);
   const emptyResult = async (): Promise<PaperBudgetSeedResult> => ({
     wallet: await getPaperWallet(),
@@ -2960,6 +3721,85 @@ async function seedPaperWalletEvenBudget(input: PaperBudgetSeedInput): Promise<P
     skippedSymbols: assets
       .filter((asset) => !priced.some((p) => p.asset.id === asset.id))
       .map((asset) => asset.symbol),
+  };
+}
+
+async function autoAllocatePaperWallet(input: PaperAutoAllocateInput): Promise<PaperAutoAllocateResult> {
+  const amountUsd = Number(input?.amountUsd);
+  const { source, targets } = await paperAutoAllocationTargets();
+  const emptyResult = async (): Promise<PaperAutoAllocateResult> => ({
+    wallet: await getPaperWallet(),
+    amountUsd: Number.isFinite(amountUsd) ? Math.max(0, amountUsd) : 0,
+    investedUsd: 0,
+    source,
+    usedSymbols: [],
+    skippedSymbols: targets.map((t) => t.asset.symbol),
+    activeRunAdjusted: false,
+  });
+  if (!Number.isFinite(amountUsd) || amountUsd <= 0 || targets.length === 0) return emptyResult();
+
+  const prices = await priceAssets(targets.map((t) => t.asset));
+  const priced = targets.flatMap((target) => {
+    const priceUsd = prices[target.asset.id];
+    return typeof priceUsd === 'number' && Number.isFinite(priceUsd) && priceUsd > 0
+      ? [{ ...target, priceUsd }]
+      : [];
+  });
+  const totalWeight = priced.reduce((sum, target) => sum + Math.max(0, target.weight), 0);
+  if (priced.length === 0 || totalWeight <= 0) return emptyResult();
+
+  const additions = priced.map(({ asset, weight, priceUsd }) => {
+    const allocationUsd = amountUsd * (Math.max(0, weight) / totalWeight);
+    return {
+      asset,
+      quantity: allocationUsd / priceUsd,
+      amountUsd: allocationUsd,
+    };
+  });
+  const storedAdds: StoredPaperPosition[] = additions.map(({ asset, quantity }) => ({ asset, quantity }));
+  savePaperPositions(mergePaperPositionAdds(listPaperPositions(), storedAdds));
+
+  const now = Date.now();
+  const investedUsd = additions.reduce((sum, a) => sum + a.amountUsd, 0);
+  let activeRunAdjusted = false;
+  const monitor = readPaperMonitor();
+  if (monitor.enabled && monitor.baselineUsd !== null && monitor.baselineUsd > 0) {
+    const nextMonitor: StoredPaperMonitor = {
+      ...monitor,
+      source: 'allocator',
+      baselineUsd: monitor.baselineUsd + investedUsd,
+      baselinePositions: mergePaperPositionAdds(monitor.baselinePositions, storedAdds),
+    };
+    savePaperMonitor(nextMonitor);
+    const point = await buildPaperEquityPoint(await getPaperWallet(), nextMonitor, now);
+    if (point) appendPaperEquityPoint(point);
+    activeRunAdjusted = true;
+  } else {
+    savePaperMonitor({
+      enabled: false,
+      baselineUsd: null,
+      baselineAt: null,
+      source: 'allocator',
+      baselinePositions: [],
+    });
+  }
+
+  appendPaperEvent({
+    at: now,
+    kind: 'paper_run',
+    title: 'Paper auto allocation added',
+    body: `Added ${formatUsd(investedUsd)} of paper-only capital across ${additions.length} target coin${additions.length === 1 ? '' : 's'} using ${source === 'targets' ? 'saved allocation targets' : 'tracked coins'}. Bot budget was not changed.`,
+  });
+
+  const used = new Set(priced.map((p) => p.asset.id));
+  return {
+    wallet: await getPaperWallet(),
+    amountUsd,
+    investedUsd,
+    source,
+    usedSymbols: priced.map((p) => p.asset.symbol),
+    skippedSymbols: targets.filter((t) => !used.has(t.asset.id)).map((t) => t.asset.symbol),
+    activeRunAdjusted,
   };
 }
 
@@ -3030,24 +3870,18 @@ async function getRecommendations(): Promise<RecommendationsView> {
   };
 }
 
-/** Rotate a sleeve of the paper wallet into a candidate; seeds from the real bag when empty. */
+/** Rotate a sleeve of the paper wallet into a candidate. Paper must be funded separately. */
 async function applyCandidateSleeve(
   asset: AssetRef,
   fallbackPriceUsd: number,
   reasonNote: string,
 ): Promise<ApplyRecommendationResult> {
-  let positions = listPaperPositions();
-  if (positions.length === 0) {
-    // Read-only snapshot: seed the pretend wallet from real holdings so there's
-    // something to rotate from — no real funds move.
-    await seedPaperWalletFromPortfolio();
-    positions = listPaperPositions();
-  }
+  const positions = listPaperPositions();
   if (positions.length === 0) {
     return {
       wallet: await getPaperWallet(),
       applied: false,
-      reason: 'Your paper wallet is empty and there are no holdings to seed it from — stock the Paper wallet first.',
+      reason: 'Your paper wallet is empty. Fund Paper first with manual coins, tracked-coin budget spread, or Auto allocator.',
     };
   }
   const prices = await priceAssets([...positions.map((p) => p.asset), asset]);
@@ -3187,6 +4021,7 @@ async function disconnectCoinbase(): Promise<CoinbaseDisconnectResult> {
  * and any error leaves the existing ledger untouched.
  */
 async function syncCoinbase(): Promise<CoinbaseSyncResult> {
+  const epoch = walletEpoch;
   const creds = await coinbaseCreds();
   const dbRef = db;
   if (!creds) return { imported: 0, error: 'Not connected', portfolio: await getPortfolioView() };
@@ -3206,6 +4041,11 @@ async function syncCoinbase(): Promise<CoinbaseSyncResult> {
       http,
       method: currentSettings().costBasisMethod,
     });
+    // The active wallet may have changed while the network calls above were in flight —
+    // don't write this sync's coinbase-sourced lots into whatever wallet is active now.
+    if (epoch !== walletEpoch) {
+      return { imported: 0, error: 'Wallet was switched during sync — cancelled.', portfolio: await getPortfolioView() };
+    }
     const persist = dbRef.transaction(() => {
       deleteLotsBySource('coinbase', dbRef);
       deleteDisposalsBySource('coinbase', dbRef);
@@ -3945,6 +4785,10 @@ function alertLog(): Alert[] {
   return readJsonSetting<Alert[]>(ALERTS_LOG_KEY, []);
 }
 
+function isPaperAlert(alert: Alert): boolean {
+  return alert.kind === 'paper_trade' || alert.kind === 'paper_profit' || alert.kind === 'algo_alpha';
+}
+
 function priceTargets(): PriceTarget[] {
   return readJsonSetting<PriceTarget[]>(ALERTS_PRICE_TARGETS_KEY, []);
 }
@@ -3959,7 +4803,7 @@ function unreadCount(log: Alert[]): number {
 }
 
 function alertsView(): AlertsView {
-  const log = alertLog();
+  const log = alertLog().filter((alert) => !isPaperAlert(alert));
   return {
     alerts: log,
     unread: unreadCount(log),
@@ -3974,18 +4818,20 @@ interface PaperAlertBatch {
   wallet: PaperWalletView | null;
   monitor: StoredPaperMonitor | null;
   autoResult: PaperResult | null;
-  strategy: AutoStrategy | null;
+  strategy: ResolvedAutoStrategy | null;
+  guardrails: ReturnType<typeof guardrailsForPortfolioSizing> | null;
   applyAutoResult: boolean;
 }
 
 async function paperAlertCandidates(config: AlertRulesConfig, now: number): Promise<PaperAlertBatch> {
-  const empty: PaperAlertBatch = { alerts: [], wallet: null, monitor: null, autoResult: null, strategy: null, applyAutoResult: false };
+  const empty: PaperAlertBatch = { alerts: [], wallet: null, monitor: null, autoResult: null, strategy: null, guardrails: null, applyAutoResult: false };
   if (!db || !config.paperEnabled) return empty;
   const alerts: Alert[] = [];
   let monitor = readPaperMonitor();
   let wallet: PaperWalletView | null = null;
   let autoResult: PaperResult | null = null;
-  let strategy: AutoStrategy | null = null;
+  let strategy: ResolvedAutoStrategy | null = null;
+  let guardrails: ReturnType<typeof guardrailsForPortfolioSizing> | null = null;
   let applyAutoResult = false;
   const auto = getAutoTrade();
   const paperArmed = canExecute(auto.mode, auto.killed);
@@ -4011,7 +4857,7 @@ async function paperAlertCandidates(config: AlertRulesConfig, now: number): Prom
             kind: 'paper_profit',
             severity: 'info',
             title: `Paper wallet +${milestone}%`,
-            body: `Paper wallet is up ${returnPct.toFixed(1)}% since the ${monitor.source === 'portfolio' ? 'portfolio snapshot' : monitor.source === 'budget' ? 'budget spread' : 'paper baseline'} (${formatUsd(wallet.totalUsd)} now).`,
+            body: `Paper wallet is up ${returnPct.toFixed(1)}% since the ${monitor.source === 'budget' ? 'budget spread' : monitor.source === 'allocator' ? 'auto allocation' : 'paper baseline'} (${formatUsd(wallet.totalUsd)} now).`,
             at: now,
           });
         }
@@ -4044,11 +4890,12 @@ async function paperAlertCandidates(config: AlertRulesConfig, now: number): Prom
   }
 
   if (config.paperTradeEnabled && paperArmed && monitor.enabled && paperAutoApplyDue(now)) {
-    const result = await runPaperAutoTrade(now);
+    const run = await runPaperAutoTrade(now);
+    const result = run?.result ?? null;
     autoResult = result;
-    // Report the concrete strategy that actually ran (auto resolves to one).
-    const ran = await resolveStrategyChoice();
-    strategy = ran;
+    strategy = run?.strategy ?? null;
+    guardrails = run?.guardrails ?? null;
+    const ran = run?.strategy ?? (await resolveStrategyChoice());
     if (result && result.trades.length > 0) {
       applyAutoResult = true;
       const symbols = result.trades.map((t) => `${t.side}:${t.symbol}`).sort().join(',');
@@ -4085,7 +4932,7 @@ async function paperAlertCandidates(config: AlertRulesConfig, now: number): Prom
     }
   }
 
-  return { alerts, wallet, monitor, autoResult, strategy, applyAutoResult };
+  return { alerts, wallet, monitor, autoResult, strategy, guardrails, applyAutoResult };
 }
 
 async function recordPaperActivityFromFresh(batch: PaperAlertBatch, fresh: Alert[], now: number): Promise<void> {
@@ -4096,6 +4943,14 @@ async function recordPaperActivityFromFresh(batch: PaperAlertBatch, fresh: Alert
     applyPaperResultToWallet(batch.autoResult);
     markPaperAutoApplied(batch.strategy, batch.autoResult, now);
     wallet = await getPaperWallet();
+  }
+
+  if (batch.autoResult && batch.strategy && batch.guardrails) {
+    await recordLearningSnapshots(batch.strategy, batch.autoResult, batch.guardrails, now).catch(() => undefined);
+  }
+
+  if (BUILD_CHANNEL === 'lab') {
+    await runKokibotWorkerChecks(false).catch(() => undefined);
   }
 
   if (batch.monitor?.enabled && wallet && batch.monitor.baselineUsd !== null && batch.monitor.baselineUsd > 0) {
@@ -4236,6 +5091,7 @@ function evidenceAlertCandidates(now: number): Alert[] {
 
 async function alertsTick(): Promise<void> {
   if (!db) return;
+  const epoch = walletEpoch;
   try {
     const config = alertRules();
     const [alloc, movers] = await Promise.all([getAllocationView(), getDashboardMovers()]);
@@ -4279,6 +5135,9 @@ async function alertsTick(): Promise<void> {
     candidates.push(...(await policyAlertCandidates(now)));
     ensureDailyEvidenceSnapshot(now);
     candidates.push(...evidenceAlertCandidates(now));
+    // The active wallet may have changed while the reads above were in flight — don't let
+    // a stale tick write this wallet's alert/paper state into whatever wallet is active now.
+    if (epoch !== walletEpoch || !db) return;
     setSetting(ALERTS_ACTIONS_KEY, JSON.stringify(actions), db);
 
     const { fresh, fired } = applyCooldown(
@@ -4302,15 +5161,18 @@ async function alertsTick(): Promise<void> {
     }
 
     await recordPaperActivityFromFresh(paperBatch, fresh, now);
-    if (fresh.length === 0) return;
+    if (epoch !== walletEpoch || !db) return;
     setSetting(ALERTS_FIRED_KEY, JSON.stringify(fired), db);
 
-    // Prepend fresh alerts to the capped log (newest-first).
-    const log = [...fresh].reverse().concat(alertLog()).slice(0, ALERTS_LOG_CAP);
-    setSetting(ALERTS_LOG_KEY, JSON.stringify(log), db);
-
     // Opt-in: auto-apply the top buy candidate into the paper wallet (cooldowned).
-    await maybeAutoApplyRecommendation(now);
+    if (epoch === walletEpoch) await maybeAutoApplyRecommendation(now);
+
+    const globalFresh = fresh.filter((alert) => !isPaperAlert(alert));
+    if (globalFresh.length === 0) return;
+
+    // Prepend fresh alerts to the capped log (newest-first).
+    const log = [...globalFresh].reverse().concat(alertLog().filter((alert) => !isPaperAlert(alert))).slice(0, ALERTS_LOG_CAP);
+    setSetting(ALERTS_LOG_KEY, JSON.stringify(log), db);
 
     // Fire native notifications (one per fresh alert; OS coalesces if many).
     // Quiet hours suppress the OS popup + beep, but alerts still land in the log.
@@ -4320,7 +5182,7 @@ async function alertsTick(): Promise<void> {
     if (!quiet) {
       if (config.soundEnabled) shell.beep();
       if (Notification.isSupported()) {
-        for (const a of fresh) {
+        for (const a of globalFresh) {
           new Notification({ title: a.title, body: a.body, silent: false }).show();
         }
       }
@@ -4439,7 +5301,7 @@ function createWindow(): void {
   }
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    void shell.openExternal(url);
+    openHttpUrl(url);
     return { action: 'deny' };
   });
 }
@@ -4448,20 +5310,90 @@ function createWindow(): void {
 // Core initialization — DB + the free/keyless market HTTP clients
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// Wallet profiles — one SQLite file per named wallet, a small JSON manifest
+// (outside any wallet's db) records which wallets exist and which is active.
+// ---------------------------------------------------------------------------
+
+/** Directory holding wallet-profiles.json and every wallet's db file: userData when
+ * packaged, the same directory the legacy default db path already resolves to in dev. */
+function resolveWalletsDir(): string {
+  return app.isPackaged ? app.getPath('userData') : dirname(defaultConfig.databasePath);
+}
+
+function walletManifestPath(): string {
+  return join(resolveWalletsDir(), 'wallet-profiles.json');
+}
+
+/** Read the manifest from disk, or false if the wallet-profile system isn't active in this
+ * run (an explicit KOKINCRYPTO_DB_PATH override is set — dev/test bypass, unchanged). */
+function currentManifest(): WalletManifest | null {
+  if (activeWalletId === null) return null;
+  return loadWalletManifest(walletManifestPath());
+}
+
+/**
+ * Switch the active wallet: pause the alert timer, close the current db, open the target
+ * wallet's db (creating + migrating it if this is its first use), reload the runtime state
+ * that's derived from the db, and persist the new active wallet + its lastOpenedAt.
+ * Modeled on the existing restoreData() close/reopen precedent.
+ */
+async function switchActiveWallet(walletId: string): Promise<WalletProfileRecord | null> {
+  const manifest = currentManifest();
+  const record = manifest?.wallets.find((w) => w.id === walletId);
+  if (!manifest || !record) return null;
+  if (walletId === activeWalletId) return record;
+
+  if (alertTimer) {
+    clearInterval(alertTimer);
+    alertTimer = null;
+  }
+  db?.close();
+  db = null; // in-flight handlers with an `if (!db) return` guard now bail safely
+  walletEpoch++;
+
+  activeDbPath = join(resolveWalletsDir(), record.dbFilename);
+  db = openDatabase(activeDbPath); // creates + migrates if this wallet's db is new
+  activeWalletId = walletId;
+  reloadRuntimeStateFromDb();
+
+  const updated = markWalletOpened(manifest, walletId);
+  saveWalletManifestAtomic(walletManifestPath(), updated);
+
+  alertTimer = setInterval(() => void alertsTick(), ALERT_TICK_MS);
+  return record;
+}
+
 async function initCore(): Promise<void> {
   const { config } = await loadConfigAsync();
   appConfig = config;
-  // The default databasePath is relative ('./data/...'), which only resolves when
-  // the CWD is the repo root (dev). A packaged app has an unpredictable CWD, so put
-  // the DB in the per-user app-data dir. An explicit KOKINCRYPTO_DB_PATH override
-  // (config.databasePath !== default) is always honored.
-  const dbPath =
-    app.isPackaged && config.databasePath === defaultConfig.databasePath
-      ? join(app.getPath('userData'), 'kokintrader.db')
-      : config.databasePath;
-  activeDbPath = dbPath;
-  db = openDatabase(dbPath);
-  secretStore = createKeytarStore();
+  // The default databasePath is relative ('./data/...'), which only resolves when the CWD
+  // is the repo root (dev); the wallet system below puts wallet db files in the per-user
+  // app-data dir in a packaged app instead. An explicit KOKINCRYPTO_DB_PATH override
+  // (config.databasePath !== default) bypasses the wallet-profile system entirely and is
+  // honored verbatim — dev/test behavior is unchanged in that mode.
+  const usingDefaultDbPath = config.databasePath === defaultConfig.databasePath;
+  if (usingDefaultDbPath) {
+    const walletsDir = resolveWalletsDir();
+    const legacyDbFilename = BUILD_CHANNEL === 'lab' ? 'kokincrypto-lab.db' : 'kokintrader.db';
+    const manifestPath = walletManifestPath();
+    let manifest = loadWalletManifest(manifestPath);
+    if (!manifest || manifest.wallets.length === 0) {
+      // Distinguish a real upgrade (pre-existing single-wallet data) from a fresh
+      // install — only the former shows the one-time "now organized as Main Wallet" banner.
+      justMigratedToMainWallet = existsSync(join(walletsDir, legacyDbFilename));
+      manifest = buildDefaultManifest(legacyDbFilename);
+      saveWalletManifestAtomic(manifestPath, manifest);
+    }
+    const record = manifest.wallets.find((w) => w.id === manifest.activeWalletId) ?? manifest.wallets[0]!;
+    activeWalletId = record.id;
+    activeDbPath = join(walletsDir, record.dbFilename);
+  } else {
+    activeWalletId = null;
+    activeDbPath = config.databasePath;
+  }
+  db = openDatabase(activeDbPath);
+  secretStore = createKeytarStore(() => activeWalletId);
   loadTrackedCoins();
   userSettings = loadUserSettings(config);
 
@@ -4474,6 +5406,287 @@ async function initCore(): Promise<void> {
   yieldsHttp = createFullHttpClient({ rateLimiter: rateRegistry.forDomain(YIELDS_HOST) });
   walletHttp = createFullHttpClient();
   geminiHttp = createFullHttpClient();
+}
+
+// ---------------------------------------------------------------------------
+// Wallet profiles — IPC handler functions. Distinct from the WALLET_* handlers
+// above (read-only on-chain address tracking) — these manage app-level wallet
+// identities: which SQLite file + keychain scope is "the active wallet".
+// ---------------------------------------------------------------------------
+
+const PROFILE_SECRET_KEYS: SecretKey[] = ['coinbase-api-key', 'coinbase-api-secret', 'gemini-api-key'];
+
+function walletProfileView(record: WalletProfileRecord, activeId: string | null): WalletProfileView {
+  return {
+    id: record.id,
+    name: record.name,
+    color: record.color,
+    icon: record.icon,
+    isActive: record.id === activeId,
+    createdAt: record.createdAt,
+    lastOpenedAt: record.lastOpenedAt,
+    order: record.order,
+  };
+}
+
+function sortedWalletViews(manifest: WalletManifest): WalletProfileView[] {
+  return [...manifest.wallets]
+    .sort((a, b) => a.order - b.order)
+    .map((w) => walletProfileView(w, manifest.activeWalletId));
+}
+
+function listWalletProfilesHandler(): WalletProfileView[] {
+  const manifest = currentManifest();
+  return manifest ? sortedWalletViews(manifest) : [];
+}
+
+function getActiveWalletProfileHandler(): WalletProfileView | null {
+  const manifest = currentManifest();
+  if (!manifest) return null;
+  const record = manifest.wallets.find((w) => w.id === manifest.activeWalletId);
+  return record ? walletProfileView(record, manifest.activeWalletId) : null;
+}
+
+function createWalletProfileHandler(input: WalletProfileCreateInput): WalletProfileView | null {
+  const manifest = currentManifest();
+  if (!manifest) return null;
+  const { manifest: updated, record } = createWalletRecord(manifest, input);
+  saveWalletManifestAtomic(walletManifestPath(), updated);
+  return walletProfileView(record, updated.activeWalletId);
+}
+
+function updateWalletProfileHandler(input: WalletProfileUpdateInput): WalletProfileView | null {
+  const manifest = currentManifest();
+  if (!manifest || !manifest.wallets.some((w) => w.id === input.id)) return null;
+  const updated = updateWalletRecord(manifest, input.id, input);
+  saveWalletManifestAtomic(walletManifestPath(), updated);
+  const record = updated.wallets.find((w) => w.id === input.id);
+  return record ? walletProfileView(record, updated.activeWalletId) : null;
+}
+
+function reorderWalletProfilesHandler(orderedIds: string[]): WalletProfileView[] {
+  const manifest = currentManifest();
+  if (!manifest) return [];
+  let updated: WalletManifest;
+  try {
+    updated = reorderManifest(manifest, orderedIds);
+  } catch {
+    return sortedWalletViews(manifest); // bad permutation from the renderer — no-op, keep current order
+  }
+  saveWalletManifestAtomic(walletManifestPath(), updated);
+  return sortedWalletViews(updated);
+}
+
+async function switchWalletProfileHandler(id: string): Promise<WalletProfileView | null> {
+  const record = await switchActiveWallet(id);
+  return record ? walletProfileView(record, id) : null;
+}
+
+async function duplicateWalletProfileHandler(
+  input: WalletProfileDuplicateInput,
+): Promise<WalletProfileView | null> {
+  const manifest = currentManifest();
+  const source = manifest?.wallets.find((w) => w.id === input.id);
+  if (!manifest || !source) return null;
+
+  const { manifest: withNew, record } = createWalletRecord(manifest, {
+    name: input.name,
+    color: source.color,
+    icon: source.icon,
+  });
+  const walletsDir = resolveWalletsDir();
+  const destPath = join(walletsDir, record.dbFilename);
+  if (source.id === activeWalletId && db) {
+    await db.backup(destPath);
+  } else {
+    const sourcePath = join(walletsDir, source.dbFilename);
+    const srcDb = openDatabase(sourcePath);
+    try {
+      await srcDb.backup(destPath);
+    } finally {
+      srcDb.close();
+    }
+  }
+
+  if (input.copyCredentials) {
+    const sourceSecrets = createKeytarStore(() => source.id);
+    const destSecrets = createKeytarStore(() => record.id);
+    for (const key of PROFILE_SECRET_KEYS) {
+      const value = await sourceSecrets.get(key);
+      if (value) await destSecrets.set(key, value);
+    }
+  }
+
+  saveWalletManifestAtomic(walletManifestPath(), withNew);
+  return walletProfileView(record, withNew.activeWalletId);
+}
+
+async function previewWalletProfileDeleteHandler(id: string): Promise<WalletProfileDeletePreview | null> {
+  const manifest = currentManifest();
+  const record = manifest?.wallets.find((w) => w.id === id);
+  if (!manifest || !record) return null;
+
+  const path = join(resolveWalletsDir(), record.dbFilename);
+  let openLots = 0;
+  let disposals = 0;
+  let paperPositions = 0;
+  let paperTrades = 0;
+  if (existsSync(path)) {
+    const wdb = openDatabase(path);
+    try {
+      openLots = listTaxLots(wdb, true).length;
+      disposals = listDisposals(wdb).length;
+      const rawPositions = getSetting(PAPER_WALLET_KEY, wdb);
+      if (rawPositions) {
+        try {
+          paperPositions = sanitizePaperPositions(JSON.parse(rawPositions) as unknown).length;
+        } catch {
+          /* corrupt setting — treat as empty */
+        }
+      }
+      const rawActivity = getSetting(PAPER_ACTIVITY_KEY, wdb);
+      if (rawActivity) {
+        try {
+          const parsed = JSON.parse(rawActivity) as { trades?: unknown[] };
+          paperTrades = Array.isArray(parsed.trades) ? parsed.trades.length : 0;
+        } catch {
+          /* corrupt setting — treat as empty */
+        }
+      }
+    } finally {
+      wdb.close();
+    }
+  }
+
+  const scopedSecrets = createKeytarStore(() => id);
+  const hasCoinbaseCredentials = !!(await scopedSecrets.get('coinbase-api-key'));
+  const hasGeminiCredentials = !!(await scopedSecrets.get('gemini-api-key'));
+
+  return {
+    id,
+    name: record.name,
+    openLots,
+    disposals,
+    paperPositions,
+    paperTrades,
+    hasCoinbaseCredentials,
+    hasGeminiCredentials,
+    isLastWallet: manifest.wallets.length <= 1,
+  };
+}
+
+async function deleteWalletProfileHandler(id: string): Promise<DataOperationResult> {
+  const manifest = currentManifest();
+  if (!manifest) return { ok: false, error: 'Wallets are not available in this mode.' };
+  const record = manifest.wallets.find((w) => w.id === id);
+  if (!record) return { ok: false, error: 'Wallet not found.' };
+  if (manifest.wallets.length <= 1) return { ok: false, error: 'Cannot delete the last wallet.' };
+
+  if (id === activeWalletId) {
+    const fallback = manifest.wallets
+      .filter((w) => w.id !== id)
+      .sort((a, b) => b.lastOpenedAt - a.lastOpenedAt)[0];
+    if (!fallback) return { ok: false, error: 'No fallback wallet available.' };
+    await switchActiveWallet(fallback.id);
+  }
+
+  const path = join(resolveWalletsDir(), record.dbFilename);
+  rmSync(path, { force: true });
+  rmSync(`${path}-wal`, { force: true });
+  rmSync(`${path}-shm`, { force: true });
+
+  const scopedSecrets = createKeytarStore(() => id);
+  for (const key of PROFILE_SECRET_KEYS) {
+    try {
+      await scopedSecrets.delete(key);
+    } catch {
+      /* best-effort — a missing keychain entry is not an error */
+    }
+  }
+
+  // Re-read: if this wallet was active, switchActiveWallet above already persisted the
+  // new activeWalletId — must not clobber that with the stale `manifest` captured earlier.
+  const latest = currentManifest() ?? manifest;
+  saveWalletManifestAtomic(walletManifestPath(), removeWalletRecord(latest, id));
+  return { ok: true };
+}
+
+/** Paper-wallet value for one wallet's raw stored `paper_wallet` setting, live-priced. */
+async function paperWalletValueUsd(raw: string | null): Promise<number> {
+  if (!raw) return 0;
+  let positions: StoredPaperPosition[];
+  try {
+    positions = sanitizePaperPositions(JSON.parse(raw) as unknown);
+  } catch {
+    return 0;
+  }
+  if (positions.length === 0) return 0;
+  const prices = await priceAssets(positions.map((p) => p.asset));
+  return positions.reduce((sum, p) => {
+    const price = prices[p.asset.id];
+    return price !== undefined ? sum + price * p.quantity : sum;
+  }, 0);
+}
+
+/** Read-only compare summary for one wallet, given an already-open db handle (the caller
+ * decides whether that's the live singleton `db` or a short-lived extra connection). */
+async function walletCompareSummaryFor(record: WalletProfileRecord, wdb: Db): Promise<WalletCompareSummary> {
+  const openLots = listTaxLots(wdb, true);
+  const disposalsCount = listDisposals(wdb).length;
+  const assets = [...new Map(openLots.map((l) => [l.asset.id, l.asset])).values()];
+  const prices = await priceAssets(assets);
+  const holdings = holdingsFromLots(openLots, prices);
+  const portfolio = summarizePortfolio(holdings, Date.now());
+  const paperValueUsd = await paperWalletValueUsd(getSetting(PAPER_WALLET_KEY, wdb));
+  return {
+    id: record.id,
+    name: record.name,
+    color: record.color,
+    icon: record.icon,
+    totalValueUsd: portfolio.totalValueUsd,
+    totalUnrealizedPnlUsd: portfolio.totalUnrealizedPnlUsd,
+    openLots: openLots.length,
+    disposals: disposalsCount,
+    paperWalletValueUsd: paperValueUsd,
+    unpriced: portfolio.unpriced,
+  };
+}
+
+async function compareWalletProfilesHandler(ids?: string[]): Promise<WalletCompareSummary[]> {
+  const manifest = currentManifest();
+  if (!manifest) return [];
+  const targets = ids && ids.length > 0 ? manifest.wallets.filter((w) => ids.includes(w.id)) : manifest.wallets;
+  const walletsDir = resolveWalletsDir();
+  const results: WalletCompareSummary[] = [];
+  for (const record of targets) {
+    if (record.id === activeWalletId && db) {
+      results.push(await walletCompareSummaryFor(record, db));
+      continue;
+    }
+    const path = join(walletsDir, record.dbFilename);
+    if (!existsSync(path)) {
+      results.push({
+        id: record.id,
+        name: record.name,
+        color: record.color,
+        icon: record.icon,
+        totalValueUsd: 0,
+        totalUnrealizedPnlUsd: 0,
+        openLots: 0,
+        disposals: 0,
+        paperWalletValueUsd: 0,
+        unpriced: 0,
+      });
+      continue;
+    }
+    const wdb = openDatabase(path);
+    try {
+      results.push(await walletCompareSummaryFor(record, wdb));
+    } finally {
+      wdb.close();
+    }
+  }
+  return results;
 }
 
 // ---------------------------------------------------------------------------
@@ -4546,6 +5759,16 @@ function registerIpc(): void {
   ipcMain.handle(IPC.STRATEGY_BACKTEST, (_event, rebalanceEveryDays?: number) =>
     getStrategyBacktest(rebalanceEveryDays),
   );
+  ipcMain.handle(IPC.SIMULATION_LAB, () => getSimulationLab());
+  ipcMain.handle(IPC.KOKIBOT_CREW, () => getKokibotCrew(false, { reviewOutcomes: false }));
+  ipcMain.handle(IPC.KOKIBOT_WORKERS_RUN, () => getKokibotCrew(true, { refreshLabStatus: true, refreshReadiness: true, reviewOutcomes: true }));
+  ipcMain.handle(IPC.KOKIBOT_PROPOSALS_APPLY, () => applyKokibotSafeProposals());
+  ipcMain.handle(IPC.KOKIBOT_AUTONOMY_SET, (_event, enabled: boolean) => setKokibotAutonomy(!!enabled));
+  ipcMain.handle(IPC.KOKIBOT_WORKERS_SET, (_event, enabled: boolean) => setKokibotWorkersEnabled(!!enabled));
+  ipcMain.handle(IPC.KOKIBOT_CONTROLLER_AUTO_APPLY_SET, (_event, enabled: boolean) => setKokibotControllerAutoApply(!!enabled));
+  ipcMain.handle(IPC.RESEARCH_INBOX, () => researchInboxView());
+  ipcMain.handle(IPC.RESEARCH_ADD_HYPOTHESIS, (_event, input: ResearchHypothesisInput) => addResearchHypothesis(input));
+  ipcMain.handle(IPC.RESEARCH_VALIDATE_HYPOTHESIS, (_event, hypothesisId: string) => validateResearchHypothesis(hypothesisId));
   ipcMain.handle(IPC.STRATEGY_CONFIG_GET, (): TiltConfig => readStrategyConfig());
   ipcMain.handle(IPC.STRATEGY_CONFIG_SET, (_event, patch: StrategyConfigPatch): TiltConfig =>
     setStrategyConfig(patch),
@@ -4556,9 +5779,11 @@ function registerIpc(): void {
   ipcMain.handle(IPC.PAPER_WALLET_GET, () => getPaperWallet());
   ipcMain.handle(IPC.PAPER_WALLET_SET, (_event, input: PaperPositionInput) => setPaperPosition(input));
   ipcMain.handle(IPC.PAPER_WALLET_CLEAR, () => clearPaperWallet());
-  ipcMain.handle(IPC.PAPER_WALLET_SEED_PORTFOLIO, () => seedPaperWalletFromPortfolio());
   ipcMain.handle(IPC.PAPER_WALLET_SEED_BUDGET, (_event, input: PaperBudgetSeedInput) =>
     seedPaperWalletEvenBudget(input),
+  );
+  ipcMain.handle(IPC.PAPER_WALLET_AUTO_ALLOCATE, (_event, input: PaperAutoAllocateInput) =>
+    autoAllocatePaperWallet(input),
   );
   ipcMain.handle(IPC.PAPER_MONITOR_GET, () => getPaperMonitor());
   ipcMain.handle(IPC.PAPER_MONITOR_SET, (_event, enabled: boolean) => setPaperMonitor(enabled));
@@ -4613,6 +5838,7 @@ function registerIpc(): void {
   );
   ipcMain.handle(IPC.ALERTS_MARK_READ, (): AlertsView => markAlertsRead());
   ipcMain.handle(IPC.ALERTS_CLEAR, (): AlertsView => clearAlerts());
+  ipcMain.handle(IPC.ALERTS_TEST_NOTIFICATION, (): DataOperationResult => testNotification());
   ipcMain.handle(IPC.PRICE_TARGET_ADD, (_event, input: PriceTargetInput): AlertsView =>
     addPriceTarget(input),
   );
@@ -4626,6 +5852,7 @@ function registerIpc(): void {
   ipcMain.handle(IPC.DATA_BACKUP, () => backupData());
   ipcMain.handle(IPC.DATA_RESTORE, () => restoreData());
   ipcMain.handle(IPC.DATA_REVEAL, () => revealDataFolder());
+  ipcMain.handle(IPC.OPEN_EXTERNAL, (_event, url: string) => openExternalUrl(url));
   ipcMain.handle(IPC.CSV_IMPORT, () => importPortfolioCsv());
   ipcMain.handle(IPC.TAX_PACKET_EXPORT, () => exportTaxPacket());
   ipcMain.handle(IPC.LAUNCH_AT_LOGIN_SET, (_event, enabled: boolean): AppInfoView =>
@@ -4635,6 +5862,27 @@ function registerIpc(): void {
   ipcMain.handle(IPC.SETTINGS_SET, (_event, patch: Partial<UserSettings>): UserSettings =>
     saveUserSettings(patch),
   );
+
+  ipcMain.handle(IPC.PROFILE_LIST, (): WalletProfileView[] => listWalletProfilesHandler());
+  ipcMain.handle(IPC.PROFILE_GET_ACTIVE, (): WalletProfileView | null => getActiveWalletProfileHandler());
+  ipcMain.handle(IPC.PROFILE_CREATE, (_event, input: WalletProfileCreateInput): WalletProfileView | null =>
+    createWalletProfileHandler(input),
+  );
+  ipcMain.handle(IPC.PROFILE_UPDATE, (_event, input: WalletProfileUpdateInput): WalletProfileView | null =>
+    updateWalletProfileHandler(input),
+  );
+  ipcMain.handle(IPC.PROFILE_REORDER, (_event, orderedIds: string[]): WalletProfileView[] =>
+    reorderWalletProfilesHandler(orderedIds),
+  );
+  ipcMain.handle(IPC.PROFILE_SWITCH, (_event, id: string) => switchWalletProfileHandler(id));
+  ipcMain.handle(IPC.PROFILE_DUPLICATE, (_event, input: WalletProfileDuplicateInput) =>
+    duplicateWalletProfileHandler(input),
+  );
+  ipcMain.handle(IPC.PROFILE_DELETE_PREVIEW, (_event, id: string) => previewWalletProfileDeleteHandler(id));
+  ipcMain.handle(IPC.PROFILE_DELETE, (_event, id: string): Promise<DataOperationResult> =>
+    deleteWalletProfileHandler(id),
+  );
+  ipcMain.handle(IPC.PROFILE_COMPARE, (_event, ids?: string[]) => compareWalletProfilesHandler(ids));
 }
 
 // ---------------------------------------------------------------------------

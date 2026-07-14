@@ -7,9 +7,9 @@ import type {
   PaperMonitorView,
   AssetRef,
   PaperBacktest,
+  PaperAutoAllocateResult,
   PaperBudgetSeedResult,
   PaperBudgetSeedSource,
-  PortfolioView,
 } from '../../../ipc-types';
 import { actionNotice, reasonLabel, type AlgorithmAction } from '../../../../core/execution';
 import { InfoHint } from './InfoHint';
@@ -202,24 +202,14 @@ function AddCoin({ onAdded }: { onAdded: (v: PaperWalletView) => void }) {
 }
 
 function BudgetSeeder({
-  portfolio,
   onSeed,
 }: {
-  portfolio: PortfolioView | null;
   onSeed: (result: PaperBudgetSeedResult) => void | Promise<void>;
 }) {
-  const hasPortfolio = (portfolio?.holdings.length ?? 0) > 0;
   const [budget, setBudget] = useState('1000');
-  const [source, setSource] = useState<PaperBudgetSeedSource>('tracked');
-  const [sourceTouched, setSourceTouched] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
-  const effectiveSource: PaperBudgetSeedSource = hasPortfolio && !sourceTouched ? 'portfolio' : source;
-
-  useEffect(() => {
-    if (!hasPortfolio && source === 'portfolio') setSource('tracked');
-    if (hasPortfolio && !sourceTouched) setSource('portfolio');
-  }, [hasPortfolio, source, sourceTouched]);
+  const effectiveSource: PaperBudgetSeedSource = 'tracked';
 
   async function submit() {
     const budgetUsd = Number(budget);
@@ -255,10 +245,7 @@ function BudgetSeeder({
           </p>
         </div>
         <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-          <button style={effectiveSource === 'portfolio' ? chipOn : chip} disabled={!hasPortfolio || busy} onClick={() => { setSource('portfolio'); setSourceTouched(true); }}>
-            Current holdings
-          </button>
-          <button style={effectiveSource === 'tracked' ? chipOn : chip} disabled={busy} onClick={() => { setSource('tracked'); setSourceTouched(true); }}>
+          <button style={chipOn} disabled={busy}>
             Tracked coins
           </button>
         </div>
@@ -278,7 +265,78 @@ function BudgetSeeder({
           {busy ? 'Spreading…' : 'Spread budget'}
         </button>
         <span style={{ color: 'var(--text-dim)', fontSize: '0.72rem' }}>
-          {effectiveSource === 'portfolio' ? `${portfolio?.holdings.length ?? 0} imported coin${(portfolio?.holdings.length ?? 0) === 1 ? '' : 's'}` : 'Uses the tracked coin list'}
+          Uses the tracked coin list
+        </span>
+      </div>
+      {message && (
+        <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: '0.74rem', lineHeight: 1.45 }}>
+          {message}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function AutoAllocator({
+  onAllocate,
+}: {
+  onAllocate: (result: PaperAutoAllocateResult) => void | Promise<void>;
+}) {
+  const [amount, setAmount] = useState('250');
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+
+  async function submit() {
+    const amountUsd = Number(amount);
+    if (!Number.isFinite(amountUsd) || amountUsd <= 0 || busy) return;
+    setBusy(true);
+    setMessage(null);
+    try {
+      const result = await window.kokincrypto.autoAllocatePaperWallet({ amountUsd });
+      await onAllocate(result);
+      if (result.usedSymbols.length === 0 || result.investedUsd <= 0) {
+        setMessage('No priced target coins were available, so the paper wallet was left unchanged.');
+      } else {
+        const skipped = result.skippedSymbols.length > 0
+          ? ` Skipped ${result.skippedSymbols.slice(0, 5).join(', ')}${result.skippedSymbols.length > 5 ? '…' : ''}.`
+          : '';
+        setMessage(
+          `Added ${fmtUsd(result.investedUsd, 0)} across ${result.usedSymbols.length} coin${result.usedSymbols.length === 1 ? '' : 's'} from ${result.source === 'targets' ? 'saved targets' : 'tracked coins'}.${result.activeRunAdjusted ? ' Active run baseline adjusted.' : ''}${skipped}`,
+        );
+      }
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : 'Auto allocation failed.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="glass-card" style={{ padding: '1rem 1.25rem', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.75rem', alignItems: 'flex-start', flexWrap: 'wrap' }}>
+        <div style={{ minWidth: 240, flex: '1 1 360px' }}>
+          <span className="eyebrow">Auto allocator</span>
+          <p style={{ margin: '0.35rem 0 0', fontSize: '0.78rem', color: 'var(--text-muted)', lineHeight: 1.45 }}>
+            Add a new paper-only amount using saved allocation targets. If no targets are saved, it falls back to tracked coins. This does not change Bot budget.
+          </p>
+        </div>
+      </div>
+      <div style={{ display: 'flex', gap: '0.55rem', alignItems: 'center', flexWrap: 'wrap' }}>
+        <input
+          type="number"
+          min="1"
+          step="25"
+          value={amount}
+          onChange={(e) => setAmount(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter') void submit(); }}
+          aria-label="Paper auto allocation amount in dollars"
+          style={{ width: 150 }}
+        />
+        <button className="btn-primary" disabled={busy || !(Number(amount) > 0)} onClick={() => void submit()}>
+          {busy ? 'Allocating…' : 'Auto allocate'}
+        </button>
+        <span style={{ color: 'var(--text-dim)', fontSize: '0.72rem' }}>
+          Adds to the current paper wallet
         </span>
       </div>
       {message && (
@@ -506,7 +564,6 @@ const CADENCE_OPTS: { label: string; days: number }[] = [
 
 export function PaperWalletPanel() {
   const [wallet, setWallet] = useState<PaperWalletView | null>(null);
-  const [portfolio, setPortfolio] = useState<PortfolioView | null>(null);
   const [monitor, setMonitor] = useState<PaperMonitorView | null>(null);
   const [activity, setActivity] = useState<PaperActivityView | null>(null);
   const [alerts, setAlerts] = useState<AlertsView | null>(null);
@@ -520,7 +577,6 @@ export function PaperWalletPanel() {
 
   const load = useCallback(() => {
     void window.kokincrypto.getPaperWallet().then(setWallet);
-    void window.kokincrypto.getPortfolioView().then(setPortfolio);
     void window.kokincrypto.getPaperMonitor().then(setMonitor);
     void window.kokincrypto.getPaperActivity().then(setActivity);
     void window.kokincrypto.getAlerts().then(setAlerts);
@@ -551,18 +607,15 @@ export function PaperWalletPanel() {
     setBt(null);
   }
 
-  async function seedFromPortfolio() {
-    const v = await window.kokincrypto.seedPaperWalletFromPortfolio();
-    setWallet(v);
-    setPortfolio(await window.kokincrypto.getPortfolioView());
+  async function seedFromBudget(result: PaperBudgetSeedResult) {
+    setWallet(result.wallet);
     setMonitor(await window.kokincrypto.getPaperMonitor());
     setActivity(await window.kokincrypto.getPaperActivity());
     setBt(null);
   }
 
-  async function seedFromBudget(result: PaperBudgetSeedResult) {
+  async function autoAllocated(result: PaperAutoAllocateResult) {
     setWallet(result.wallet);
-    setPortfolio(await window.kokincrypto.getPortfolioView());
     setMonitor(await window.kokincrypto.getPaperMonitor());
     setActivity(await window.kokincrypto.getPaperActivity());
     setBt(null);
@@ -576,7 +629,6 @@ export function PaperWalletPanel() {
     setActivity(await window.kokincrypto.startPaperRun());
     setMonitor(await window.kokincrypto.getPaperMonitor());
     setWallet(await window.kokincrypto.getPaperWallet());
-    setPortfolio(await window.kokincrypto.getPortfolioView());
   }
 
   async function endRun() {
@@ -603,9 +655,8 @@ export function PaperWalletPanel() {
   }
 
   const hasPositions = (wallet?.positions.length ?? 0) > 0;
-  const hasImportedHoldings = (portfolio?.holdings.length ?? 0) > 0 && (portfolio?.totalValueUsd ?? 0) > 0;
-  const canStartRun = hasPositions || hasImportedHoldings;
-  const runSourceLabel = hasPositions ? 'paper wallet' : hasImportedHoldings ? 'imported portfolio snapshot' : 'paper wallet or imported holdings';
+  const canStartRun = hasPositions;
+  const runSourceLabel = hasPositions ? 'paper wallet' : 'empty paper wallet';
   const runActive = monitor?.enabled ?? false;
   const runStartedAt = monitor?.baselineAt ?? null;
   const runMs = runStartedAt !== null
@@ -632,29 +683,9 @@ export function PaperWalletPanel() {
 
       <AddCoin onAdded={(v) => { setWallet(v); void window.kokincrypto.getPaperMonitor().then(setMonitor); void window.kokincrypto.getPaperActivity().then(setActivity); setBt(null); }} />
 
-      <BudgetSeeder portfolio={portfolio} onSeed={seedFromBudget} />
+      <BudgetSeeder onSeed={seedFromBudget} />
 
-      <div className="glass-card" style={{ padding: '1rem 1.25rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
-        <div style={{ minWidth: 240, flex: '1 1 360px' }}>
-          <span className="eyebrow">Paper from real holdings</span>
-          <p style={{ margin: '0.35rem 0 0', fontSize: '0.78rem', color: 'var(--text-muted)', lineHeight: 1.45 }}>
-            Copy the current portfolio into paper mode as a snapshot. Starting a new run also uses imported holdings automatically when the paper wallet is empty.
-          </p>
-          {monitor && (
-            <p style={{ margin: '0.35rem 0 0', fontSize: '0.72rem', color: 'var(--text-dim)' }}>
-              Paper run {monitor.enabled ? 'active' : 'inactive'}
-              {monitor.baselineUsd !== null
-                ? ` · baseline ${fmtUsd(monitor.baselineUsd, 0)} · ${monitor.returnPct !== null ? fmtPct(monitor.returnPct) : '+0.0%'}`
-                : ' · no baseline yet'}
-            </p>
-          )}
-        </div>
-        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
-          <button className="btn-ghost" onClick={() => void seedFromPortfolio()}>
-            Copy current portfolio
-          </button>
-        </div>
-      </div>
+      <AutoAllocator onAllocate={autoAllocated} />
 
       <div className="glass-card" style={{ padding: '1rem 1.25rem', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
@@ -664,8 +695,8 @@ export function PaperWalletPanel() {
               {autoTrade?.mode === 'paper' && !autoTrade.killed
                 ? 'Paper mode is armed. The hourly paper loop can apply simulated fills to this wallet; no real Coinbase orders.'
                 : autoTrade?.killed
-                  ? 'Halted. Paper/live notices are paused until the kill switch is off.'
-                  : 'Tracking only. Paper/live notices appear here once Auto · Paper is armed.'}
+                  ? 'Halted. Paper notices are paused until the kill switch is off.'
+                  : 'Tracking only. Paper notices appear here once Auto · Paper is armed.'}
             </p>
           </div>
           {(activity?.events.length || activity?.trades.length || activity?.equity.length) ? (
@@ -736,7 +767,7 @@ export function PaperWalletPanel() {
 
         {(activity?.events.length ?? 0) === 0 && (activity?.trades.length ?? 0) === 0 ? (
           <p style={{ margin: 0, color: 'var(--text-dim)', fontSize: '0.8rem' }}>
-            No paper activity yet. Start a paper run from the sim wallet or the imported portfolio to begin the simulated record.
+            No paper activity yet. Fund the isolated Paper wallet, then start a paper run to begin the simulated record.
           </p>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>

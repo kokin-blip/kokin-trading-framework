@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import { InfoHint } from './InfoHint';
-import type { PerformanceSummary, PortfolioSnapshot } from '../../../ipc-types';
+import type { BotView, PerformanceSummary, PortfolioSnapshot } from '../../../ipc-types';
 
 function fmtUsd(n: number | null, dp = 0): string {
   if (n === null) return '—';
@@ -18,6 +18,12 @@ function signedUsd(n: number | null): string {
 function pct(n: number | null, dp = 1): string {
   if (n === null) return '—';
   return `${n >= 0 ? '+' : ''}${n.toFixed(dp)}%`;
+}
+
+function readinessLabel(status: string | null | undefined): string {
+  if (status === 'clears_paper_gate') return 'Clears paper gate';
+  if (status === 'watching') return 'Watching';
+  return 'Not ready';
 }
 
 function pnlColor(n: number | null): string {
@@ -103,12 +109,16 @@ function Stat({ label, value, hint, color }: { label: string; value: string; hin
 
 export function PerformancePanel() {
   const [perf, setPerf] = useState<PerformanceSummary | null>(null);
+  const [bot, setBot] = useState<BotView | null>(null);
 
   useEffect(() => {
     let alive = true;
     const load = () => {
       void window.kokincrypto.getPerformanceView().then((p) => {
         if (alive) setPerf(p);
+      });
+      void window.kokincrypto.getBotView().then((v) => {
+        if (alive) setBot(v);
       });
     };
     load();
@@ -135,6 +145,32 @@ export function PerformancePanel() {
         <h1 className="display" style={{ margin: 0, fontSize: '1.75rem', lineHeight: 1.05 }}>
           How your portfolio has grown.
         </h1>
+      </div>
+
+      <div className="glass-card" style={{ padding: '1rem 1.15rem' }}>
+        <span className="eyebrow">Bot real-readiness · paper only</span>
+        <div style={{ display: 'flex', gap: '0.8rem', flexWrap: 'wrap', marginTop: '0.65rem' }}>
+          <div style={{ flex: '1 1 150px' }}>
+            <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>Status</div>
+            <div style={{ fontSize: '0.95rem', fontWeight: 800 }}>{readinessLabel(bot?.realReadiness?.status)}</div>
+          </div>
+          <div style={{ flex: '1 1 150px' }}>
+            <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>Net edge after costs</div>
+            <div style={{ fontSize: '0.95rem', fontWeight: 750 }}>{pct(bot?.realReadiness?.netEdgeAfterCostsPct ?? null)}</div>
+          </div>
+          <div style={{ flex: '1 1 150px' }}>
+            <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>Annual cost drag</div>
+            <div style={{ fontSize: '0.95rem', fontWeight: 750 }}>{pct(bot?.realReadiness?.annualCostDragPct ?? null)}</div>
+          </div>
+          <div style={{ flex: '1 1 150px' }}>
+            <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>Blocked edge/cost trades</div>
+            <div style={{ fontSize: '0.95rem', fontWeight: 750 }}>{bot?.plan?.blockedByProfitability ?? 0}</div>
+          </div>
+          <div style={{ flex: '1 1 150px' }}>
+            <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>Forward paper days</div>
+            <div style={{ fontSize: '0.95rem', fontWeight: 750 }}>{bot?.realReadiness?.forwardPaperDays ?? 0}</div>
+          </div>
+        </div>
       </div>
 
       {perf === null ? (

@@ -33,6 +33,15 @@ function AddLot({ onAdded }: { onAdded: (v: PortfolioView) => void }) {
   const [date, setDate] = useState('');
   const seq = useRef(0);
 
+  function reset() {
+    setQuery('');
+    setPicked(null);
+    setQuantity('');
+    setCost('');
+    setDate('');
+    setResults([]);
+  }
+
   useEffect(() => {
     const q = query.trim();
     if (q.length < 1 || picked) {
@@ -60,12 +69,7 @@ function AddLot({ onAdded }: { onAdded: (v: PortfolioView) => void }) {
       ...(acquiredAt !== undefined && Number.isFinite(acquiredAt) ? { acquiredAt } : {}),
     });
     onAdded(v);
-    setQuery('');
-    setPicked(null);
-    setQuantity('');
-    setCost('');
-    setDate('');
-    setResults([]);
+    reset();
   }
 
   return (
@@ -145,6 +149,9 @@ function AddLot({ onAdded }: { onAdded: (v: PortfolioView) => void }) {
             onClick={() => void submit()}
           >
             Add lot
+          </button>
+          <button className="btn-ghost" onClick={reset}>
+            Reset
           </button>
         </div>
       ) : (
@@ -391,24 +398,42 @@ export function PortfolioPanel() {
   const [p, setP] = useState<PortfolioView | null>(null);
   const [yields, setYields] = useState<Record<string, CoinYield>>({});
   const [expanded, setExpanded] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+
+  async function refreshPortfolio() {
+    setBusy(true);
+    const [v, y] = await Promise.all([
+      window.kokincrypto.getPortfolioView(),
+      window.kokincrypto.getYields(),
+    ]);
+    setP(v);
+    setYields(y);
+    setBusy(false);
+  }
 
   useEffect(() => {
-    let alive = true;
-    const load = () => {
-      void window.kokincrypto.getPortfolioView().then((v) => {
-        if (alive) setP(v);
-      });
-    };
-    load();
-    void window.kokincrypto.getYields().then((y) => {
-      if (alive) setYields(y);
-    });
-    const t = setInterval(load, 30_000);
+    void refreshPortfolio();
+    const t = setInterval(() => void refreshPortfolio(), 30_000);
     return () => {
-      alive = false;
       clearInterval(t);
     };
   }, []);
+
+  async function importCsv() {
+    setBusy(true);
+    setMsg(null);
+    const r = await window.kokincrypto.importPortfolioCsv();
+    if (r.ok) {
+      setMsg(
+        `Imported ${r.importedLots} lot${r.importedLots === 1 ? '' : 's'} and ${r.importedDisposals} disposal${r.importedDisposals === 1 ? '' : 's'}.`,
+      );
+      setP(await window.kokincrypto.getPortfolioView());
+    } else {
+      setMsg(r.error ?? 'Import cancelled.');
+    }
+    setBusy(false);
+  }
 
   const totalUp = (p?.totalUnrealizedPnlUsd ?? 0) >= 0;
   const holdings = p?.holdings ?? [];
@@ -423,13 +448,24 @@ export function PortfolioPanel() {
         gap: '1.25rem',
       }}
     >
-      <div className="fade-up">
-        <p className="eyebrow" style={{ marginBottom: '0.4rem' }}>
-          Portfolio
-        </p>
-        <h1 className="display" style={{ margin: 0, fontSize: '1.75rem', lineHeight: 1.05 }}>
-          What you hold, valued live.
-        </h1>
+      <div className="fade-up" style={{ display: 'flex', justifyContent: 'space-between', gap: '1rem', alignItems: 'flex-start', flexWrap: 'wrap' }}>
+        <div>
+          <p className="eyebrow" style={{ marginBottom: '0.4rem' }}>
+            Portfolio
+          </p>
+          <h1 className="display" style={{ margin: 0, fontSize: '1.75rem', lineHeight: 1.05 }}>
+            What you hold, valued live.
+          </h1>
+          {msg && <p style={{ margin: '0.35rem 0 0', color: 'var(--accent)', fontSize: '0.76rem' }}>{msg}</p>}
+        </div>
+        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+          <button className="btn-ghost" disabled={busy} onClick={() => void refreshPortfolio()}>
+            {busy ? 'Working…' : 'Refresh'}
+          </button>
+          <button className="btn-ghost" disabled={busy} onClick={() => void importCsv()}>
+            Import CSV
+          </button>
+        </div>
       </div>
 
       {/* Totals */}

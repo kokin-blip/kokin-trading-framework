@@ -19,6 +19,30 @@ function usd(n: number): string {
   return `$${Math.abs(n).toLocaleString('en-US', { maximumFractionDigits: 0 })}`;
 }
 
+function signedPct(n: number | null, dp = 1): string {
+  if (n === null) return '—';
+  return `${n >= 0 ? '+' : ''}${n.toFixed(dp)}%`;
+}
+
+function readinessLabel(status: string | null | undefined): string {
+  if (status === 'clears_paper_gate') return 'Clears paper gate';
+  if (status === 'watching') return 'Watching';
+  return 'Not ready';
+}
+
+function readinessColor(status: string | null | undefined): string {
+  if (status === 'clears_paper_gate') return 'var(--tier-low)';
+  if (status === 'watching') return 'var(--tier-medium)';
+  return 'var(--tier-high)';
+}
+
+function riskStageLabel(stage: string | null | undefined): string {
+  if (stage === 'hard_stop') return 'Hard stop';
+  if (stage === 'defense') return 'Defense';
+  if (stage === 'caution') return 'Caution';
+  return 'Normal';
+}
+
 function countdown(ms: number): string {
   if (ms <= 0) return 'due now';
   const m = Math.floor(ms / 60_000);
@@ -115,6 +139,7 @@ export function BotPanel() {
   const [budgetInput, setBudgetInput] = useState(100);
   const [fundingSource, setFundingSource] = useState<'usdc_balance' | 'debit_card'>('usdc_balance');
   const [granting, setGranting] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -141,6 +166,32 @@ export function BotPanel() {
   }, []);
 
   const refresh = () => void window.kokincrypto.getBotView().then(setView);
+
+  async function copySummary() {
+    if (!view) return;
+    const lines = [
+      `kokincrypto bot summary (${new Date(view.asOf).toLocaleString()})`,
+      `status: ${status.label}`,
+      `strategy: ${view.state.strategy === 'auto' ? `Auto -> ${runningLabel}` : runningLabel}`,
+      `reason: ${view.state.pickReason ?? 'none'}`,
+      `monitor: ${view.monitorEnabled ? 'on' : 'off'}`,
+      `armed: ${view.armed ? 'yes' : 'no'}`,
+      `killSwitch: ${view.state.killed ? 'on' : 'off'}`,
+      `managedBudget: ${view.managedBudget ? usd(view.managedBudget.amountUsd) : 'none'}`,
+      `dryPowder: ${usd(view.dryPowderUsd)}`,
+      `realReadiness: ${readinessLabel(view.realReadiness?.status)}`,
+      `netEdgeAfterCosts: ${signedPct(view.realReadiness?.netEdgeAfterCostsPct ?? null)}`,
+      `annualCostDrag: ${signedPct(view.realReadiness?.annualCostDragPct ?? null)}`,
+      `blockedByProfitability: ${view.plan?.blockedByProfitability ?? 0}`,
+      `liveTrading: disabled`,
+    ].join('\n');
+    try {
+      await navigator.clipboard.writeText(lines);
+      setMsg('Bot summary copied.');
+    } catch {
+      setMsg(lines);
+    }
+  }
 
   const status = useMemo(() => {
     if (!view) return { label: 'LOADING…', color: 'var(--text-dim)' };
@@ -170,6 +221,12 @@ export function BotPanel() {
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.8rem', flexWrap: 'wrap' }}>
           <span style={{ fontSize: '0.78rem', fontWeight: 800, letterSpacing: '0.04em', color: status.color }}>{status.label}</span>
           <InfoHint id="botTab" />
+          <button className="btn-ghost" disabled={!view} onClick={() => void copySummary()}>
+            Copy summary
+          </button>
+          <button className="btn-ghost" onClick={refresh}>
+            Refresh
+          </button>
           {view && (
             <span style={{ marginLeft: 'auto', fontSize: '0.7rem', color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>
               {view.nextRunAt !== null
@@ -187,7 +244,54 @@ export function BotPanel() {
         <p style={{ margin: '0.45rem 0 0', fontSize: '0.62rem', color: 'var(--text-dim)' }}>
           Everything below is SIMULATED — paper money, no real orders. LIVE execution does not exist in this build.
         </p>
+        {msg && <p style={{ margin: '0.35rem 0 0', fontSize: '0.7rem', color: 'var(--accent)', whiteSpace: 'pre-wrap' }}>{msg}</p>}
       </div>
+
+      {view && (
+        <div className="glass-card" style={{ padding: '1rem 1.15rem' }}>
+          <span className="eyebrow">Real-readiness · paper only</span>
+          <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', marginTop: '0.65rem' }}>
+            <div style={{ flex: '1 1 160px' }}>
+              <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>Status</div>
+              <div style={{ fontSize: '0.95rem', fontWeight: 800, color: readinessColor(view.realReadiness?.status) }}>
+                {readinessLabel(view.realReadiness?.status)}
+              </div>
+            </div>
+            <div style={{ flex: '1 1 140px' }}>
+              <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>Net edge after costs</div>
+              <div style={{ fontSize: '0.95rem', fontWeight: 750 }}>{signedPct(view.realReadiness?.netEdgeAfterCostsPct ?? null)}</div>
+            </div>
+            <div style={{ flex: '1 1 140px' }}>
+              <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>Annual cost drag</div>
+              <div style={{ fontSize: '0.95rem', fontWeight: 750 }}>{signedPct(view.realReadiness?.annualCostDragPct ?? null)}</div>
+            </div>
+            <div style={{ flex: '1 1 140px' }}>
+              <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>Forward paper days</div>
+              <div style={{ fontSize: '0.95rem', fontWeight: 750 }}>{view.realReadiness?.forwardPaperDays ?? 0}</div>
+            </div>
+            <div style={{ flex: '1 1 170px' }}>
+              <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>Trades blocked by edge &lt; costs</div>
+              <div style={{ fontSize: '0.95rem', fontWeight: 750 }}>{view.plan?.blockedByProfitability ?? 0}</div>
+            </div>
+            <div style={{ flex: '1 1 150px' }}>
+              <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>Expected shortfall</div>
+              <div style={{ fontSize: '0.95rem', fontWeight: 750 }}>{view.realReadiness ? signedPct(-view.realReadiness.expectedShortfallPct) : '—'}</div>
+            </div>
+            <div style={{ flex: '1 1 150px' }}>
+              <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>Drawdown state</div>
+              <div style={{ fontSize: '0.95rem', fontWeight: 750 }}>{riskStageLabel(view.realReadiness?.drawdownState)}</div>
+            </div>
+          </div>
+          <p style={{ margin: '0.55rem 0 0', fontSize: '0.62rem', color: 'var(--text-dim)', lineHeight: 1.5 }}>
+            Readiness can improve only from forward paper results recorded after this gate starts; retuned historical backtests can only move it to watching.
+          </p>
+          {view.realReadiness?.summary && (
+            <p style={{ margin: '0.35rem 0 0', fontSize: '0.68rem', color: 'var(--text-muted)', lineHeight: 1.45 }}>
+              {view.realReadiness.summary}
+            </p>
+          )}
+        </div>
+      )}
 
       {/* Managed budget — explicit consent, paper only */}
       {view && (
@@ -294,8 +398,8 @@ export function BotPanel() {
             </div>
           )}
           <p style={{ margin: '0.55rem 0 0', fontSize: '0.6rem', color: 'var(--text-dim)', lineHeight: 1.5 }}>
-            Granting seeds the paper wallet to this amount — no real money moves, ever, in this build. The grant (amount + funding choice)
-            is the consent record a future live sleeve would require, and live stays disabled until the evidence gate is fully met.
+            Granting records a paper-only budget consent — it does not fund, seed, or resize the isolated Paper wallet. Use the Paper tab allocator
+            when you want Paper capital. No real money moves, ever, and live stays disabled until the evidence gate is fully met.
           </p>
         </div>
       )}
@@ -309,8 +413,8 @@ export function BotPanel() {
           <div style={{ display: 'flex', gap: '0.55rem', flexWrap: 'wrap', marginTop: '0.7rem', alignItems: 'stretch' }}>
             <Stage n={1} title="Read market" active={running !== null}>
               {view.planSource
-                ? `Pricing the ${view.planSource === 'paper' ? 'paper wallet' : 'real portfolio (what-if)'} live.`
-                : 'Waiting for holdings to price.'}
+                ? 'Pricing the isolated paper wallet live.'
+                : 'Waiting for paper wallet funding.'}
             </Stage>
             <Stage n={2} title="Pick strategy" active={running !== null}>
               {view.state.strategy === 'auto' ? `Auto picked ${runningLabel} from the scoreboard.` : `${runningLabel} (your manual pick).`}
@@ -353,6 +457,8 @@ export function BotPanel() {
                 view.plan.skipped.length > 0 || view.plan.warnings.length > 0 ? (
                   <>
                     {view.plan.skipped.length} trade{view.plan.skipped.length === 1 ? '' : 's'} blocked
+                    {view.plan.blockedByProfitability > 0 ? ` · ${view.plan.blockedByProfitability} edge/cost` : ''}
+                    {view.plan.riskState.stage !== 'normal' ? ` · risk ${riskStageLabel(view.plan.riskState.stage).toLowerCase()}` : ''}
                     {view.plan.warnings[0] ? ` — ${view.plan.warnings[0]}` : ''}
                   </>
                 ) : (
@@ -368,6 +474,31 @@ export function BotPanel() {
                 : 'On target — the bot would hold.'}
             </Stage>
           </div>
+
+          {view.plan && (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(145px, 1fr))', gap: '0.55rem', marginTop: '0.7rem', fontSize: '0.68rem' }}>
+              <div style={{ padding: '0.45rem 0.55rem', border: '1px solid var(--border)', borderRadius: '0.5rem' }}>
+                <div style={{ color: 'var(--text-dim)' }}>Risk stage</div>
+                <strong>{riskStageLabel(view.plan.riskState.stage)}</strong>
+              </div>
+              <div style={{ padding: '0.45rem 0.55rem', border: '1px solid var(--border)', borderRadius: '0.5rem' }}>
+                <div style={{ color: 'var(--text-dim)' }}>Max gross exposure</div>
+                <strong>{view.plan.riskState.maxGrossExposurePct.toFixed(0)}%</strong>
+              </div>
+              <div style={{ padding: '0.45rem 0.55rem', border: '1px solid var(--border)', borderRadius: '0.5rem' }}>
+                <div style={{ color: 'var(--text-dim)' }}>Expected shortfall</div>
+                <strong>{signedPct(-view.plan.riskState.expectedShortfallPct)}</strong>
+              </div>
+              <div style={{ padding: '0.45rem 0.55rem', border: '1px solid var(--border)', borderRadius: '0.5rem' }}>
+                <div style={{ color: 'var(--text-dim)' }}>Market quality</div>
+                <strong>{view.plan.marketQuality.stale ? 'Stale' : `${(view.plan.marketQuality.liquidityScore * 100).toFixed(0)}%`}</strong>
+              </div>
+              <div style={{ padding: '0.45rem 0.55rem', border: '1px solid var(--border)', borderRadius: '0.5rem' }}>
+                <div style={{ color: 'var(--text-dim)' }}>Spread + slippage</div>
+                <strong>{(view.plan.marketQuality.spreadBps + view.plan.marketQuality.slippageBps + view.plan.marketQuality.impactBps).toFixed(0)} bps</strong>
+              </div>
+            </div>
+          )}
 
           {view.plan && view.plan.legs.length > 0 && (
             <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap', marginTop: '0.7rem' }}>
@@ -386,6 +517,15 @@ export function BotPanel() {
                 >
                   {leg.side.toUpperCase()} {usd(leg.amountUsd)} {leg.symbol}
                 </span>
+              ))}
+            </div>
+          )}
+          {view.plan && view.plan.skipped.length > 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', marginTop: '0.65rem' }}>
+              {view.plan.skipped.slice(0, 5).map((s, i) => (
+                <div key={`${s.symbol}-${s.side}-${i}`} style={{ fontSize: '0.64rem', color: 'var(--text-muted)' }}>
+                  {s.side.toUpperCase()} {s.symbol}: {s.reason}
+                </div>
               ))}
             </div>
           )}

@@ -11,23 +11,28 @@ and Windows recipients use the SmartScreen "More info" -> "Run anyway" flow in
 pnpm verify
 ```
 
-## 2. Build the macOS DMG
+`pnpm verify` intentionally rebuilds native modules for terminal Node before tests,
+then rebuilds for Electron packaging, then restores the terminal Node build.
+
+## 2. Build local macOS artifacts
 
 ```bash
 pnpm app:dist
 ```
 
-Expected artifacts:
+Expected artifacts for v0.1.1:
 
-- `dist/kokincrypto-0.1.0-arm64.dmg`
-- `dist/kokincrypto-0.1.0-arm64-mac.zip`
+- `dist/kokincrypto-0.1.1-mac-arm64.dmg`
+- `dist/kokincrypto-0.1.1-mac-arm64.zip`
 
 ## 3. Mount-check the macOS DMG
 
 ```bash
-hdiutil attach -nobrowse -noautoopen dist/kokincrypto-0.1.0-arm64.dmg
-ls "/Volumes/kokincrypto 0.1.0-arm64"
-hdiutil detach "/Volumes/kokincrypto 0.1.0-arm64"
+hdiutil verify dist/kokincrypto-0.1.1-mac-arm64.dmg
+MOUNT=$(hdiutil attach -nobrowse -noautoopen dist/kokincrypto-0.1.1-mac-arm64.dmg | awk '/\/Volumes\// {print substr($0,index($0,"/Volumes/")); exit}')
+ls "$MOUNT"
+hdiutil detach "$MOUNT"
+unzip -t dist/kokincrypto-0.1.1-mac-arm64.zip
 ```
 
 The mounted volume must contain:
@@ -36,31 +41,35 @@ The mounted volume must contain:
 - `Applications`
 - `READ FIRST - Getting Started.md`
 
-## 4. Build Windows artifacts
+## 4. Publish the prerelease
 
-Use the manual GitHub Actions workflow, **Release build**, so Windows native modules
-are rebuilt on Windows. The Windows job runs:
+Use the manual GitHub Actions workflow, **Release build**, with:
 
-```bash
-pnpm verify
-pnpm app:dist:win
-```
+- tag: `v0.1.1`
+- version: `0.1.1`
+- title: `kokincrypto v0.1.1`
+- prerelease: `true`
 
-Expected Windows artifacts:
+The workflow builds on native macOS/Windows runners, attaches the real installer
+assets to the GitHub Release, publishes `SHA256SUMS.txt` and `INSTALL.md`, then
+fresh-downloads the published assets and verifies them.
 
-- `dist/kokincrypto-0.1.0-win-x64.exe`
-- `dist/kokincrypto-0.1.0-win-x64.zip`
+Expected release assets:
 
-The installed/extracted app must include `READ FIRST - Getting Started (Windows).md`.
+- `kokincrypto-0.1.1-mac-arm64.dmg`
+- `kokincrypto-0.1.1-mac-arm64.zip`
+- `kokincrypto-0.1.1-win-x64-setup.exe`
+- `kokincrypto-0.1.1-win-x64-portable.zip`
+- `SHA256SUMS.txt`
+- `INSTALL.md`
 
-## 5. Optional secret check
+## 5. Supersede v0.1.0
 
-The app should never ship `.env`, SQLite data, or key values. Before sharing a build,
-you can grep for any known local key value against `out/`, `dist/mac-arm64/`, and the
-mounted DMG. For Windows artifacts, inspect the uploaded installer/zip from the GitHub
-Actions run. A clean result is no matches.
+The release workflow prepends a superseded notice to `v0.1.0` after `v0.1.1`
+publishes successfully. If the workflow cannot edit that release, do it manually
+before sharing the new links.
 
 ## 6. Share
 
-Send the `.dmg` to Mac users and the `.exe` installer or `.zip` fallback to Windows
-users. Each platform has its guide bundled with the app.
+Send users the GitHub Release link and tell them to download only the listed assets,
+not GitHub's automatic "Source code" zip/tar.gz downloads.
