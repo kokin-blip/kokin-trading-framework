@@ -43,6 +43,10 @@ function getIznobLanguage(): IznobLanguage {
   return localStorage.getItem('iznob_language') === 'es' ? 'es' : 'en';
 }
 
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 const WALLET_CHAINS: { id: WalletChain; label: string }[] = [
   { id: 'bitcoin', label: 'Bitcoin' },
   { id: 'ethereum', label: 'Ethereum' },
@@ -341,19 +345,39 @@ export function SettingsPanel() {
     if (!advKey.trim()) return;
     setAdvBusy(true);
     setAdvMsg(null);
-    const s = await window.kokincrypto.connectAdvisor(advKey);
-    setAdv(s);
-    void window.kokincrypto.getSocialStatus().then(setSocial);
-    setAdvKey('');
-    setAdvMsg(s.aiConnected ? 'AI connected — ask the advisor anything.' : 'Could not save the key.');
-    setAdvBusy(false);
+    try {
+      const s = await window.kokincrypto.connectAdvisor(advKey);
+      setAdv(s);
+      setSocial((current) =>
+        current ? { ...current, geminiConnected: s.aiConnected } : current,
+      );
+      if (s.aiConnected) setAdvKey('');
+      setAdvMsg(
+        s.aiConnected
+          ? 'AI connected — ask the advisor anything to test the key.'
+          : 'Could not save the key.',
+      );
+    } catch (error) {
+      setAdvMsg(`Could not save the Gemini key: ${errorMessage(error)}`);
+    } finally {
+      setAdvBusy(false);
+    }
   }
   async function disconnectAdvisor() {
     setAdvBusy(true);
-    setAdv(await window.kokincrypto.disconnectAdvisor());
-    void window.kokincrypto.getSocialStatus().then(setSocial);
-    setAdvMsg('Disconnected — the advisor still works with scripted help.');
-    setAdvBusy(false);
+    setAdvMsg(null);
+    try {
+      const status = await window.kokincrypto.disconnectAdvisor();
+      setAdv(status);
+      setSocial((current) =>
+        current ? { ...current, geminiConnected: status.aiConnected } : current,
+      );
+      setAdvMsg('Disconnected — the advisor still works with scripted help.');
+    } catch (error) {
+      setAdvMsg(`Could not disconnect Gemini: ${errorMessage(error)}`);
+    } finally {
+      setAdvBusy(false);
+    }
   }
 
 
@@ -401,33 +425,57 @@ export function SettingsPanel() {
   async function connectCb() {
     if (!cbKey.trim() || !cbSecret.trim()) return;
     setCbBusy(true);
-    setCbMsg(null);
-    const s = await window.kokincrypto.connectCoinbase({ key: cbKey, secret: cbSecret });
-    setCb(s);
-    setCbKey('');
-    setCbSecret('');
-    setCbMsg(s.connected ? 'Connected. Click “Sync now” to import your holdings.' : 'Could not save the key.');
-    setCbBusy(false);
+    setCbMsg('Validating and syncing…');
+    try {
+      const result = await window.kokincrypto.connectCoinbase({ key: cbKey, secret: cbSecret });
+      setCb(result.status);
+      if (result.status.connected) {
+        setCbKey('');
+        setCbSecret('');
+      }
+      setCbMsg(
+        result.error
+          ? result.status.connected
+            ? `Connected, but the initial sync failed: ${result.error}`
+            : `Connection failed: ${result.error}`
+          : `Connected and imported ${result.imported} holding${result.imported === 1 ? '' : 's'} from Coinbase.`,
+      );
+    } catch (error) {
+      setCbMsg(`Connection failed: ${errorMessage(error)}`);
+    } finally {
+      setCbBusy(false);
+    }
   }
 
   async function syncCb() {
     setCbBusy(true);
     setCbMsg('Syncing…');
-    const r = await window.kokincrypto.syncCoinbase();
-    setCbMsg(
-      r.error
-        ? `Sync failed: ${r.error}. Confirm the key is Coinbase Advanced Trade, read-only, and pasted with its full private key.`
-        : `Imported ${r.imported} holding${r.imported === 1 ? '' : 's'} from Coinbase — see the Portfolio tab.`,
-    );
-    setCbBusy(false);
+    try {
+      const r = await window.kokincrypto.syncCoinbase();
+      setCbMsg(
+        r.error
+          ? `Sync failed: ${r.error}. Confirm the key is Coinbase Advanced Trade, read-only, and pasted with its full private key.`
+          : `Imported ${r.imported} holding${r.imported === 1 ? '' : 's'} from Coinbase — see the Portfolio tab.`,
+      );
+    } catch (error) {
+      setCbMsg(`Sync failed: ${errorMessage(error)}`);
+    } finally {
+      setCbBusy(false);
+    }
   }
 
   async function disconnectCb() {
     setCbBusy(true);
-    const r = await window.kokincrypto.disconnectCoinbase();
-    setCb(r.status);
-    setCbMsg('Disconnected — Coinbase-synced holdings removed (manual lots kept).');
-    setCbBusy(false);
+    setCbMsg(null);
+    try {
+      const r = await window.kokincrypto.disconnectCoinbase();
+      setCb(r.status);
+      setCbMsg('Disconnected — Coinbase-synced holdings removed (manual lots kept).');
+    } catch (error) {
+      setCbMsg(`Could not disconnect Coinbase: ${errorMessage(error)}`);
+    } finally {
+      setCbBusy(false);
+    }
   }
 
   function pickTheme(id: string) {
@@ -918,7 +966,7 @@ export function SettingsPanel() {
             onClick={() => void connectCb()}
             style={{ alignSelf: 'flex-start' }}
           >
-            {cbBusy ? 'Connecting…' : 'Connect'}
+            {cbBusy ? 'Connecting and syncing…' : 'Connect & sync'}
           </button>
         </div>
       )}

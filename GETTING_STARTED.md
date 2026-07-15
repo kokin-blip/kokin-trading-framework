@@ -50,6 +50,14 @@ If you want your real balances imported automatically, you can add a Coinbase AP
 
 You can disconnect at any time (Settings), which removes the key from your Keychain.
 
+### Upgrading from the 0.2.1 prerelease
+
+The next prerelease uses a new `kokincrypto` Keychain service to avoid the repeated
+permission dialogs caused by the old ad-hoc build. Reconnect Coinbase and Gemini once in
+Settings. After both connections work, you may open **Keychain Access**, search for
+`kokintrader`, and delete those unused legacy entries; the app will not read or remove them
+automatically.
+
 ## 4. Track an on-chain wallet — optional, PUBLIC address only
 
 You can watch a wallet by its **public address** (BTC / ETH / SOL):

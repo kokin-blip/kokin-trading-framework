@@ -49,7 +49,16 @@ import {
   listEvidenceSnapshots,
   type Db,
 } from '../../core/storage';
-import { createKeytarStore, readSecret, type SecretKey, type SecretStore } from '../../core/secrets';
+import {
+  createKeytarStore,
+  parseCoinbaseCredentials,
+  readSecret,
+  serializeCoinbaseCredentials,
+  type CoinbaseCredentials,
+  type SecretKey,
+  type SecretStore,
+} from '../../core/secrets';
+import { connectAndSyncCoinbase } from './coinbase-connect';
 import { askGemini, synthesizeSpeech, DEFAULT_AI_VOICE, DEFAULT_GEMINI_MODEL, type AdvisorTurn } from '../../core/advisor';
 import { combineSocialConsensus, type SocialSignal, type SocialJudgment } from '../../core/social';
 import { askGeminiSocialJudge } from '../../core/social/judge';
@@ -242,6 +251,7 @@ import {
   type ExportResult,
   type CoinbaseStatus,
   type CoinbaseConnectInput,
+  type CoinbaseConnectResult,
   type CoinbaseSyncResult,
   type CoinbaseDisconnectResult,
   type AutoTradeState,
@@ -3975,76 +3985,68 @@ async function runPaperBacktest(input: PaperBacktestInput): Promise<PaperBacktes
 // Coinbase import (read-only API key → holdings as lots). Optional, fail-safe.
 // ---------------------------------------------------------------------------
 
-/** Read the stored read-only Coinbase API key from the keychain, if connected. */
-async function coinbaseCreds(): Promise<{ keyName: string; privateKey: string } | null> {
-  if (!secretStore) return null;
-  const key = await readSecret(secretStore, 'coinbase-api-key');
-  const secret = await readSecret(secretStore, 'coinbase-api-secret');
-  if (!key.found || !secret.found) return null;
-  return { keyName: key.value, privateKey: secret.value };
+const COINBASE_CREDENTIALS_MARKER = 'credentials.coinbase.v2';
+const GEMINI_CREDENTIALS_MARKER = 'credentials.gemini.v2';
+
+function credentialConfigured(marker: string, database: Db | null = db): boolean {
+  return database ? getSetting(marker, database) === '1' : false;
+}
+
+function setCredentialConfigured(marker: string, configured: boolean, database: Db | null = db): void {
+  if (database) setSetting(marker, configured ? '1' : '0', database);
+}
+
+/** Read the single Coinbase credential record only for a user-triggered sync. */
+async function coinbaseCreds(): Promise<{ credentials: CoinbaseCredentials | null; error: string | null }> {
+  if (!credentialConfigured(COINBASE_CREDENTIALS_MARKER)) {
+    return { credentials: null, error: 'Not connected' };
+  }
+  if (!secretStore) return { credentials: null, error: 'Keychain is unavailable' };
+  const stored = await readSecret(secretStore, 'coinbase-credentials');
+  if (!stored.found) {
+    return { credentials: null, error: `Could not access Coinbase credentials: ${stored.reason}` };
+  }
+  const credentials = parseCoinbaseCredentials(stored.value);
+  return credentials
+    ? { credentials, error: null }
+    : { credentials: null, error: 'Stored Coinbase credentials are invalid. Reconnect Coinbase.' };
 }
 
 async function getCoinbaseStatus(): Promise<CoinbaseStatus> {
-  return { connected: (await coinbaseCreds()) !== null };
+  return { connected: credentialConfigured(COINBASE_CREDENTIALS_MARKER) };
 }
 
-async function connectCoinbase(input: CoinbaseConnectInput): Promise<CoinbaseStatus> {
-  if (
-    secretStore &&
-    input &&
-    typeof input.key === 'string' &&
-    input.key.trim() &&
-    typeof input.secret === 'string' &&
-    input.secret.trim()
-  ) {
-    await secretStore.set('coinbase-api-key', input.key.trim());
-    await secretStore.set('coinbase-api-secret', input.secret.trim());
-  }
-  return getCoinbaseStatus();
+function coinbaseAccountHttp(credentials: CoinbaseCredentials): HttpClient {
+  return createFullHttpClient({
+    fetch: createCoinbaseSignedFetch(credentials),
+    ...(rateRegistry ? { rateLimiter: rateRegistry.forDomain(COINBASE_API_HOST) } : {}),
+  });
 }
 
-async function disconnectCoinbase(): Promise<CoinbaseDisconnectResult> {
-  if (secretStore) {
-    await secretStore.delete('coinbase-api-key');
-    await secretStore.delete('coinbase-api-secret');
-  }
-  if (db) {
-    deleteLotsBySource('coinbase', db);
-    deleteDisposalsBySource('coinbase', db);
-  }
-  return { status: await getCoinbaseStatus(), portfolio: await getPortfolioView() };
+async function probeCoinbase(http: HttpClient): Promise<string | null> {
+  const probe = await http.getJson(`https://${COINBASE_API_HOST}/api/v3/brokerage/accounts?limit=1`);
+  if (probe.ok) return null;
+  const hint = probe.status === 401 ? 'invalid or non-read key?' : `HTTP ${probe.status}`;
+  return `Coinbase request failed (${hint})`;
 }
 
-/**
- * Import current Coinbase holdings as `coinbase`-sourced lots, replacing any
- * prior ones in a single transaction. Fail-safe: a probe validates auth first,
- * and any error leaves the existing ledger untouched.
- */
-async function syncCoinbase(): Promise<CoinbaseSyncResult> {
-  const epoch = walletEpoch;
-  const creds = await coinbaseCreds();
-  const dbRef = db;
-  if (!creds) return { imported: 0, error: 'Not connected', portfolio: await getPortfolioView() };
+async function importCoinbaseWithHttp(
+  http: HttpClient,
+  epoch: number,
+  dbRef: Db | null,
+): Promise<CoinbaseSyncResult> {
   if (!dbRef) return { imported: 0, error: 'No database', portfolio: await getPortfolioView() };
   try {
-    const http = createFullHttpClient({
-      fetch: createCoinbaseSignedFetch(creds),
-      ...(rateRegistry ? { rateLimiter: rateRegistry.forDomain(COINBASE_API_HOST) } : {}),
-    });
-    // Probe distinguishes a real auth/network failure from a genuinely empty account.
-    const probe = await http.getJson(`https://${COINBASE_API_HOST}/api/v3/brokerage/accounts?limit=1`);
-    if (!probe.ok) {
-      const hint = probe.status === 401 ? 'invalid or non-read key?' : `HTTP ${probe.status}`;
-      return { imported: 0, error: `Coinbase request failed (${hint})`, portfolio: await getPortfolioView() };
-    }
     const { lots, disposals } = await importCoinbaseLedger({
       http,
       method: currentSettings().costBasisMethod,
     });
-    // The active wallet may have changed while the network calls above were in flight —
-    // don't write this sync's coinbase-sourced lots into whatever wallet is active now.
     if (epoch !== walletEpoch) {
-      return { imported: 0, error: 'Wallet was switched during sync — cancelled.', portfolio: await getPortfolioView() };
+      return {
+        imported: 0,
+        error: 'Wallet was switched during sync — cancelled.',
+        portfolio: await getPortfolioView(),
+      };
     }
     const persist = dbRef.transaction(() => {
       deleteLotsBySource('coinbase', dbRef);
@@ -4055,10 +4057,80 @@ async function syncCoinbase(): Promise<CoinbaseSyncResult> {
     persist();
     void recordSnapshot();
     return { imported: lots.length, error: null, portfolio: await getPortfolioView() };
-  } catch (e) {
+  } catch (error) {
     return {
       imported: 0,
-      error: e instanceof Error ? e.message : String(e),
+      error: error instanceof Error ? error.message : String(error),
+      portfolio: await getPortfolioView(),
+    };
+  }
+}
+
+async function connectCoinbase(input: CoinbaseConnectInput): Promise<CoinbaseConnectResult> {
+  const epoch = walletEpoch;
+  const dbRef = db;
+  const storeRef = secretStore;
+  let validatedHttp: HttpClient | null = null;
+  return connectAndSyncCoinbase(input, {
+    status: getCoinbaseStatus,
+    portfolio: getPortfolioView,
+    async validate(credentials) {
+      if (!storeRef || !dbRef) return 'Secure credential storage is unavailable.';
+      const http = coinbaseAccountHttp(credentials);
+      const error = await probeCoinbase(http);
+      if (error) return error;
+      if (epoch !== walletEpoch) return 'Wallet was switched during connection — cancelled.';
+      validatedHttp = http;
+      return null;
+    },
+    async save(credentials) {
+      if (!storeRef || !dbRef || epoch !== walletEpoch) {
+        throw new Error('Wallet was switched during connection — cancelled.');
+      }
+      await storeRef.set('coinbase-credentials', serializeCoinbaseCredentials(credentials));
+      if (epoch !== walletEpoch) {
+        throw new Error('Wallet was switched during connection — cancelled.');
+      }
+      setCredentialConfigured(COINBASE_CREDENTIALS_MARKER, true, dbRef);
+    },
+    async sync(credentials) {
+      const http = validatedHttp ?? coinbaseAccountHttp(credentials);
+      return importCoinbaseWithHttp(http, epoch, dbRef);
+    },
+  });
+}
+
+async function disconnectCoinbase(): Promise<CoinbaseDisconnectResult> {
+  if (secretStore) await secretStore.delete('coinbase-credentials');
+  setCredentialConfigured(COINBASE_CREDENTIALS_MARKER, false);
+  if (db) {
+    deleteLotsBySource('coinbase', db);
+    deleteDisposalsBySource('coinbase', db);
+  }
+  return { status: { connected: false }, portfolio: await getPortfolioView() };
+}
+
+/**
+ * Import current Coinbase holdings as `coinbase`-sourced lots, replacing any
+ * prior ones in a single transaction. Fail-safe: a probe validates auth first,
+ * and any error leaves the existing ledger untouched.
+ */
+async function syncCoinbase(): Promise<CoinbaseSyncResult> {
+  const epoch = walletEpoch;
+  const dbRef = db;
+  const loaded = await coinbaseCreds();
+  if (!loaded.credentials) {
+    return { imported: 0, error: loaded.error, portfolio: await getPortfolioView() };
+  }
+  try {
+    const http = coinbaseAccountHttp(loaded.credentials);
+    const probeError = await probeCoinbase(http);
+    if (probeError) return { imported: 0, error: probeError, portfolio: await getPortfolioView() };
+    return importCoinbaseWithHttp(http, epoch, dbRef);
+  } catch (error) {
+    return {
+      imported: 0,
+      error: error instanceof Error ? error.message : String(error),
       portfolio: await getPortfolioView(),
     };
   }
@@ -4232,7 +4304,7 @@ function advisorModel(): string {
   return (db ? getSetting(ADVISOR_MODEL_KEY, db) : null) || DEFAULT_GEMINI_MODEL;
 }
 async function advisorKey(): Promise<string | null> {
-  if (secretStore) {
+  if (secretStore && credentialConfigured(GEMINI_CREDENTIALS_MARKER)) {
     const r = await readSecret(secretStore, 'gemini-api-key');
     if (r.found) return r.value;
   }
@@ -4241,8 +4313,10 @@ async function advisorKey(): Promise<string | null> {
   return env && env.trim() ? env.trim() : null;
 }
 async function getAdvisorStatus(): Promise<AdvisorStatus> {
+  const env = process.env['GEMINI_API_KEY'];
   return {
-    aiConnected: (await advisorKey()) !== null,
+    aiConnected:
+      credentialConfigured(GEMINI_CREDENTIALS_MARKER) || (typeof env === 'string' && !!env.trim()),
     model: advisorModel(),
     seenWelcome: db ? getSetting(ADVISOR_WELCOME_KEY, db) === '1' : false,
   };
@@ -4250,11 +4324,13 @@ async function getAdvisorStatus(): Promise<AdvisorStatus> {
 async function connectAdvisor(key: string): Promise<AdvisorStatus> {
   if (secretStore && typeof key === 'string' && key.trim()) {
     await secretStore.set('gemini-api-key', key.trim());
+    setCredentialConfigured(GEMINI_CREDENTIALS_MARKER, true);
   }
   return getAdvisorStatus();
 }
 async function disconnectAdvisor(): Promise<AdvisorStatus> {
   if (secretStore) await secretStore.delete('gemini-api-key');
+  setCredentialConfigured(GEMINI_CREDENTIALS_MARKER, false);
   return getAdvisorStatus();
 }
 async function setAdvisorModelSetting(model: string): Promise<AdvisorStatus> {
@@ -4458,7 +4534,7 @@ async function getSocialStatus(): Promise<{
   primarySource: 'coingecko' | null;
 }> {
   return {
-    geminiConnected: (await advisorKey()) !== null,
+    geminiConnected: (await getAdvisorStatus()).aiConnected,
     // CoinGecko is keyless: the primary read is available whenever market data is.
     primaryConnected: marketHttp !== null,
     primarySource: marketHttp !== null ? 'coingecko' : null,
@@ -5414,7 +5490,7 @@ async function initCore(): Promise<void> {
 // identities: which SQLite file + keychain scope is "the active wallet".
 // ---------------------------------------------------------------------------
 
-const PROFILE_SECRET_KEYS: SecretKey[] = ['coinbase-api-key', 'coinbase-api-secret', 'gemini-api-key'];
+const PROFILE_SECRET_KEYS: SecretKey[] = ['coinbase-credentials', 'gemini-api-key'];
 
 function walletProfileView(record: WalletProfileRecord, activeId: string | null): WalletProfileView {
   return {
@@ -5508,13 +5584,33 @@ async function duplicateWalletProfileHandler(
     }
   }
 
+  const copiedCredentials = new Set<SecretKey>();
   if (input.copyCredentials) {
     const sourceSecrets = createKeytarStore(() => source.id);
     const destSecrets = createKeytarStore(() => record.id);
     for (const key of PROFILE_SECRET_KEYS) {
       const value = await sourceSecrets.get(key);
-      if (value) await destSecrets.set(key, value);
+      if (value) {
+        await destSecrets.set(key, value);
+        copiedCredentials.add(key);
+      }
     }
+  }
+
+  const destDb = openDatabase(destPath);
+  try {
+    setCredentialConfigured(
+      COINBASE_CREDENTIALS_MARKER,
+      copiedCredentials.has('coinbase-credentials'),
+      destDb,
+    );
+    setCredentialConfigured(
+      GEMINI_CREDENTIALS_MARKER,
+      copiedCredentials.has('gemini-api-key'),
+      destDb,
+    );
+  } finally {
+    destDb.close();
   }
 
   saveWalletManifestAtomic(walletManifestPath(), withNew);
@@ -5558,9 +5654,17 @@ async function previewWalletProfileDeleteHandler(id: string): Promise<WalletProf
     }
   }
 
-  const scopedSecrets = createKeytarStore(() => id);
-  const hasCoinbaseCredentials = !!(await scopedSecrets.get('coinbase-api-key'));
-  const hasGeminiCredentials = !!(await scopedSecrets.get('gemini-api-key'));
+  let hasCoinbaseCredentials = false;
+  let hasGeminiCredentials = false;
+  if (existsSync(path)) {
+    const wdb = openDatabase(path);
+    try {
+      hasCoinbaseCredentials = credentialConfigured(COINBASE_CREDENTIALS_MARKER, wdb);
+      hasGeminiCredentials = credentialConfigured(GEMINI_CREDENTIALS_MARKER, wdb);
+    } finally {
+      wdb.close();
+    }
+  }
 
   return {
     id,

@@ -876,6 +876,11 @@ export interface CoinbaseSyncResult {
   portfolio: PortfolioView;
 }
 
+/** Saving Coinbase credentials and immediately running the first import. */
+export interface CoinbaseConnectResult extends CoinbaseSyncResult {
+  status: CoinbaseStatus;
+}
+
 /** Result of disconnecting Coinbase: new status + the (coinbase-lots-removed) view. */
 export interface CoinbaseDisconnectResult {
   status: CoinbaseStatus;
@@ -1209,8 +1214,8 @@ export interface KokinCryptoAPI {
   exportTaxCsv(year?: number): Promise<ExportResult>;
   /** Whether a read-only Coinbase API key is connected. */
   getCoinbaseStatus(): Promise<CoinbaseStatus>;
-  /** Store a read-only Coinbase API key in the keychain; returns the new status. */
-  connectCoinbase(input: CoinbaseConnectInput): Promise<CoinbaseStatus>;
+  /** Validate and store a read-only Coinbase API key, then run the first import. */
+  connectCoinbase(input: CoinbaseConnectInput): Promise<CoinbaseConnectResult>;
   /** Import current Coinbase holdings as lots (replaces prior coinbase lots). */
   syncCoinbase(): Promise<CoinbaseSyncResult>;
   /** Remove the stored key + all coinbase-sourced lots; returns status + view. */

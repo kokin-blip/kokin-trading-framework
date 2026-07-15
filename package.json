@@ -1,6 +1,6 @@
 {
   "name": "kokincrypto",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "private": true,
   "type": "module",
   "description": "Long-term crypto portfolio, allocation & rebalancing tool. Coinbase-centric, paper-first. macOS first.",

@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, type CSSProperties } from 'react';
+import { iznobSpriteUrl } from '../sprite-url';
 
 /** Per-animation geometry + config — mirrors public/iznob/meta.json
  *  (regenerate both with scripts/build-advisor-sprites.py). */
@@ -72,7 +73,7 @@ export function SpriteAnim({
       style={{
         width: boxW,
         height,
-        backgroundImage: `url(/iznob/${anim}.png)`,
+        backgroundImage: `url(${iznobSpriteUrl(anim, document.baseURI)})`,
         backgroundRepeat: 'no-repeat',
         backgroundSize: `${boxW * frames}px ${height}px`,
         backgroundPosition: `${-idx * boxW}px 0`,

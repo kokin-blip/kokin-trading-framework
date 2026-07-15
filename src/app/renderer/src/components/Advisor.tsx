@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, type CSSProperties } from 'react';
 import { matchHelp, type HelpEntryLite } from '../../../../core/advisor/scripted';
 import { HELP } from '../help';
 import { SpriteAnim, type IznobAnim } from './SpriteAnim';
-import { useSpeech, isMuted, setMuted as persistMuted, speechSupported, listVoices, ensureDefaultVoice, prefetchSpeech, getGuideStyle, setGuideStyle, type GuideStyle } from '../voice';
+import { useSpeech, isMuted, setMuted as persistMuted, speechSupported, listVoices, ensureDefaultVoice, getGuideStyle, setGuideStyle, type GuideStyle } from '../voice';
 import { TOUR_STEPS } from '../tour';
 import { WalkAround, type Guide } from './WalkAround';
 import type { Tab } from '../App';
@@ -141,9 +141,6 @@ export function Advisor({ tab, onNavigate }: { tab: string; onNavigate: (tab: Ta
   // First launch → ask name, then run the tour. Also listen for "replay tour".
   useEffect(() => {
     void listVoices().then(ensureDefaultVoice);
-    // Warm the TTS cache for the tour lines so Iznob narrates without the
-    // first-call network delay.
-    void prefetchSpeech(TOUR_STEPS.map((s) => s.text));
     void window.kokincrypto.getAdvisorStatus().then((s) => {
       if (!s.seenWelcome) {
         setLanguageOnly(false);
