@@ -12,9 +12,13 @@ import type {
   ResearchHypothesis,
   ResearchTestResult,
   ResearchSource,
+  CoinGeckoConnectionStatus,
+  ResearchRunView,
+  ResearchMatrixResult,
+  ResearchJobView,
 } from '../../../ipc-types';
 
-type LabPanelView = 'checks' | 'proposals' | 'research' | 'simulation';
+type LabPanelView = 'checks' | 'proposals' | 'research' | 'multi_cycle' | 'simulation';
 type ProposalFilter = 'all' | 'auto' | 'manual' | 'watch' | 'low' | 'applied';
 type CrewPendingState = {
   refreshingCrew: boolean;
@@ -29,6 +33,7 @@ const LAB_TABS: Array<{ id: LabPanelView; label: string }> = [
   { id: 'checks', label: 'Lab Checks' },
   { id: 'proposals', label: 'Worker Proposals' },
   { id: 'research', label: 'Research Inbox' },
+  { id: 'multi_cycle', label: 'Multi-cycle' },
   { id: 'simulation', label: 'Simulation Details' },
 ];
 
@@ -800,6 +805,464 @@ function ResearchInboxPanel({
   );
 }
 
+function MultiCycleResearchPanel() {
+  const [status, setStatus] = useState<CoinGeckoConnectionStatus | null>(null);
+  const [apiKey, setApiKey] = useState('');
+  const [runs, setRuns] = useState<ResearchRunView[]>([]);
+  const [jobs, setJobs] = useState<ResearchJobView[]>([]);
+  const [pending, setPending] = useState<'connect' | 'sync' | 'run' | 'stress' | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+
+  const load = () => {
+    void Promise.all([
+      window.kokincrypto.getCoinGeckoStatus(),
+      window.kokincrypto.getResearchRuns(),
+      window.kokincrypto.listResearchJobs(),
+    ])
+      .then(([nextStatus, nextRuns, nextJobs]) => {
+        setStatus(nextStatus);
+        setRuns(nextRuns);
+        setJobs(nextJobs);
+      })
+      .catch((error) => setMessage(error instanceof Error ? error.message : String(error)));
+  };
+
+  useEffect(() => {
+    load();
+    const timer = setInterval(load, 2_000);
+    return () => clearInterval(timer);
+  }, []);
+
+  async function connect() {
+    setPending('connect');
+    setMessage(null);
+    try {
+      const result = await window.kokincrypto.connectCoinGecko(apiKey);
+      setStatus(result.status);
+      if (result.error) setMessage(result.error);
+      else {
+        setApiKey('');
+        setMessage(`Connected to CoinGecko ${result.status.plan ?? 'Pro'}.`);
+      }
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : String(error));
+    } finally {
+      setPending(null);
+    }
+  }
+
+  async function disconnect() {
+    setPending('connect');
+    setMessage(null);
+    try {
+      setStatus(await window.kokincrypto.disconnectCoinGecko());
+      setMessage('CoinGecko disconnected. Cached research history was kept.');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : String(error));
+    } finally {
+      setPending(null);
+    }
+  }
+
+  async function sync() {
+    setPending('sync');
+    setMessage(null);
+    try {
+      const result = await window.kokincrypto.syncCoinGeckoResearch();
+      setStatus(result.status);
+      setMessage(
+        result.error ??
+          `Synced ${result.pointsImported.toLocaleString()} asset points and ${result.globalPointsImported.toLocaleString()} global points across ${result.assetsSynced.length} assets.`,
+      );
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : String(error));
+    } finally {
+      setPending(null);
+      load();
+    }
+  }
+
+  async function run() {
+    setPending('run');
+    setMessage(
+      'Preparing an immutable local snapshot. The CoinGecko API is not called by research workers.',
+    );
+    try {
+      const job = await window.kokincrypto.startResearchJob({
+        label: 'Multi-cycle baseline and feature ablations',
+        config: {
+          cohort: 'both',
+          rebalanceEveryDays: 14,
+          warmupDays: 200,
+          holdoutFraction: 0.2,
+          seed: 1,
+        },
+      });
+      setMessage(`Research job ${job.id.slice(0, 8)} queued. You can queue another configuration.`);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : String(error));
+    } finally {
+      setPending(null);
+      load();
+    }
+  }
+
+  async function cancel(id: string) {
+    const accepted = await window.kokincrypto.cancelResearchJob(id);
+    setMessage(
+      accepted
+        ? 'Cancellation requested; cached datasets remain intact.'
+        : 'That research job is no longer cancellable.',
+    );
+    load();
+  }
+
+  async function runStress() {
+    setPending('stress');
+    setMessage('Queueing a disposable synthetic-only multi-wallet stress matrix.');
+    try {
+      const job = await window.kokincrypto.startResearchStress({
+        seed: 1,
+        repetitions: 1,
+        walletCounts: [1, 3, 10],
+        monitorTickSeconds: [15, 30, 60, 180],
+        decisionCadenceDays: [1, 3, 7, 14, 30],
+        strategies: ['passive', 'signal', 'momentum', 'voltarget', 'trendvol'],
+        historyDays: 1_095,
+        providerDelayMs: 250,
+        simulateDatabaseContention: true,
+        simulateWorkerCrash: true,
+      });
+      setMessage(`Synthetic stress job ${job.id.slice(0, 8)} queued. It cannot access family profiles.`);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : String(error));
+    } finally {
+      setPending(null);
+      load();
+    }
+  }
+
+  const latestJobResult = jobs.find(
+    (job) => job.kind === 'matrix' && job.result && 'cohorts' in job.result,
+  )?.result;
+  const latest =
+    latestJobResult && 'cohorts' in latestJobResult
+      ? latestJobResult
+      : (runs.find((run) => run.result)?.result ?? null);
+
+  async function copyEvidence(result: ResearchMatrixResult) {
+    const lines = [
+      `kokincrypto multi-cycle evidence ${result.id}`,
+      `status: ${result.status}`,
+      `cutoff: ${new Date(result.manifest.datasetCutoffDayS * 1000).toISOString().slice(0, 10)}`,
+      `revision: ${result.manifest.appRevision}`,
+      `summary: ${result.summary}`,
+      'evidence only: yes (does not advance forward-paper days or enable live orders)',
+      ...result.cohorts.flatMap((cohort) => [
+        `\n${cohort.label}: ${cohort.alignedDays} aligned days / ${cohort.holdoutDays} holdout days`,
+        ...cohort.experiments.map(
+          (experiment) =>
+            `- ${experiment.featureSet}: holdout ${pct(experiment.holdout.netReturnPct)}, edge vs passive ${pct(experiment.holdout.excessVsPassivePct)}, improvement ${pct(experiment.improvementVsBaselinePct)}, DSR ${pct(experiment.holdout.dsr === null ? null : experiment.holdout.dsr * 100)}`,
+        ),
+        ...cohort.experiments
+          .filter((experiment) => experiment.featureSet === 'combined')
+          .flatMap((experiment) =>
+            experiment.regimes.map(
+              (regime) => `- combined ${regime.regime}: ${regime.days}d / ${pct(regime.returnPct)}`,
+            ),
+          ),
+        `- combined promotable: ${cohort.combinedPromotable ? 'yes' : 'no'}`,
+      ]),
+    ];
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      setMessage('Multi-cycle evidence copied.');
+    } catch {
+      setMessage(lines.join('\n'));
+    }
+  }
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+      <div className="glass-card" style={{ padding: '1rem 1.15rem' }}>
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            gap: '0.8rem',
+            flexWrap: 'wrap',
+          }}
+        >
+          <div>
+            <span className="eyebrow">CoinGecko research data</span>
+            <p
+              style={{
+                margin: '0.45rem 0 0',
+                fontSize: '0.74rem',
+                color: 'var(--text-muted)',
+                lineHeight: 1.5,
+              }}
+            >
+              The credential is app-wide and read only after Connect or Sync. Status comes from
+              SQLite, so opening the app cannot trigger Keychain.
+            </p>
+          </div>
+          <strong style={{ color: status?.connected ? 'var(--tier-low)' : 'var(--text-dim)' }}>
+            {status?.connected ? `Connected · ${status.plan ?? 'Pro'}` : 'Disconnected'}
+          </strong>
+        </div>
+        {status?.connected ? (
+          <>
+            <div
+              style={{
+                display: 'flex',
+                gap: '1rem',
+                flexWrap: 'wrap',
+                marginTop: '0.75rem',
+                fontSize: '0.7rem',
+                color: 'var(--text-muted)',
+              }}
+            >
+              <span>
+                History:{' '}
+                {status.maximumHistoryYears !== null && status.maximumHistoryYears >= 10
+                  ? 'from 2013'
+                  : `${status.maximumHistoryYears ?? '?'} year(s)`}
+              </span>
+              <span>Rate: {status.rateLimitPerMinute ?? '?'} / min</span>
+              <span>Credits remaining: {status.remainingCredits?.toLocaleString() ?? '?'}</span>
+            </div>
+            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.8rem' }}>
+              <button
+                className="btn-primary"
+                onClick={() => void sync()}
+                disabled={pending !== null}
+              >
+                {pending === 'sync' ? 'Syncing history...' : 'Sync history'}
+              </button>
+              <button
+                className="btn-ghost"
+                onClick={() => void disconnect()}
+                disabled={pending !== null}
+              >
+                Disconnect
+              </button>
+            </div>
+          </>
+        ) : (
+          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.8rem' }}>
+            <input
+              type="password"
+              value={apiKey}
+              onChange={(event) => setApiKey(event.target.value)}
+              placeholder="CoinGecko Pro API key"
+              autoComplete="off"
+              style={{ flex: '1 1 280px' }}
+            />
+            <button
+              className="btn-primary"
+              onClick={() => void connect()}
+              disabled={!apiKey.trim() || pending !== null}
+            >
+              {pending === 'connect' ? 'Validating...' : 'Connect'}
+            </button>
+          </div>
+        )}
+        {message && (
+          <p
+            style={{
+              margin: '0.65rem 0 0',
+              fontSize: '0.7rem',
+              color: 'var(--accent)',
+              whiteSpace: 'pre-wrap',
+            }}
+          >
+            {message}
+          </p>
+        )}
+        <p style={{ margin: '0.65rem 0 0', fontSize: '0.62rem', color: 'var(--text-dim)' }}>
+          Data provided by{' '}
+          <a
+            href="https://www.coingecko.com/en/api"
+            onClick={(event) => {
+              event.preventDefault();
+              void window.kokincrypto.openExternalUrl('https://www.coingecko.com/en/api');
+            }}
+          >
+            CoinGecko
+          </a>
+          . Aggregated research prices are not executable Coinbase quotes.
+        </p>
+      </div>
+
+      <div className="glass-card" style={{ padding: '1rem 1.15rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', flexWrap: 'wrap' }}>
+          <span className="eyebrow">Ablation matrix</span>
+          <button
+            className="btn-primary"
+            onClick={() => void run()}
+            disabled={pending === 'run' || pending === 'sync'}
+          >
+            {pending === 'run' ? 'Queueing...' : 'Queue multi-cycle research'}
+          </button>
+          <button
+            className="btn-ghost"
+            onClick={() => void runStress()}
+            disabled={pending === 'stress' || pending === 'sync'}
+          >
+            {pending === 'stress' ? 'Queueing stress…' : 'Run synthetic stress'}
+          </button>
+          <button
+            className="btn-ghost"
+            onClick={() => latest && void copyEvidence(latest)}
+            disabled={!latest}
+          >
+            Copy evidence
+          </button>
+        </div>
+        <p
+          style={{
+            margin: '0.6rem 0 0',
+            fontSize: '0.7rem',
+            color: 'var(--text-muted)',
+            lineHeight: 1.5,
+          }}
+        >
+          Runs close-only, liquidity, global-regime, OHLC-stress, and combined variants over BTC
+          full-cycle, BTC/ETH common history, and the current portfolio. The final 20% is locked
+          holdout evidence.
+        </p>
+        {jobs.length > 0 && (
+          <div style={{ display: 'grid', gap: '0.45rem', marginTop: '0.75rem' }}>
+            {jobs.slice(0, 8).map((job) => (
+              <div
+                key={job.id}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.55rem',
+                  padding: '0.45rem 0.55rem',
+                  border: '1px solid var(--border)',
+                  borderRadius: '0.5rem',
+                  fontSize: '0.64rem',
+                }}
+              >
+                <strong>{job.kind === 'matrix' ? 'Research' : 'Synthetic stress'}</strong>
+                <span style={{ color: 'var(--text-muted)' }}>
+                  {job.status} · {job.progress.percent}% · {job.progress.message}
+                </span>
+                {(job.status === 'queued' || job.status === 'running') && (
+                  <button
+                    className="btn-ghost"
+                    style={{ marginLeft: 'auto', padding: '0.2rem 0.45rem' }}
+                    onClick={() => void cancel(job.id)}
+                  >
+                    Cancel
+                  </button>
+                )}
+                {job.error && <span style={{ color: 'var(--tier-high)' }}>{job.error}</span>}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {latest?.cohorts.map((cohort) => (
+        <div key={cohort.id} className="glass-card" style={{ padding: '1rem 1.15rem' }}>
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              gap: '0.7rem',
+              flexWrap: 'wrap',
+            }}
+          >
+            <div>
+              <span className="eyebrow">{cohort.label}</span>
+              <div
+                style={{ marginTop: '0.35rem', fontSize: '0.68rem', color: 'var(--text-muted)' }}
+              >
+                {cohort.alignedDays.toLocaleString()} aligned days ·{' '}
+                {cohort.holdoutDays.toLocaleString()} holdout · {cohort.assets.join(', ')}
+              </div>
+            </div>
+            <strong
+              style={{
+                color: cohort.combinedPromotable ? 'var(--tier-low)' : 'var(--tier-medium)',
+              }}
+            >
+              {cohort.combinedPromotable
+                ? 'Combined clears research rule'
+                : 'Baseline remains production default'}
+            </strong>
+          </div>
+          <div style={{ overflowX: 'auto', marginTop: '0.7rem' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.68rem' }}>
+              <thead>
+                <tr style={{ color: 'var(--text-dim)', textAlign: 'left' }}>
+                  <th>Feature</th>
+                  <th>Holdout net</th>
+                  <th>Vs passive</th>
+                  <th>Vs baseline</th>
+                  <th>DSR</th>
+                  <th>Walk-forward</th>
+                </tr>
+              </thead>
+              <tbody>
+                {cohort.experiments.map((experiment) => (
+                  <tr key={experiment.featureSet} style={{ borderTop: '1px solid var(--border)' }}>
+                    <td style={{ padding: '0.45rem 0.35rem 0.45rem 0' }}>
+                      {experiment.featureSet.replace('_', ' ')}
+                    </td>
+                    <td>{pct(experiment.holdout.netReturnPct)}</td>
+                    <td>{pct(experiment.holdout.excessVsPassivePct)}</td>
+                    <td>{pct(experiment.improvementVsBaselinePct)}</td>
+                    <td>
+                      {experiment.holdout.dsr === null ? '-' : pct(experiment.holdout.dsr * 100)}
+                    </td>
+                    <td>{experiment.holdout.walkForwardVerdict.replace('_', ' ')}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div style={{ marginTop: '0.65rem', fontSize: '0.64rem', color: 'var(--text-dim)' }}>
+            Coverage:{' '}
+            {cohort.coverage
+              .map(
+                (item) =>
+                  `${item.assetId} ${item.observedDays.toLocaleString()}d (${item.missingDays} missing, ${item.volumeDays} volume, ${item.ohlcDays} OHLC)`,
+              )
+              .join(' · ')}
+          </div>
+          <div style={{ marginTop: '0.35rem', fontSize: '0.64rem', color: 'var(--text-dim)' }}>
+            Combined regimes:{' '}
+            {cohort.experiments
+              .find((experiment) => experiment.featureSet === 'combined')
+              ?.regimes.map(
+                (regime) => `${regime.regime} ${regime.days}d / ${pct(regime.returnPct)}`,
+              )
+              .join(' · ') || 'global history unavailable'}
+          </div>
+          {cohort.warnings.map((warning) => (
+            <p
+              key={warning}
+              style={{ margin: '0.35rem 0 0', fontSize: '0.65rem', color: 'var(--tier-medium)' }}
+            >
+              {warning}
+            </p>
+          ))}
+        </div>
+      ))}
+
+      <p style={{ margin: 0, fontSize: '0.64rem', color: 'var(--text-dim)', lineHeight: 1.5 }}>
+        Evidence only. Historical runs and synthetic simulations never add forward-paper days,
+        enable live mode, or submit an order.
+      </p>
+    </div>
+  );
+}
+
 function reportText(view: SimulationLabView): string {
   return [
     `kokincrypto simulation lab (${new Date(view.asOf).toLocaleString()})`,
@@ -1025,6 +1488,8 @@ export function SimulationLabPanel() {
           onValidate={validateHypothesis}
         />
       )}
+
+      {labView === 'multi_cycle' && <MultiCycleResearchPanel />}
 
       {labView === 'simulation' && (
         <>

@@ -19,6 +19,8 @@ export type HttpFailure = {
   status: number;
   reason: 'timeout' | 'network' | 'http' | 'parse';
   retried: number;
+  /** Secret-safe request correlation ID supplied by the remote service. */
+  traceId?: string;
 };
 
 export type HttpResult<T> = HttpSuccess<T> | HttpFailure;
@@ -35,7 +37,7 @@ export interface HttpClientOptions {
 }
 
 export interface HttpClient {
-  getJson<T>(url: string): Promise<HttpResult<T>>;
+  getJson<T>(url: string, init?: RequestInit): Promise<HttpResult<T>>;
   /**
    * POST a JSON body (e.g. JSON-RPC); same retry/degrade-safe behavior as getJson.
    * Optional — not every client needs it; the standard clients always provide it.
@@ -45,7 +47,7 @@ export interface HttpClient {
    * GET a raw text body (e.g. RSS/XML feeds); same retry/degrade-safe behavior.
    * Optional — the standard clients always provide it.
    */
-  getText?(url: string): Promise<HttpResult<string>>;
+  getText?(url: string, init?: RequestInit): Promise<HttpResult<string>>;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -82,6 +84,15 @@ function retryWaitMs(response: FetchLikeResponse, attempt: number, baseDelayMs: 
 
 function shouldRetry(status: number): boolean {
   return status >= 500 || status === 0;
+}
+
+function responseTraceId(response: FetchLikeResponse): string | undefined {
+  return response.headers.get('trace-id') ?? response.headers.get('x-request-id') ?? undefined;
+}
+
+function withTraceId(response: FetchLikeResponse): { traceId: string } | Record<string, never> {
+  const traceId = responseTraceId(response);
+  return traceId ? { traceId } : {};
 }
 
 export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
@@ -125,7 +136,7 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
             await sleep(retryWaitMs(response, attempt, baseDelayMs));
             continue;
           }
-          return { ok: false, status: 429, reason: 'http', retried };
+          return { ok: false, status: 429, reason: 'http', retried, ...withTraceId(response) };
         }
 
         if (!response.ok && shouldRetry(response.status)) {
@@ -134,18 +145,36 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
             await sleep(retryWaitMs(response, attempt, baseDelayMs));
             continue;
           }
-          return { ok: false, status: response.status, reason: 'http', retried };
+          return {
+            ok: false,
+            status: response.status,
+            reason: 'http',
+            retried,
+            ...withTraceId(response),
+          };
         }
 
         if (!response.ok) {
-          return { ok: false, status: response.status, reason: 'http', retried };
+          return {
+            ok: false,
+            status: response.status,
+            reason: 'http',
+            retried,
+            ...withTraceId(response),
+          };
         }
 
         let data: T;
         try {
           data = (asText ? await response.text() : await response.json()) as T;
         } catch {
-          return { ok: false, status: response.status, reason: 'parse', retried };
+          return {
+            ok: false,
+            status: response.status,
+            reason: 'parse',
+            retried,
+            ...withTraceId(response),
+          };
         }
 
         return { ok: true, data, status: response.status };
@@ -156,7 +185,7 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
   }
 
   return {
-    getJson: <T>(url: string) => request<T>(url),
+    getJson: <T>(url: string, init?: RequestInit) => request<T>(url, init),
     postJson: <T>(url: string, body: unknown, init?: RequestInit) =>
       request<T>(url, {
         ...init,
@@ -164,6 +193,6 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
         headers: { ...(init?.headers ?? {}), 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       }),
-    getText: (url: string) => request<string>(url, undefined, true),
+    getText: (url: string, init?: RequestInit) => request<string>(url, init, true),
   };
 }

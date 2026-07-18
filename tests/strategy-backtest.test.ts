@@ -202,6 +202,44 @@ describe('backtestStrategies', () => {
     expect(costly.passive.equity.at(-1)!.value).toBeLessThan(free.passive.equity.at(-1)!.value);
   });
 
+  it('counts executable asset notional once and does not double-count cash', () => {
+    const r = backtestStrategies(
+      { BTC: [100, 100, 100], ETH: [100, 100, 100] },
+      base,
+      {
+        warmup: 0,
+        rebalanceEveryDays: 30,
+        commissionPct: 0,
+        evalSignal: holdAll,
+      },
+    );
+    // $10k cash -> a $5k BTC leg + a $5k ETH leg = $10k traded notional.
+    expect(r.hold.costs.turnoverUsd).toBeCloseTo(10_000, 6);
+  });
+
+  it('never exposes the execution interval to a close-derived signal', () => {
+    const observed: number[][] = [];
+    backtestStrategies(
+      { BTC: [10, 20, 30, 40], ETH: [10, 20, 30, 40] },
+      base,
+      {
+        warmup: 1,
+        rebalanceEveryDays: 1,
+        commissionPct: 0,
+        executionPricesById: {
+          BTC: [11, 21, 31, 41],
+          ETH: [11, 21, 31, 41],
+        },
+        evalSignal: (closes) => {
+          observed.push(closes);
+          return holdAll(closes);
+        },
+      },
+    );
+    expect(observed[0]).toEqual([10, 20]);
+    expect(observed.some((closes) => closes.length === 4)).toBe(false);
+  });
+
   it('reports a real Sortino when the series has down days', () => {
     // Up-and-down sawtooth → has downside, so Sortino is finite.
     const saw = Array.from({ length: 60 }, (_, i) => 100 + (i % 2 === 0 ? i : i - 3));

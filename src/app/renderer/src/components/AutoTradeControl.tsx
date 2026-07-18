@@ -6,7 +6,13 @@ import { InfoHint } from './InfoHint';
 const PANEL_WIDTH = 280;
 
 function sameAutoTradeState(a: AutoTradeState | null, b: AutoTradeState): boolean {
-  return a?.mode === b.mode && a.killed === b.killed && a.strategy === b.strategy;
+  return (
+    a?.mode === b.mode &&
+    a.killed === b.killed &&
+    a.strategy === b.strategy &&
+    a.safetyStop?.active === b.safetyStop?.active &&
+    a.safetyStop?.reason === b.safetyStop?.reason
+  );
 }
 
 /**
@@ -83,7 +89,15 @@ export function AutoTradeControl() {
     void window.kokincrypto.setAutoTradeMode(m).then(setState);
   }
   function toggleKill() {
-    void window.kokincrypto.setKillSwitch(!killed).then(setState);
+    if (!killed) {
+      void window.kokincrypto.setKillSwitch(true).then(setState);
+      return;
+    }
+    const reason = window.prompt(
+      'Why is it safe to resume paper automation? This acknowledgement is recorded in the wallet audit.',
+    );
+    if (!reason) return;
+    void window.kokincrypto.acknowledgeSafetyStop({ reason }).then(setState);
   }
 
   const optionBtn: CSSProperties = {

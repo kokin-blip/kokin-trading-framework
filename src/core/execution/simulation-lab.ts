@@ -121,6 +121,7 @@ export interface SimulationLabOptions {
   costProfile?: Partial<VenueCostProfile> | null;
   cashAprPct?: number;
   tilt?: StrategyBacktestOptions['tilt'];
+  executionPricesById?: Record<string, number[]>;
   evalSignal: SignalEvaluator;
   accountSizesUsd?: number[];
 }
@@ -506,6 +507,9 @@ function runBacktest(
     tradeCosts: scaledCosts(tradeCostConfigFromVenue(costProfile), costMultiplier),
     evalSignal: opts.evalSignal,
   };
+  if (opts.executionPricesById !== undefined) {
+    backtestOpts.executionPricesById = opts.executionPricesById;
+  }
   if (opts.cashAprPct !== undefined) backtestOpts.cashAprPct = opts.cashAprPct;
   if (opts.tilt !== undefined) backtestOpts.tilt = opts.tilt;
   return backtestStrategies(closesById, baseTargets, backtestOpts);

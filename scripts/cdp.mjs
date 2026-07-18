@@ -4,7 +4,8 @@
 //   node scripts/cdp.mjs text                   — dump document.body.innerText
 //   node scripts/cdp.mjs eval "<js expression>" — evaluate JS in the renderer
 //   node scripts/cdp.mjs click "<css selector>" — click the first match
-// Requires the app launched with KOKINCRYPTO_DEBUG_PORT=9222 (see main/index.ts).
+// Lab only: launch with KOKINCRYPTO_ENABLE_CDP_SMOKE=1 and
+// KOKINCRYPTO_DEBUG_PORT=9222 (see main/index.ts).
 import WebSocket from 'ws';
 import { writeFileSync } from 'node:fs';
 

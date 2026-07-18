@@ -13,6 +13,7 @@ asarUnpack:
   - node_modules/keytar/**
 
 afterSign: build/afterSignAdHoc.cjs
+afterPack: build/afterPackHardening.cjs
 
 mac:
   artifactName: kokincrypto-lab-${version}-mac-${arch}.${ext}

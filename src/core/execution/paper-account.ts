@@ -6,7 +6,12 @@
  */
 
 import type { AssetRef, ExecutionIntent, Holding } from '../types';
-import { estimatePlanCosts, type PlanCostEstimate } from './trade-costs';
+import {
+  estimatePlanCosts,
+  estimateTradeCost,
+  type PlanCostEstimate,
+  type TradeCostConfig,
+} from './trade-costs';
 import type { SkippedAutoTrade } from './autotrade';
 import { actionNotice, reasonCodeForTrade, type AlgorithmAction } from './action-notices';
 
@@ -45,6 +50,8 @@ export interface PaperResult {
   /** Proposed moves the paper auto-trader refused to simulate. */
   skippedTrades: SkippedAutoTrade[];
   warnings: string[];
+  /** Quote-currency cash left after fills and modeled costs. */
+  cashUsd: number;
   at: number;
 }
 
@@ -58,7 +65,13 @@ export function simulateRebalance(
   intents: ExecutionIntent[],
   now: number,
   genId: () => string,
-  notes: { skippedTrades?: SkippedAutoTrade[]; warnings?: string[] } = {},
+  notes: {
+    skippedTrades?: SkippedAutoTrade[];
+    warnings?: string[];
+    initialCashUsd?: number;
+    enforceCash?: boolean;
+    tradeCosts?: TradeCostConfig;
+  } = {},
 ): PaperResult {
   const positions = new Map<string, PaperPosition>();
   const priceById = new Map<string, number>();
@@ -74,16 +87,31 @@ export function simulateRebalance(
 
   const trades: PaperTrade[] = [];
   let turnoverUsd = 0;
+  let cashUsd = Math.max(0, notes.initialCashUsd ?? 0);
+  const orderedIntents = notes.enforceCash
+    ? [...intents].sort((a, b) => (a.side === b.side ? 0 : a.side === 'sell' ? -1 : 1))
+    : intents;
 
-  for (const intent of intents) {
+  for (const intent of orderedIntents) {
     const price = priceById.get(intent.asset.id) ?? intent.referencePriceUsd;
-    const wantQty = price ? intent.amountUsd / price : 0;
     const cur = positions.get(intent.asset.id) ?? {
       assetId: intent.asset.id,
       symbol: intent.asset.symbol,
       asset: intent.asset,
       quantity: 0,
     };
+    let requestedUsd = Math.max(0, intent.amountUsd);
+    if (intent.side === 'sell' && price) {
+      requestedUsd = Math.min(requestedUsd, cur.quantity * price);
+    }
+    if (intent.side === 'buy' && notes.enforceCash) {
+      const requestedCost = estimateTradeCost(
+        { asset: intent.asset, side: intent.side, amountUsd: requestedUsd },
+        notes.tradeCosts,
+      ).totalCostUsd;
+      requestedUsd = Math.min(requestedUsd, Math.max(0, cashUsd - requestedCost));
+    }
+    const wantQty = price ? requestedUsd / price : 0;
     const delta = intent.side === 'buy' ? wantQty : -Math.min(wantQty, cur.quantity);
     positions.set(intent.asset.id, { ...cur, quantity: cur.quantity + delta });
     // The amount actually filled. A long-only sell is clamped to the held
@@ -92,6 +120,17 @@ export function simulateRebalance(
     // (CLAUDE.md §2). When the asset is unpriced we can't derive it from qty, so
     // fall back to the request (quantity stays 0).
     const filledUsd = price ? Math.abs(delta) * price : intent.amountUsd;
+    if (notes.enforceCash && (!(filledUsd > 0) || !(Math.abs(delta) > 0))) continue;
+    const cost = estimateTradeCost(
+      { asset: intent.asset, side: intent.side, amountUsd: filledUsd },
+      notes.tradeCosts,
+    ).totalCostUsd;
+    if (notes.enforceCash) {
+      cashUsd =
+        intent.side === 'sell'
+          ? cashUsd + Math.max(0, filledUsd - cost)
+          : Math.max(0, cashUsd - filledUsd - cost);
+    }
     turnoverUsd += filledUsd;
     const action: AlgorithmAction = intent.side === 'buy' ? 'BUY' : 'SELL';
     const reasonCode = reasonCodeForTrade(intent.side, intent.reason);
@@ -116,9 +155,10 @@ export function simulateRebalance(
     trades,
     positions: [...positions.values()],
     turnoverUsd,
-    costEstimate: estimatePlanCosts(trades),
+    costEstimate: estimatePlanCosts(trades, notes.tradeCosts),
     skippedTrades: notes.skippedTrades ?? [],
     warnings: notes.warnings ?? [],
+    cashUsd,
     at: now,
   };
 }

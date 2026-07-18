@@ -36,6 +36,17 @@ export {
   type CoinbaseGranularity,
   type DailyClose,
 } from './coinbase';
+export {
+  COINGECKO_PRO_ROOT,
+  fetchCoinGeckoUsage,
+  fetchCoinGeckoMarketHistory,
+  fetchCoinGeckoGlobalHistory,
+  type CoinGeckoUsage,
+  type HistoricalMarketPoint,
+  type GlobalMarketPoint,
+  type ProviderValidationStatus,
+  type ValidatedProviderResult,
+} from './coingecko-research';
 export { sma, rsi } from './indicators';
 export {
   evaluateLongTerm,
@@ -61,8 +72,19 @@ export {
 export {
   buildCoinbaseJwt,
   createCoinbaseSignedFetch,
+  fetchCoinbaseClockOffset,
+  parseCoinbaseKeyFileJson,
+  parseCoinbasePrivateKey,
+  validateCoinbaseCredentials,
+  MAX_COINBASE_KEY_FILE_BYTES,
   COINBASE_API_HOST,
+  COINBASE_TIME_URL,
   type CoinbaseCreds,
+  type CoinbaseCredentialValidation,
+  type CoinbaseKeyFileParseResult,
+  type CoinbaseKeyAlgorithm,
+  type CoinbaseKeyFormat,
+  type CoinbaseClockResult,
 } from './coinbase-auth';
 export { coinGeckoSocialSignal, fetchCoinGeckoSocialSignal } from './coingecko-social';
 export {
@@ -71,6 +93,7 @@ export {
   importCoinbaseLedger,
   type CoinbaseAccountOptions,
   type CoinbaseLedger,
+  type CoinbaseImportCompletion,
 } from './coinbase-account';
 export {
   detectChain,
@@ -86,6 +109,14 @@ export {
   type WatchEntryInput,
   type WatchCategory,
 } from './watchlist';
+export {
+  COINBASE_MARKET_DATA_WS,
+  CoinbaseLevel2Book,
+  CoinbasePublicMarketQualityService,
+  type CoinbaseMarketQualitySnapshot,
+  type CoinbaseFeedApplyResult,
+  type CoinbasePublicMarketQualityOptions,
+} from './coinbase-market-quality';
 export {
   parseRssItems,
   matchPolicyKeywords,

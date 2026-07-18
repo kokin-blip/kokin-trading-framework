@@ -103,11 +103,34 @@ import type {
   ResearchHypothesis,
   ResearchTestResult,
   ResearchInboxState,
+  ResearchMatrixConfig,
+  ResearchDatasetManifest,
+  ResearchMatrixResult,
+  AlignmentReport,
 } from '../core/execution';
-import type { WalletChain, TrackedWallet, WatchEntry, WatchEntryInput, WatchCategory, NewsItem, PolicyItem } from '../core/market';
+import type {
+  WalletChain,
+  TrackedWallet,
+  WatchEntry,
+  WatchEntryInput,
+  WatchCategory,
+  NewsItem,
+  PolicyItem,
+} from '../core/market';
 import type { AdvisorTurn, TtsAudio } from '../core/advisor';
-import type { SocialSignal, SocialJudgment, SocialConsensus, ConsensusVerdict } from '../core/social';
-import type { Alert, AlertKind, AlertSeverity, AlertRulesConfig, PriceTarget } from '../core/alerts';
+import type {
+  SocialSignal,
+  SocialJudgment,
+  SocialConsensus,
+  ConsensusVerdict,
+} from '../core/social';
+import type {
+  Alert,
+  AlertKind,
+  AlertSeverity,
+  AlertRulesConfig,
+  PriceTarget,
+} from '../core/alerts';
 
 export type {
   MajorCoin,
@@ -146,7 +169,23 @@ export type {
   PaperBacktestPoint,
 };
 
-export type { TiltDetail, StrategyBacktestResult, StrategyMetrics, SignificanceReport, SignificanceVerdict, WalkForwardResult, WalkForwardFold, WalkForwardVerdict, MetaLabelResult, MetaLabelVerdict, FeatureWeight, StrategyCostSummary, TrackResult, EquityPoint, TiltConfig };
+export type {
+  TiltDetail,
+  StrategyBacktestResult,
+  StrategyMetrics,
+  SignificanceReport,
+  SignificanceVerdict,
+  WalkForwardResult,
+  WalkForwardFold,
+  WalkForwardVerdict,
+  MetaLabelResult,
+  MetaLabelVerdict,
+  FeatureWeight,
+  StrategyCostSummary,
+  TrackResult,
+  EquityPoint,
+  TiltConfig,
+};
 export type { AlgorithmAction };
 export type { RealityNotice, RealityNoticeKind, RealityNoticeSeverity };
 export type { ContributionCadence, ContributionPlan, ContributionProjection, PlannedBuy };
@@ -167,7 +206,13 @@ export type {
   TradeProfitabilityCheck,
 };
 export type { SimulationLabReport };
-export type { SimulationCheckStatus, SimulationLabCostShock, SimulationLabAccountSize, SimulationLabScenario };
+export type {
+  SimulationCheckStatus,
+  SimulationLabCostShock,
+  SimulationLabAccountSize,
+  SimulationLabScenario,
+};
+export type { ResearchMatrixConfig, ResearchDatasetManifest, ResearchMatrixResult };
 export type {
   BuildChannel,
   LearningDecisionSnapshot,
@@ -281,6 +326,18 @@ export interface EvidenceTrackerView {
   snapshot: EvidenceSnapshot;
   gate: EvidenceGateStatus;
   history: EvidenceHistoryPoint[];
+  paperActivity: {
+    proposed: number;
+    submitted: number;
+    partial: number;
+    filled: number;
+    rejected: number;
+    cancelled: number;
+    unknown: number;
+    twoSidedCycles: number;
+    incidentCount: number;
+    slippageUsd: number;
+  };
   asOf: number;
 }
 
@@ -350,8 +407,21 @@ export interface StrategyBacktestView extends StrategyBacktestResult {
   realism: {
     costProfile: VenueCostProfile;
     forwardPaperDays: number;
-    reports: Record<'passive' | 'signal' | 'momentum' | 'voltarget' | 'trendvol', NetProfitabilityReport>;
+    forwardPaperDecisions: number;
+    forwardPaperFills: number;
+    reports: Record<
+      'passive' | 'signal' | 'momentum' | 'voltarget' | 'trendvol',
+      NetProfitabilityReport
+    >;
     bestActive: NetProfitabilityReport | null;
+  };
+  reproducibility: {
+    datasetHash: string;
+    alignment: AlignmentReport;
+    strategyVersion: 'strategy-backtest-v2';
+    costModelVersion: string;
+    randomSeed: null;
+    datasetCutoff: string | null;
   };
   asOf: number;
 }
@@ -391,6 +461,19 @@ export interface MetaLabelStudyView extends MetaLabelResult {
 }
 
 /** The auto-trade activation state. `off` = tracking only (default). */
+export interface SafetyStopView {
+  active: boolean;
+  kind: string;
+  reason: string;
+  triggeredAt: number;
+  acknowledgedAt: number | null;
+  acknowledgementReason: string | null;
+}
+
+export interface SafetyStopAcknowledgementInput {
+  reason: string;
+}
+
 export interface AutoTradeState {
   mode: AutoTradeMode;
   /** When true, all automation is halted (the kill switch). */
@@ -401,6 +484,8 @@ export interface AutoTradeState {
   resolvedStrategy: ResolvedAutoStrategy | null;
   /** Plain-English "why this pick" when strategy is `auto`; null otherwise/warming. */
   pickReason: string | null;
+  /** Durable stop details. Active stops require an audited acknowledgement. */
+  safetyStop: SafetyStopView | null;
 }
 
 /** One strategy's simulated rebalance + how much it would move. */
@@ -444,6 +529,8 @@ export interface PaperWalletPositionView {
 /** The pretend wallet, valued at live prices. */
 export interface PaperWalletView {
   positions: PaperWalletPositionView[];
+  /** Simulated quote-currency cash after modeled fills and costs. */
+  cashUsd: number;
   totalUsd: number;
   /** Positions we couldn't price. */
   unpriced: number;
@@ -620,7 +707,15 @@ export interface PaperBacktestInput {
   useAllocationTargets?: boolean;
 }
 
-export type { WalletChain, TrackedWallet, WatchEntry, WatchEntryInput, WatchCategory, AdvisorTurn, TtsAudio };
+export type {
+  WalletChain,
+  TrackedWallet,
+  WatchEntry,
+  WatchEntryInput,
+  WatchCategory,
+  AdvisorTurn,
+  TtsAudio,
+};
 export type { SocialSignal, SocialJudgment, SocialConsensus, ConsensusVerdict };
 export type { Alert, AlertKind, AlertSeverity, AlertRulesConfig, PriceTarget };
 
@@ -734,6 +829,8 @@ export interface ExportResult {
 /** App + local data facts for the family setup/safety surface. */
 export interface AppInfoView {
   version: string;
+  revision: string;
+  builtAt: string;
   productName: string;
   buildChannel: BuildChannel;
   experimental: boolean;
@@ -783,7 +880,7 @@ export interface WalletProfileUpdateInput {
 export interface WalletProfileDuplicateInput {
   id: string;
   name: string;
-  /** Off by default — copying Coinbase/Gemini credentials to a new identity is opt-in. */
+  /** Off by default. Coinbase credentials are never copied between wallet identities. */
   copyCredentials?: boolean;
 }
 
@@ -813,6 +910,155 @@ export interface WalletCompareSummary {
   disposals: number;
   paperWalletValueUsd: number;
   unpriced: number;
+}
+
+export type WalletDataFreshnessState = 'fresh' | 'stale' | 'never' | 'error';
+
+export interface WalletDataFreshness {
+  state: WalletDataFreshnessState;
+  asOf: number | null;
+  ageMs: number | null;
+}
+
+export interface WalletDashboardSummary {
+  id: string;
+  name: string;
+  color: string;
+  icon: WalletIcon;
+  isActive: boolean;
+  trackedValueUsd: number;
+  unrealizedPnlUsd: number;
+  /** Total simulated value, including unallocated paper cash. */
+  paperValueUsd: number;
+  paperCashUsd: number;
+  coinbase: CoinbaseStatus;
+  lastSyncAt: number | null;
+  freshness: WalletDataFreshness;
+  unpriced: number;
+  bot: {
+    mode: AutoTradeMode;
+    killed: boolean;
+    armed: boolean;
+    monitorEnabled: boolean;
+  };
+  riskState: RiskControlState['stage'];
+  safetyStop: SafetyStopView | null;
+  warnings: string[];
+  error: string | null;
+}
+
+export interface MultiWalletDashboardView {
+  trackedTotalUsd: number;
+  paperTotalUsd: number;
+  wallets: WalletDashboardSummary[];
+  asOf: number;
+}
+
+export interface WalletRefreshResult {
+  walletId: string;
+  walletName: string;
+  status: 'refreshed' | 'skipped' | 'failed';
+  imported: number;
+  error: string | null;
+  errorCode: CoinbaseAuthErrorCode | null;
+}
+
+export interface MultiWalletRefreshResult {
+  results: WalletRefreshResult[];
+  dashboard: MultiWalletDashboardView;
+}
+
+export type ResearchJobStatus = 'queued' | 'running' | 'completed' | 'cancelled' | 'failed';
+
+export interface ResearchJobProgress {
+  completed: number;
+  total: number;
+  percent: number;
+  phase: 'queued' | 'preparing' | 'backtesting' | 'finalizing' | 'done';
+  message: string;
+}
+
+export interface ResearchJobRequest {
+  config: ResearchMatrixConfig;
+  label?: string;
+  /** Lab-only opt-in; permits the pool to use every core except one. */
+  stressMode?: boolean;
+}
+
+export interface ResearchStressConfig {
+  seed: number;
+  repetitions: number;
+  walletCounts: Array<1 | 3 | 10>;
+  monitorTickSeconds: Array<15 | 30 | 60 | 180>;
+  decisionCadenceDays: Array<1 | 3 | 7 | 14 | 30>;
+  strategies: AutoStrategy[];
+  historyDays: number;
+  providerDelayMs: number;
+  simulateDatabaseContention: boolean;
+  simulateWorkerCrash: boolean;
+}
+
+export interface ResearchStressResult {
+  cases: number;
+  completedCases: number;
+  deterministicHash: string;
+  peakWallets: number;
+  simulatedTicks: number;
+  simulatedWorkerCrashes: number;
+  cancelled: boolean;
+  evidenceOnly: true;
+}
+
+export interface ResearchJobView {
+  id: string;
+  kind: 'matrix' | 'stress';
+  status: ResearchJobStatus;
+  createdAt: number;
+  startedAt: number | null;
+  completedAt: number | null;
+  request: ResearchJobRequest | null;
+  stressConfig: ResearchStressConfig | null;
+  progress: ResearchJobProgress;
+  result: ResearchMatrixResult | ResearchStressResult | null;
+  error: string | null;
+}
+
+export interface WalletRuntimeContext {
+  profileId: string;
+  profileName: string;
+  mode: AutoTradeMode;
+  killed: boolean;
+  monitorEnabled: boolean;
+  paperPositionCount: number;
+  /** Opaque wallet scope only; never a credential or Coinbase identifier. */
+  walletScope: string;
+}
+
+export interface WalletScheduleLease {
+  profileId: string;
+  nextRunAt: number;
+  lastRunAt: number | null;
+  state: 'idle' | 'running' | 'stopped' | 'error';
+  leased: boolean;
+  error: string | null;
+}
+
+export interface WalletRunAudit {
+  id: string;
+  profileId: string;
+  runId: string;
+  at: number;
+  kind: string;
+  status: string;
+  detail: Record<string, string | number | boolean | null>;
+}
+
+export interface WalletAutomationStatus {
+  wallet: WalletRuntimeContext;
+  schedule: WalletScheduleLease;
+  riskState: RiskControlState['stage'];
+  hardStopped: boolean;
+  lastAudit: WalletRunAudit | null;
 }
 
 /** Result for local backup/restore actions. */
@@ -856,9 +1102,50 @@ export interface RecordSaleResult {
   shortfall: number;
 }
 
-/** Whether a read-only Coinbase API key is connected (stored in the keychain). */
+export type CoinbaseConnectionState = 'disconnected' | 'verified' | 'attention';
+export type CoinbaseAuthErrorCode =
+  | 'duplicate_coinbase_connection'
+  | 'invalid_key_file'
+  | 'invalid_key_name'
+  | 'invalid_private_key'
+  | 'unauthorized'
+  | 'forbidden'
+  | 'missing_view_permission'
+  | 'excess_permissions'
+  | 'rate_limited'
+  | 'timeout'
+  | 'network'
+  | 'keychain'
+  | 'http'
+  | 'sync';
+export type CoinbaseKeyAlgorithm = 'EdDSA' | 'ES256';
+export type CoinbaseKeyFormat =
+  | 'ed25519-raw-32'
+  | 'ed25519-raw-64'
+  | 'ed25519-pkcs8-pem'
+  | 'ecdsa-sec1-pem'
+  | 'ecdsa-pkcs8-pem';
+
+/** Secret-safe facts that can be copied into a support report. */
+export interface CoinbaseAuthDiagnostics {
+  algorithm: CoinbaseKeyAlgorithm | null;
+  keyFormat: CoinbaseKeyFormat | null;
+  keyNameValid: boolean;
+  clockOffsetMs: number | null;
+  permissionHttpStatus: number | null;
+  accountsHttpStatus: number | null;
+  traceId: string | null;
+  appVersion: string;
+  appRevision: string;
+  buildChannel: BuildChannel;
+}
+
+/** Marker-only Coinbase verification state; reading this never touches Keychain. */
 export interface CoinbaseStatus {
   connected: boolean;
+  state: CoinbaseConnectionState;
+  verifiedAt: number | null;
+  lastAuthError: CoinbaseAuthErrorCode | null;
 }
 
 /** The read-only Coinbase API key the user pastes to connect. */
@@ -873,6 +1160,8 @@ export interface CoinbaseConnectInput {
 export interface CoinbaseSyncResult {
   imported: number;
   error: string | null;
+  errorCode: CoinbaseAuthErrorCode | null;
+  diagnostics: CoinbaseAuthDiagnostics | null;
   portfolio: PortfolioView;
 }
 
@@ -885,6 +1174,84 @@ export interface CoinbaseConnectResult extends CoinbaseSyncResult {
 export interface CoinbaseDisconnectResult {
   status: CoinbaseStatus;
   portfolio: PortfolioView;
+}
+
+export interface CoinbaseImportDiscrepancyView {
+  id: string;
+  jobId: string;
+  currency: string;
+  kind: 'unexplained_balance' | 'unseen_outflow';
+  quantity: string;
+}
+
+export interface CoinbaseImportCompletion {
+  status: 'complete' | 'failed' | 'unknown';
+  accountPageCount: number;
+  accountRowCount: number;
+  fillPageCount: number;
+  fillRowCount: number;
+  datasetHash: string | null;
+}
+
+export interface CoinbaseImportAttempt {
+  id: string;
+  profileId: string;
+  status: 'staging' | 'needs_resolution' | 'promoted' | 'failed' | 'cancelled';
+  startedAt: number;
+  completedAt: number | null;
+  completion: CoinbaseImportCompletion;
+  failureReason: string | null;
+}
+
+export interface CoinbaseImportResolutionInput {
+  jobId: string;
+  action: 'accept_adjustment' | 'cancel';
+}
+
+export interface CoinbaseImportResolutionResult {
+  ok: boolean;
+  error: string | null;
+  portfolio: PortfolioView;
+}
+
+/** Non-secret wallet scope required by main-process operations that may persist data. */
+export interface WalletOperationContext {
+  profileId: string;
+}
+
+/** Marker-only CoinGecko Pro connection metadata; reading it never touches Keychain. */
+export interface CoinGeckoConnectionStatus {
+  connected: boolean;
+  plan: string | null;
+  rateLimitPerMinute: number | null;
+  monthlyCredits: number | null;
+  remainingCredits: number | null;
+  currentMonthlyCalls: number | null;
+  maximumHistoryYears: number | null;
+  checkedAt: number | null;
+}
+
+export interface CoinGeckoConnectResult {
+  status: CoinGeckoConnectionStatus;
+  error: string | null;
+}
+
+export interface CoinGeckoResearchSyncResult {
+  status: CoinGeckoConnectionStatus;
+  assetsSynced: string[];
+  pointsImported: number;
+  globalPointsImported: number;
+  error: string | null;
+}
+
+export interface ResearchRunView {
+  id: string;
+  status: 'running' | 'completed' | 'cancelled' | 'failed';
+  createdAt: number;
+  completedAt: number | null;
+  manifest: ResearchDatasetManifest;
+  result: ResearchMatrixResult | null;
+  error: string | null;
 }
 
 /** The allocation view + estimate-only rebalance plan + the saved policy. */
@@ -1072,11 +1439,28 @@ export const IPC = {
   TAX_EXPORT: 'kokincrypto:tax:export',
   COINBASE_STATUS: 'kokincrypto:coinbase:status',
   COINBASE_CONNECT: 'kokincrypto:coinbase:connect',
+  COINBASE_CONNECT_JSON: 'kokincrypto:coinbase:connect-json',
+  COINBASE_CONNECT_FILE: 'kokincrypto:coinbase:connect-file',
   COINBASE_SYNC: 'kokincrypto:coinbase:sync',
+  COINBASE_IMPORT_DISCREPANCIES: 'kokincrypto:coinbase:import-discrepancies',
+  COINBASE_IMPORT_RESOLVE: 'kokincrypto:coinbase:import-resolve',
   COINBASE_DISCONNECT: 'kokincrypto:coinbase:disconnect',
+  COINGECKO_STATUS: 'kokincrypto:coingecko:status',
+  COINGECKO_CONNECT: 'kokincrypto:coingecko:connect',
+  COINGECKO_DISCONNECT: 'kokincrypto:coingecko:disconnect',
+  COINGECKO_RESEARCH_SYNC: 'kokincrypto:coingecko:research-sync',
+  RESEARCH_MATRIX_RUN: 'kokincrypto:research:matrix-run',
+  RESEARCH_MATRIX_CANCEL: 'kokincrypto:research:matrix-cancel',
+  RESEARCH_RUNS: 'kokincrypto:research:runs',
+  RESEARCH_JOB_START: 'kokincrypto:research:job-start',
+  RESEARCH_JOB_LIST: 'kokincrypto:research:job-list',
+  RESEARCH_JOB_GET: 'kokincrypto:research:job-get',
+  RESEARCH_JOB_CANCEL: 'kokincrypto:research:job-cancel',
+  RESEARCH_STRESS_START: 'kokincrypto:research:stress-start',
   AUTOTRADE_GET: 'kokincrypto:autotrade:get',
   AUTOTRADE_SET_MODE: 'kokincrypto:autotrade:set-mode',
   AUTOTRADE_KILL: 'kokincrypto:autotrade:kill',
+  AUTOTRADE_STOP_ACKNOWLEDGE: 'kokincrypto:autotrade:stop-acknowledge',
   AUTOTRADE_RUN: 'kokincrypto:autotrade:run',
   AUTOTRADE_SET_STRATEGY: 'kokincrypto:autotrade:set-strategy',
   STRATEGY_COMPARE: 'kokincrypto:autotrade:compare',
@@ -1168,6 +1552,9 @@ export const IPC = {
   PROFILE_DELETE_PREVIEW: 'kokincrypto:profile:delete-preview',
   PROFILE_DELETE: 'kokincrypto:profile:delete',
   PROFILE_COMPARE: 'kokincrypto:profile:compare',
+  PROFILE_DASHBOARD: 'kokincrypto:profile:dashboard',
+  PROFILE_REFRESH_ALL: 'kokincrypto:profile:refresh-all',
+  PROFILE_AUTOMATION_STATUS: 'kokincrypto:profile:automation-status',
 } as const;
 
 /** Typed API exposed on `window.kokincrypto` via the preload contextBridge. */
@@ -1216,16 +1603,52 @@ export interface KokinCryptoAPI {
   getCoinbaseStatus(): Promise<CoinbaseStatus>;
   /** Validate and store a read-only Coinbase API key, then run the first import. */
   connectCoinbase(input: CoinbaseConnectInput): Promise<CoinbaseConnectResult>;
+  /** Parse pasted Coinbase key JSON, validate it, and run the first import. */
+  connectCoinbaseFromJson(json: string): Promise<CoinbaseConnectResult>;
+  /** Choose a downloaded Coinbase key JSON file and connect; null means cancelled. */
+  connectCoinbaseFromKeyFile(): Promise<CoinbaseConnectResult | null>;
   /** Import current Coinbase holdings as lots (replaces prior coinbase lots). */
   syncCoinbase(): Promise<CoinbaseSyncResult>;
+  /** Pending balance/fill mismatches from a staged, non-destructive import. */
+  getCoinbaseImportDiscrepancies(): Promise<CoinbaseImportDiscrepancyView[]>;
+  /** Explicitly accept staged adjustments or cancel without changing the portfolio. */
+  resolveCoinbaseImport(
+    input: CoinbaseImportResolutionInput,
+  ): Promise<CoinbaseImportResolutionResult>;
   /** Remove the stored key + all coinbase-sourced lots; returns status + view. */
   disconnectCoinbase(): Promise<CoinbaseDisconnectResult>;
+  /** Marker-only CoinGecko connection status; never opens Keychain. */
+  getCoinGeckoStatus(): Promise<CoinGeckoConnectionStatus>;
+  /** Validate and store an app-wide CoinGecko Pro API key. */
+  connectCoinGecko(apiKey: string): Promise<CoinGeckoConnectResult>;
+  /** Remove the CoinGecko key and connection marker; cached research data remains. */
+  disconnectCoinGecko(): Promise<CoinGeckoConnectionStatus>;
+  /** Incrementally cache CoinGecko research history for both cohorts. */
+  syncCoinGeckoResearch(): Promise<CoinGeckoResearchSyncResult>;
+  /** Run the evidence-only multi-cycle ablation matrix over cached data. */
+  runResearchMatrix(config: ResearchMatrixConfig): Promise<ResearchMatrixResult>;
+  /** Request cancellation of the active local research run. */
+  cancelResearchMatrix(): Promise<boolean>;
+  /** Retrieve recent reproducible research manifests and results. */
+  getResearchRuns(): Promise<ResearchRunView[]>;
+  /** Queue a durable evidence-only research matrix job. */
+  startResearchJob(request: ResearchJobRequest): Promise<ResearchJobView>;
+  /** List durable queued/running/completed research jobs. */
+  listResearchJobs(): Promise<ResearchJobView[]>;
+  /** Inspect one durable research job. */
+  getResearchJob(id: string): Promise<ResearchJobView | null>;
+  /** Cancel a queued or running research job. */
+  cancelResearchJob(id: string): Promise<boolean>;
+  /** Queue a synthetic-only multi-wallet stress job. */
+  startResearchStress(config: ResearchStressConfig): Promise<ResearchJobView>;
   /** Current auto-trade activation state (mode + kill switch). */
   getAutoTrade(): Promise<AutoTradeState>;
   /** Set the auto-trade mode ('off' | 'paper'; 'live' is reserved → coerced off). */
   setAutoTradeMode(mode: AutoTradeMode): Promise<AutoTradeState>;
-  /** Toggle the kill switch (halts all automation). */
+  /** Activate the kill switch. Passing false cannot clear a durable stop. */
   setKillSwitch(on: boolean): Promise<AutoTradeState>;
+  /** Clear an active stop only after recording a user-supplied audit reason. */
+  acknowledgeSafetyStop(input: SafetyStopAcknowledgementInput): Promise<AutoTradeState>;
   /** Run one paper auto-rebalance simulation; null when not armed/executable. */
   runAutoTrade(): Promise<PaperResult | null>;
   /** Set the paper strategy ('passive' | 'signal'); returns the new state. */
@@ -1255,14 +1678,23 @@ export interface KokinCryptoAPI {
   /** Run the supported validation for a hypothesis; currently Vol Filter Validation. */
   validateResearchHypothesis(hypothesisId: string): Promise<ResearchInboxView>;
   getRealityCheck(): Promise<RealityCheckView>;
-  getContributionPlan(budgetUsd: number, cadence: ContributionCadence): Promise<ContributionPlanView>;
+  getContributionPlan(
+    budgetUsd: number,
+    cadence: ContributionCadence,
+  ): Promise<ContributionPlanView>;
   getEvidenceTracker(): Promise<EvidenceTrackerView>;
   /** Export the current evidence-gate report to Markdown. */
   exportEvidenceReport(): Promise<DataOperationResult>;
-  getSaleTaxPreview(assetId: string, quantity: number, proceedsUsd: number): Promise<SaleTaxPreviewView>;
+  getSaleTaxPreview(
+    assetId: string,
+    quantity: number,
+    proceedsUsd: number,
+  ): Promise<SaleTaxPreviewView>;
   getBotView(): Promise<BotView>;
   getNewsView(): Promise<NewsView>;
-  setManagedBudget(budget: { amountUsd: number; fundingSource: BudgetFundingSource } | null): Promise<BotView>;
+  setManagedBudget(
+    budget: { amountUsd: number; fundingSource: BudgetFundingSource } | null,
+  ): Promise<BotView>;
   /** Supervised meta-label study (triple-barrier + purged-CV logistic) over the base mix. */
   getMetaLabelStudy(): Promise<MetaLabelStudyView>;
   /** The signal strategy's tunable tilt config. */
@@ -1332,7 +1764,11 @@ export interface KokinCryptoAPI {
   /** Social "intuition" consensus (CoinGecko community signals + Gemini) for majors + held coins. */
   getSocialConsensus(): Promise<SocialView>;
   /** Which social sources are available (CoinGecko is free + keyless; Gemini reuses the advisor key). */
-  getSocialStatus(): Promise<{ geminiConnected: boolean; primaryConnected: boolean; primarySource: 'coingecko' | null }>;
+  getSocialStatus(): Promise<{
+    geminiConnected: boolean;
+    primaryConnected: boolean;
+    primarySource: 'coingecko' | null;
+  }>;
   /** Best earn/staking APY per token symbol (DefiLlama). */
   getYields(): Promise<Record<string, CoinYield>>;
   /** DCA backtest for a coin: $`contribUsd` every `everyNDays` over its history. */
@@ -1405,6 +1841,12 @@ export interface KokinCryptoAPI {
   deleteWalletProfile(id: string): Promise<DataOperationResult>;
   /** Read-only summaries for the side-by-side Compare view; defaults to all wallets. */
   compareWalletProfiles(ids?: string[]): Promise<WalletCompareSummary[]>;
+  /** Cached, read-only family overview. Never reads Keychain. */
+  getMultiWalletDashboard(): Promise<MultiWalletDashboardView>;
+  /** Explicitly authenticate and refresh every connected Coinbase profile. */
+  refreshAllCoinbaseWallets(): Promise<MultiWalletRefreshResult>;
+  /** Marker/database-only paper scheduler state for every wallet. */
+  getAllWalletAutomationStatus(): Promise<WalletAutomationStatus[]>;
 }
 
 // Augment the global Window type so the renderer gets full type safety.

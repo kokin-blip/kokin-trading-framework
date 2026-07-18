@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { createCoinbaseAccountSource, replayFills } from '../src/core/market/coinbase-account';
+import {
+  createCoinbaseAccountSource,
+  importCoinbaseLedger,
+  replayFills,
+} from '../src/core/market/coinbase-account';
 import type { HttpClient, HttpResult } from '../src/core/http';
 
 const NOW = 1_700_000_000_000;
@@ -66,18 +70,182 @@ describe('createCoinbaseAccountSource', () => {
     expect(btc.externalId).toBe('coinbase-fill:t1');
   });
 
-  it('imports balances with zero cost basis when fills are unavailable', async () => {
+  it('rejects an incomplete fills import instead of silently inventing cost basis', async () => {
     const http = fakeHttp([['/accounts', ACCOUNTS]], new Set(['/fills']));
-    const lots = await createCoinbaseAccountSource({ http, now: () => NOW }).syncLots();
-    expect(lots).toHaveLength(1);
-    expect(lots[0]!.costUsd).toBe(0);
-    expect(lots[0]!.acquiredAt).toBe(NOW);
+    await expect(createCoinbaseAccountSource({ http, now: () => NOW }).syncLots()).rejects.toThrow(
+      'Coinbase fills request failed',
+    );
   });
 
-  it('degrades to [] when the balances call fails (never wipes existing lots)', async () => {
+  it('throws when balances fail so callers cannot mistake failure for an empty account', async () => {
     const http = fakeHttp([], new Set(['/accounts']));
-    const lots = await createCoinbaseAccountSource({ http, now: () => NOW }).syncLots();
-    expect(lots).toEqual([]);
+    await expect(createCoinbaseAccountSource({ http, now: () => NOW }).syncLots()).rejects.toThrow(
+      'Coinbase accounts request failed',
+    );
+  });
+
+  it('accepts a structurally valid empty account without requesting fills', async () => {
+    const calls: string[] = [];
+    const http: HttpClient = {
+      async getJson<T>(url: string): Promise<HttpResult<T>> {
+        calls.push(url);
+        return {
+          ok: true,
+          status: 200,
+          data: { accounts: [], has_next: false } as T,
+        };
+      },
+    };
+    const ledger = await importCoinbaseLedger({ http, now: () => NOW });
+    expect(ledger.lots).toEqual([]);
+    expect(ledger.completion).toMatchObject({
+      status: 'complete',
+      accountPages: 1,
+      accountRows: 0,
+      fillPages: 0,
+      fillRows: 0,
+    });
+    expect(calls.some((url) => url.includes('/fills'))).toBe(false);
+  });
+
+  it.each([
+    ['missing accounts array', { has_next: false }],
+    [
+      'missing currency',
+      { accounts: [{ available_balance: { value: '1' } }], has_next: false },
+    ],
+    [
+      'malformed available balance',
+      {
+        accounts: [
+          { currency: 'BTC', available_balance: { value: 'not-a-number' }, hold: { value: '0' } },
+        ],
+        has_next: false,
+      },
+    ],
+    [
+      'negative available balance',
+      {
+        accounts: [
+          { currency: 'BTC', available_balance: { value: '-1' }, hold: { value: '0' } },
+        ],
+        has_next: false,
+      },
+    ],
+    [
+      'incomplete pagination envelope',
+      { accounts: [], has_next: true },
+    ],
+  ])('rejects a malformed Coinbase accounts response: %s', async (_label, payload) => {
+    const http = fakeHttp([['/accounts', payload]]);
+    await expect(importCoinbaseLedger({ http, now: () => NOW })).rejects.toThrow(
+      'Coinbase accounts response was invalid',
+    );
+  });
+
+  it.each([
+    ['missing fills array', {}],
+    [
+      'invalid fill timestamp',
+      {
+        fills: [
+          {
+            product_id: 'BTC-USD',
+            price: '40000',
+            size: '0.5',
+            commission: '10',
+            side: 'BUY',
+            trade_id: 't1',
+            trade_time: 'not-a-date',
+          },
+        ],
+      },
+    ],
+    [
+      'invalid fill quantity',
+      {
+        fills: [
+          {
+            product_id: 'BTC-USD',
+            price: '40000',
+            size: '0',
+            commission: '10',
+            side: 'BUY',
+            trade_id: 't1',
+            trade_time: '2025-01-01T00:00:00Z',
+          },
+        ],
+      },
+    ],
+  ])('rejects a malformed Coinbase fills response: %s', async (_label, payload) => {
+    const http = fakeHttp([
+      ['/accounts', ACCOUNTS],
+      ['/fills', payload],
+    ]);
+    await expect(importCoinbaseLedger({ http, now: () => NOW })).rejects.toThrow(
+      'Coinbase fills response was invalid',
+    );
+  });
+
+  it('follows every accounts and fills cursor before returning a ledger', async () => {
+    const calls: string[] = [];
+    const http: HttpClient = {
+      async getJson<T>(url: string): Promise<HttpResult<T>> {
+        calls.push(url);
+        if (url.includes('/accounts') && !url.includes('cursor=')) {
+          return {
+            ok: true,
+            status: 200,
+            data: {
+              accounts: [],
+              has_next: true,
+              cursor: 'accounts-2',
+            } as T,
+          };
+        }
+        if (url.includes('/accounts')) {
+          return {
+            ok: true,
+            status: 200,
+            data: {
+              accounts: [
+                { currency: 'BTC', available_balance: { value: '0.5' }, hold: { value: '0' } },
+              ],
+              has_next: false,
+            } as T,
+          };
+        }
+        if (url.includes('/fills') && !url.includes('cursor=')) {
+          return {
+            ok: true,
+            status: 200,
+            data: { fills: [], cursor: 'fills-2' } as T,
+          };
+        }
+        return { ok: true, status: 200, data: FILLS as T };
+      },
+    };
+    const ledger = await importCoinbaseLedger({ http, now: () => NOW });
+    expect(ledger.lots).toHaveLength(1);
+    expect(ledger.completion).toMatchObject({
+      status: 'complete',
+      accountPages: 2,
+      accountRows: 1,
+      fillPages: 2,
+      fillRows: 1,
+    });
+    expect(ledger.completion.datasetHash).toMatch(/^[a-f0-9]{64}$/);
+    expect(calls.some((url) => url.includes('cursor=accounts-2'))).toBe(true);
+    expect(calls.some((url) => url.includes('cursor=fills-2'))).toBe(true);
+  });
+
+  it('fails explicitly when a pagination safety limit would truncate data', async () => {
+    const http = fakeHttp([
+      ['/accounts', { accounts: [], has_next: true, cursor: 'more' }],
+    ]);
+    await expect(importCoinbaseLedger({ http, maxPages: 1 })).rejects.toThrow(
+      'pagination exceeded',
+    );
   });
 });
 
@@ -110,18 +278,34 @@ describe('replayFills', () => {
 
   it('adds a 0-cost lot for a balance no fill explains (deposit/reward)', () => {
     const fills = [fill('BUY', '1', '10000', 'b1', '2025-01-01T00:00:00Z')];
-    const { lots } = replayFills(fills, new Map([['BTC', 1.5]]), 'fifo', NOW);
+    const { lots, reconciliation } = replayFills(
+      fills,
+      new Map([['BTC', 1.5]]),
+      'fifo',
+      NOW,
+    );
     expect(lots).toHaveLength(2);
     const extra = lots.find((l) => l.costUsd === 0)!;
     expect(extra.remaining).toBeCloseTo(0.5, 9);
     expect(extra.externalId).toBe('coinbase:BTC');
+    expect(reconciliation).toEqual([
+      { currency: 'BTC', kind: 'unexplained_balance', quantity: 0.5 },
+    ]);
   });
 
   it('scales lots down when the live balance is below the replayed amount', () => {
     const fills = [fill('BUY', '2', '10000', 'b1', '2025-01-01T00:00:00Z')];
-    const { lots } = replayFills(fills, new Map([['BTC', 1]]), 'fifo', NOW); // half withdrawn
+    const { lots, reconciliation } = replayFills(
+      fills,
+      new Map([['BTC', 1]]),
+      'fifo',
+      NOW,
+    ); // half withdrawn
     expect(lots).toHaveLength(1);
     expect(lots[0]!.remaining).toBeCloseTo(1, 9);
+    expect(reconciliation).toEqual([
+      { currency: 'BTC', kind: 'unseen_outflow', quantity: 1 },
+    ]);
   });
 
   it('returns a single 0-cost lot when there are no fills', () => {

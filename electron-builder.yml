@@ -20,6 +20,7 @@ asarUnpack:
 # ("app is damaged, move to Trash", no override) rather than the milder
 # "unidentified developer" prompt an ad-hoc signature gets.
 afterSign: build/afterSignAdHoc.cjs
+afterPack: build/afterPackHardening.cjs
 
 mac:
   artifactName: ${productName}-${version}-mac-${arch}.${ext}

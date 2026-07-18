@@ -114,6 +114,19 @@ describe('HttpClient', () => {
     expect(fetchFn).toHaveBeenCalledTimes(1);
   });
 
+  it('preserves a remote trace ID on HTTP failures', async () => {
+    const client = createHttpClient({
+      fetch: vi.fn(async () => ({
+        ...makeResponse(false, 401),
+        headers: { get: (name: string) => (name.toLowerCase() === 'trace-id' ? 'safe-trace' : null) },
+      })),
+      maxRetries: 0,
+    });
+    const result = await client.getJson('https://example.com');
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.traceId).toBe('safe-trace');
+  });
+
   it('respects Retry-After header on 429', async () => {
     const fetchFn = vi.fn()
       .mockResolvedValueOnce(makeResponse(false, 429, {}, '2'))

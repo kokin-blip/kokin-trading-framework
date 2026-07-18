@@ -1,7 +1,7 @@
 import { MAIN_WALLET_ID } from '../wallets';
 
 /** Named secrets kokincrypto stores in the OS keychain. */
-export type SecretKey = 'coinbase-credentials' | 'gemini-api-key';
+export type SecretKey = 'coinbase-credentials' | 'gemini-api-key' | 'coingecko-api-key';
 
 export interface CoinbaseCredentials {
   keyName: string;

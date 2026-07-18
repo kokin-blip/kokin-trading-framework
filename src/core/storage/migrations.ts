@@ -417,4 +417,681 @@ export const migrations: Migration[] = [
       `);
     },
   },
+  {
+    version: 16,
+    name: 'coingecko_research',
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS market_history_daily (
+          source          TEXT    NOT NULL,
+          asset_id        TEXT    NOT NULL,
+          day_s           INTEGER NOT NULL,
+          open            REAL,
+          high            REAL,
+          low             REAL,
+          close           REAL    NOT NULL,
+          market_cap_usd  REAL,
+          volume_24h_usd  REAL,
+          fetched_at      INTEGER NOT NULL,
+          PRIMARY KEY (source, asset_id, day_s)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_market_history_asset_day
+          ON market_history_daily (asset_id, day_s);
+
+        CREATE TABLE IF NOT EXISTS global_market_history_daily (
+          source          TEXT    NOT NULL,
+          day_s           INTEGER NOT NULL,
+          market_cap_usd  REAL    NOT NULL,
+          volume_24h_usd  REAL,
+          fetched_at      INTEGER NOT NULL,
+          PRIMARY KEY (source, day_s)
+        );
+
+        CREATE TABLE IF NOT EXISTS coingecko_connection (
+          singleton_id          INTEGER PRIMARY KEY CHECK (singleton_id = 1),
+          connected             INTEGER NOT NULL,
+          plan                  TEXT    NOT NULL,
+          rate_limit_per_minute INTEGER,
+          monthly_credits       INTEGER,
+          remaining_credits     INTEGER,
+          current_monthly_calls INTEGER,
+          maximum_history_years INTEGER,
+          checked_at            INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS research_runs (
+          id          TEXT    PRIMARY KEY,
+          status      TEXT    NOT NULL,
+          created_at  INTEGER NOT NULL,
+          completed_at INTEGER,
+          manifest_json TEXT  NOT NULL,
+          result_json   TEXT,
+          error         TEXT
+        );
+      `);
+    },
+  },
+  {
+    version: 17,
+    name: 'durable_research_jobs',
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS research_jobs (
+          id            TEXT    PRIMARY KEY,
+          kind          TEXT    NOT NULL CHECK (kind IN ('matrix', 'stress')),
+          status        TEXT    NOT NULL CHECK (status IN ('queued', 'running', 'completed', 'cancelled', 'failed')),
+          created_at    INTEGER NOT NULL,
+          started_at    INTEGER,
+          completed_at  INTEGER,
+          request_json  TEXT    NOT NULL,
+          snapshot_json TEXT,
+          progress_json TEXT    NOT NULL,
+          result_json   TEXT,
+          error         TEXT
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_research_jobs_status_created
+          ON research_jobs (status, created_at);
+
+        CREATE TABLE IF NOT EXISTS research_job_events (
+          id          INTEGER PRIMARY KEY AUTOINCREMENT,
+          job_id      TEXT    NOT NULL,
+          at          INTEGER NOT NULL,
+          event       TEXT    NOT NULL,
+          detail_json TEXT,
+          FOREIGN KEY (job_id) REFERENCES research_jobs(id) ON DELETE CASCADE
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_research_job_events_job_at
+          ON research_job_events (job_id, at);
+      `);
+    },
+  },
+  {
+    version: 18,
+    name: 'wallet_scheduler_and_execution_journal',
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS wallet_schedule_lease (
+          profile_id    TEXT PRIMARY KEY,
+          owner_id      TEXT,
+          leased_until  INTEGER,
+          next_run_at   INTEGER NOT NULL,
+          last_run_at   INTEGER,
+          state         TEXT NOT NULL,
+          error         TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS wallet_risk_state (
+          profile_id       TEXT PRIMARY KEY,
+          stage            TEXT NOT NULL,
+          daily_peak_usd   REAL,
+          rolling_peak_usd REAL,
+          lifetime_peak_usd REAL,
+          hard_stopped     INTEGER NOT NULL DEFAULT 0,
+          reason           TEXT,
+          updated_at       INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS wallet_execution_journal (
+          id           TEXT PRIMARY KEY,
+          profile_id   TEXT NOT NULL,
+          run_id       TEXT NOT NULL,
+          at           INTEGER NOT NULL,
+          kind         TEXT NOT NULL,
+          status       TEXT NOT NULL,
+          detail_json  TEXT NOT NULL
+        );
+
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_wallet_execution_run_kind
+          ON wallet_execution_journal (run_id, kind);
+        CREATE INDEX IF NOT EXISTS idx_wallet_execution_profile_at
+          ON wallet_execution_journal (profile_id, at DESC);
+
+        CREATE TABLE IF NOT EXISTS paper_orders (
+          id            TEXT PRIMARY KEY,
+          profile_id    TEXT NOT NULL,
+          run_id        TEXT NOT NULL,
+          asset_id      TEXT NOT NULL,
+          side          TEXT NOT NULL CHECK (side IN ('buy', 'sell')),
+          quantity      REAL NOT NULL,
+          notional_usd  REAL NOT NULL,
+          state         TEXT NOT NULL CHECK (state IN ('submitted', 'filled', 'rejected')),
+          reason        TEXT,
+          created_at    INTEGER NOT NULL,
+          updated_at    INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS paper_fills (
+          id            TEXT PRIMARY KEY,
+          order_id      TEXT NOT NULL,
+          profile_id    TEXT NOT NULL,
+          filled_at     INTEGER NOT NULL,
+          quantity      REAL NOT NULL,
+          price_usd     REAL NOT NULL,
+          fee_usd       REAL NOT NULL,
+          FOREIGN KEY (order_id) REFERENCES paper_orders(id)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_paper_orders_profile_created
+          ON paper_orders (profile_id, created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_paper_fills_profile_filled
+          ON paper_fills (profile_id, filled_at DESC);
+      `);
+    },
+  },
+  {
+    version: 19,
+    name: 'timestamped_market_bars_v2',
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS market_bars_v2 (
+          source             TEXT    NOT NULL,
+          asset_id           TEXT    NOT NULL,
+          provider_asset_id  TEXT    NOT NULL,
+          interval           TEXT    NOT NULL,
+          start_time_ms      INTEGER NOT NULL,
+          end_time_ms        INTEGER NOT NULL,
+          open_text          TEXT    NOT NULL,
+          high_text          TEXT    NOT NULL,
+          low_text           TEXT    NOT NULL,
+          close_text         TEXT    NOT NULL,
+          volume_text        TEXT,
+          is_complete        INTEGER NOT NULL CHECK (is_complete IN (0, 1)),
+          quality            TEXT    NOT NULL CHECK (
+            quality IN ('reported_ohlc', 'close_only_legacy', 'synthetic_ohlc')
+          ),
+          retrieved_at_ms    INTEGER NOT NULL,
+          PRIMARY KEY (source, asset_id, interval, start_time_ms)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_market_bars_v2_asset_interval_time
+          ON market_bars_v2 (asset_id, interval, start_time_ms);
+      `);
+    },
+  },
+  {
+    version: 20,
+    name: 'paper_order_events_and_ledger',
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS paper_orders_v2 (
+          id                 TEXT PRIMARY KEY,
+          profile_id         TEXT NOT NULL,
+          run_id             TEXT NOT NULL,
+          asset_id           TEXT NOT NULL,
+          product_id         TEXT NOT NULL,
+          side               TEXT NOT NULL CHECK (side IN ('buy', 'sell')),
+          requested_qty_text TEXT NOT NULL,
+          requested_usd_text TEXT NOT NULL,
+          state              TEXT NOT NULL CHECK (
+            state IN ('created', 'accepted', 'partially_filled', 'filled', 'cancelled', 'expired', 'rejected')
+          ),
+          reason             TEXT,
+          created_at         INTEGER NOT NULL,
+          updated_at         INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS paper_order_events (
+          id          TEXT PRIMARY KEY,
+          order_id    TEXT NOT NULL,
+          profile_id  TEXT NOT NULL,
+          sequence    INTEGER NOT NULL,
+          state       TEXT NOT NULL,
+          at          INTEGER NOT NULL,
+          detail_json TEXT NOT NULL,
+          UNIQUE (order_id, sequence),
+          FOREIGN KEY (order_id) REFERENCES paper_orders_v2(id)
+        );
+
+        CREATE TABLE IF NOT EXISTS paper_fills_v2 (
+          id             TEXT PRIMARY KEY,
+          order_id       TEXT NOT NULL,
+          profile_id     TEXT NOT NULL,
+          quantity_text  TEXT NOT NULL,
+          price_usd_text TEXT NOT NULL,
+          fee_usd_text   TEXT NOT NULL,
+          filled_at      INTEGER NOT NULL,
+          FOREIGN KEY (order_id) REFERENCES paper_orders_v2(id)
+        );
+
+        CREATE TABLE IF NOT EXISTS paper_ledger_entries (
+          id              TEXT PRIMARY KEY,
+          profile_id      TEXT NOT NULL,
+          run_id          TEXT NOT NULL,
+          fill_id         TEXT,
+          account         TEXT NOT NULL CHECK (account IN ('cash', 'inventory', 'cost', 'opening')),
+          asset_id        TEXT,
+          amount_usd_text TEXT NOT NULL,
+          quantity_text   TEXT,
+          at              INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS paper_balances (
+          profile_id    TEXT NOT NULL,
+          asset_id      TEXT NOT NULL,
+          quantity_text TEXT NOT NULL,
+          updated_at    INTEGER NOT NULL,
+          PRIMARY KEY (profile_id, asset_id)
+        );
+
+        CREATE TABLE IF NOT EXISTS paper_product_rules (
+          product_id          TEXT PRIMARY KEY,
+          base_increment_text TEXT NOT NULL,
+          quote_increment_text TEXT NOT NULL,
+          base_min_size_text  TEXT NOT NULL,
+          quote_min_size_text TEXT NOT NULL,
+          source              TEXT NOT NULL,
+          retrieved_at        INTEGER NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_paper_orders_v2_profile_created
+          ON paper_orders_v2 (profile_id, created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_paper_order_events_order_sequence
+          ON paper_order_events (order_id, sequence);
+        CREATE INDEX IF NOT EXISTS idx_paper_ledger_profile_at
+          ON paper_ledger_entries (profile_id, at);
+      `);
+    },
+  },
+  {
+    version: 21,
+    name: 'wallet_risk_profiles_and_decision_runs',
+    up: (db) => {
+      db.exec(`
+        DROP INDEX IF EXISTS idx_wallet_execution_run_kind;
+
+        CREATE INDEX IF NOT EXISTS idx_wallet_execution_run_at
+          ON wallet_execution_journal (run_id, at);
+
+        CREATE TABLE IF NOT EXISTS wallet_risk_profiles (
+          profile_id   TEXT PRIMARY KEY,
+          version      TEXT NOT NULL,
+          profile_json TEXT NOT NULL,
+          updated_at   INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS wallet_decision_runs (
+          id               TEXT PRIMARY KEY,
+          profile_id       TEXT NOT NULL,
+          scheduled_for    INTEGER NOT NULL,
+          strategy_version TEXT NOT NULL,
+          snapshot_hash    TEXT NOT NULL,
+          snapshot_json    TEXT NOT NULL,
+          status           TEXT NOT NULL CHECK (
+            status IN ('prepared', 'applied', 'completed', 'failed')
+          ),
+          created_at       INTEGER NOT NULL,
+          updated_at       INTEGER NOT NULL,
+          error            TEXT,
+          UNIQUE (profile_id, scheduled_for, strategy_version)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_wallet_decision_profile_scheduled
+          ON wallet_decision_runs (profile_id, scheduled_for DESC);
+      `);
+    },
+  },
+  {
+    version: 22,
+    name: 'canonical_asset_registry',
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS canonical_assets (
+          id          TEXT PRIMARY KEY,
+          symbol      TEXT NOT NULL,
+          name        TEXT NOT NULL,
+          created_at  INTEGER NOT NULL,
+          updated_at  INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS asset_provider_mappings (
+          provider          TEXT NOT NULL,
+          provider_asset_id TEXT NOT NULL,
+          canonical_asset_id TEXT NOT NULL,
+          status            TEXT NOT NULL CHECK (status IN ('verified', 'ambiguous', 'retired')),
+          updated_at        INTEGER NOT NULL,
+          PRIMARY KEY (provider, provider_asset_id),
+          FOREIGN KEY (canonical_asset_id) REFERENCES canonical_assets(id)
+        );
+
+        CREATE TABLE IF NOT EXISTS asset_aliases (
+          alias              TEXT NOT NULL,
+          canonical_asset_id TEXT NOT NULL,
+          source             TEXT NOT NULL,
+          updated_at         INTEGER NOT NULL,
+          PRIMARY KEY (alias, source),
+          FOREIGN KEY (canonical_asset_id) REFERENCES canonical_assets(id)
+        );
+      `);
+    },
+  },
+  {
+    version: 23,
+    name: 'staged_coinbase_imports',
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS coinbase_import_jobs (
+          id                    TEXT PRIMARY KEY,
+          profile_id            TEXT NOT NULL,
+          status                TEXT NOT NULL CHECK (
+            status IN ('staging', 'needs_resolution', 'promoted', 'failed', 'cancelled')
+          ),
+          cost_basis_method     TEXT NOT NULL,
+          started_at            INTEGER NOT NULL,
+          completed_at          INTEGER,
+          discrepancy_count     INTEGER NOT NULL DEFAULT 0,
+          error                 TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS coinbase_import_stage_lots (
+          job_id    TEXT NOT NULL,
+          row_id    TEXT NOT NULL,
+          row_json  TEXT NOT NULL,
+          PRIMARY KEY (job_id, row_id),
+          FOREIGN KEY (job_id) REFERENCES coinbase_import_jobs(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS coinbase_import_stage_disposals (
+          job_id    TEXT NOT NULL,
+          row_id    TEXT NOT NULL,
+          row_json  TEXT NOT NULL,
+          PRIMARY KEY (job_id, row_id),
+          FOREIGN KEY (job_id) REFERENCES coinbase_import_jobs(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS coinbase_import_discrepancies (
+          id              TEXT PRIMARY KEY,
+          job_id          TEXT NOT NULL,
+          currency        TEXT NOT NULL,
+          kind            TEXT NOT NULL,
+          quantity_text   TEXT NOT NULL,
+          resolution      TEXT,
+          resolved_at     INTEGER,
+          FOREIGN KEY (job_id) REFERENCES coinbase_import_jobs(id) ON DELETE CASCADE
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_coinbase_import_profile_started
+          ON coinbase_import_jobs (profile_id, started_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_coinbase_discrepancy_job
+          ON coinbase_import_discrepancies (job_id);
+      `);
+    },
+  },
+  {
+    version: 24,
+    name: 'research_job_integrity_metadata',
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE research_jobs ADD COLUMN format_version INTEGER NOT NULL DEFAULT 1;
+        ALTER TABLE research_jobs ADD COLUMN snapshot_hash TEXT;
+        ALTER TABLE research_jobs ADD COLUMN result_hash TEXT;
+        ALTER TABLE research_jobs ADD COLUMN attempt_count INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE research_jobs ADD COLUMN deadline_at INTEGER;
+        ALTER TABLE research_jobs ADD COLUMN error_code TEXT;
+      `);
+    },
+  },
+  {
+    version: 25,
+    name: 'durable_safety_stops_and_coinbase_import_completion',
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE coinbase_import_jobs ADD COLUMN account_page_count INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE coinbase_import_jobs ADD COLUMN account_row_count INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE coinbase_import_jobs ADD COLUMN fill_page_count INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE coinbase_import_jobs ADD COLUMN fill_row_count INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE coinbase_import_jobs ADD COLUMN completion_state TEXT NOT NULL DEFAULT 'unknown';
+        ALTER TABLE coinbase_import_jobs ADD COLUMN dataset_hash TEXT;
+        ALTER TABLE coinbase_import_jobs ADD COLUMN failure_reason TEXT;
+
+        CREATE TABLE IF NOT EXISTS wallet_safety_stop_state (
+          profile_id             TEXT PRIMARY KEY,
+          active                 INTEGER NOT NULL CHECK (active IN (0, 1)),
+          kind                   TEXT NOT NULL,
+          reason                 TEXT NOT NULL,
+          triggered_at           INTEGER NOT NULL,
+          acknowledged_at        INTEGER,
+          acknowledgement_reason TEXT,
+          updated_at             INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS wallet_safety_stop_events (
+          id             TEXT PRIMARY KEY,
+          profile_id     TEXT NOT NULL,
+          action         TEXT NOT NULL CHECK (action IN ('activated', 'acknowledged')),
+          kind           TEXT NOT NULL,
+          reason         TEXT NOT NULL,
+          at             INTEGER NOT NULL,
+          run_id         TEXT
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_wallet_safety_stop_events_profile_at
+          ON wallet_safety_stop_events (profile_id, at DESC);
+
+        INSERT OR IGNORE INTO wallet_safety_stop_state
+          (profile_id, active, kind, reason, triggered_at, acknowledged_at,
+           acknowledgement_reason, updated_at)
+        SELECT
+          profile_id, 1, 'legacy_hard_stop',
+          COALESCE(NULLIF(reason, ''), 'Preserved from the pre-v25 wallet risk state.'),
+          updated_at, NULL, NULL, updated_at
+        FROM wallet_risk_state
+        WHERE hard_stopped = 1;
+
+        INSERT OR IGNORE INTO wallet_safety_stop_events
+          (id, profile_id, action, kind, reason, at, run_id)
+        SELECT
+          'migration-v25:' || profile_id, profile_id, 'activated', 'legacy_hard_stop',
+          COALESCE(NULLIF(reason, ''), 'Preserved from the pre-v25 wallet risk state.'),
+          updated_at, NULL
+        FROM wallet_risk_state
+        WHERE hard_stopped = 1;
+
+        INSERT OR IGNORE INTO wallet_safety_stop_state
+          (profile_id, active, kind, reason, triggered_at, acknowledged_at,
+           acknowledgement_reason, updated_at)
+        SELECT
+          'legacy', 1, 'manual_kill',
+          'Preserved from the pre-v25 kill switch.', CAST(strftime('%s','now') AS INTEGER) * 1000,
+          NULL, NULL, CAST(strftime('%s','now') AS INTEGER) * 1000
+        FROM app_settings
+        WHERE key = 'kill_switch' AND value = '1';
+
+        INSERT OR IGNORE INTO wallet_safety_stop_events
+          (id, profile_id, action, kind, reason, at, run_id)
+        SELECT
+          'migration-v25:legacy-kill', 'legacy', 'activated', 'manual_kill',
+          'Preserved from the pre-v25 kill switch.',
+          CAST(strftime('%s','now') AS INTEGER) * 1000, NULL
+        FROM app_settings
+        WHERE key = 'kill_switch' AND value = '1';
+      `);
+    },
+  },
+  {
+    version: 26,
+    name: 'fill_driven_decimal_paper_execution_v3',
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS paper_orders_v3 (
+          id                     TEXT PRIMARY KEY,
+          profile_id             TEXT NOT NULL,
+          run_id                 TEXT NOT NULL,
+          product_id             TEXT NOT NULL,
+          canonical_asset_id     TEXT NOT NULL,
+          side                   TEXT NOT NULL CHECK (side IN ('buy', 'sell')),
+          requested_quantity_text TEXT NOT NULL,
+          requested_notional_text TEXT NOT NULL,
+          state                  TEXT NOT NULL CHECK (
+            state IN (
+              'proposed', 'risk_approved', 'risk_rejected', 'submission_pending',
+              'submitted', 'acknowledged', 'open', 'partially_filled', 'filled',
+              'cancel_pending', 'cancelled', 'expired', 'unknown', 'reconciled'
+            )
+          ),
+          product_rule_snapshot_id TEXT NOT NULL,
+          decision_snapshot_hash TEXT NOT NULL,
+          reason                 TEXT,
+          created_at             INTEGER NOT NULL,
+          updated_at             INTEGER NOT NULL,
+          UNIQUE (profile_id, run_id, product_id, side)
+        );
+
+        CREATE TABLE IF NOT EXISTS paper_order_events_v3 (
+          id          TEXT PRIMARY KEY,
+          order_id    TEXT NOT NULL,
+          profile_id  TEXT NOT NULL,
+          sequence    INTEGER NOT NULL,
+          state       TEXT NOT NULL,
+          at          INTEGER NOT NULL,
+          detail_json TEXT NOT NULL,
+          UNIQUE (order_id, sequence),
+          FOREIGN KEY (order_id) REFERENCES paper_orders_v3(id)
+        );
+
+        CREATE TABLE IF NOT EXISTS paper_fills_v3 (
+          id                    TEXT PRIMARY KEY,
+          order_id              TEXT NOT NULL,
+          profile_id            TEXT NOT NULL,
+          quantity_text         TEXT NOT NULL,
+          execution_price_text  TEXT NOT NULL,
+          notional_text         TEXT NOT NULL,
+          venue_fee_text        TEXT NOT NULL,
+          spread_cost_text      TEXT NOT NULL,
+          slippage_cost_text    TEXT NOT NULL,
+          impact_cost_text      TEXT NOT NULL,
+          filled_at             INTEGER NOT NULL,
+          market_snapshot_hash  TEXT NOT NULL,
+          UNIQUE (order_id, id),
+          FOREIGN KEY (order_id) REFERENCES paper_orders_v3(id)
+        );
+
+        CREATE TABLE IF NOT EXISTS paper_ledger_entries_v3 (
+          id              TEXT PRIMARY KEY,
+          profile_id      TEXT NOT NULL,
+          run_id          TEXT NOT NULL,
+          order_id        TEXT,
+          fill_id         TEXT,
+          account         TEXT NOT NULL CHECK (
+            account IN ('cash', 'asset', 'venue_fee', 'opening', 'reconciliation')
+          ),
+          asset_id        TEXT,
+          amount_usd_text TEXT NOT NULL,
+          quantity_text   TEXT NOT NULL,
+          at              INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS paper_balances_v3 (
+          profile_id      TEXT NOT NULL,
+          asset_id        TEXT NOT NULL,
+          quantity_text   TEXT NOT NULL,
+          updated_at      INTEGER NOT NULL,
+          PRIMARY KEY (profile_id, asset_id)
+        );
+
+        CREATE TABLE IF NOT EXISTS paper_product_rule_snapshots_v3 (
+          id                       TEXT PRIMARY KEY,
+          product_id               TEXT NOT NULL,
+          product_type             TEXT NOT NULL,
+          status                   TEXT NOT NULL,
+          trading_disabled         INTEGER NOT NULL CHECK (trading_disabled IN (0, 1)),
+          cancel_only              INTEGER NOT NULL CHECK (cancel_only IN (0, 1)),
+          limit_only               INTEGER NOT NULL CHECK (limit_only IN (0, 1)),
+          post_only                INTEGER NOT NULL CHECK (post_only IN (0, 1)),
+          view_only                INTEGER NOT NULL CHECK (view_only IN (0, 1)),
+          base_increment_text      TEXT NOT NULL,
+          quote_increment_text     TEXT NOT NULL,
+          price_increment_text     TEXT NOT NULL,
+          base_min_size_text       TEXT NOT NULL,
+          base_max_size_text       TEXT,
+          quote_min_size_text      TEXT NOT NULL,
+          quote_max_size_text      TEXT,
+          source                   TEXT NOT NULL,
+          retrieved_at             INTEGER NOT NULL,
+          response_hash            TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_paper_orders_v3_profile_created
+          ON paper_orders_v3 (profile_id, created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_paper_orders_v3_open
+          ON paper_orders_v3 (profile_id, state, updated_at);
+        CREATE INDEX IF NOT EXISTS idx_paper_order_events_v3_order_sequence
+          ON paper_order_events_v3 (order_id, sequence);
+        CREATE INDEX IF NOT EXISTS idx_paper_fills_v3_profile_at
+          ON paper_fills_v3 (profile_id, filled_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_paper_ledger_v3_profile_at
+          ON paper_ledger_entries_v3 (profile_id, at);
+      `);
+    },
+  },
+  {
+    version: 27,
+    name: 'canonical_asset_identity_evidence',
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE canonical_assets ADD COLUMN coinbase_currency_id TEXT;
+        ALTER TABLE canonical_assets ADD COLUMN coinbase_product_id TEXT;
+        ALTER TABLE canonical_assets ADD COLUMN coingecko_id TEXT;
+        ALTER TABLE canonical_assets ADD COLUMN platform TEXT;
+        ALTER TABLE canonical_assets ADD COLUMN network TEXT;
+        ALTER TABLE canonical_assets ADD COLUMN contract_address TEXT;
+        ALTER TABLE canonical_assets ADD COLUMN decimals INTEGER;
+        ALTER TABLE canonical_assets ADD COLUMN mapping_status TEXT NOT NULL DEFAULT 'unresolved';
+        ALTER TABLE canonical_assets ADD COLUMN verification_evidence_json TEXT NOT NULL DEFAULT '{}';
+
+        ALTER TABLE asset_provider_mappings ADD COLUMN platform TEXT;
+        ALTER TABLE asset_provider_mappings ADD COLUMN network TEXT;
+        ALTER TABLE asset_provider_mappings ADD COLUMN contract_address TEXT;
+        ALTER TABLE asset_provider_mappings ADD COLUMN evidence_json TEXT NOT NULL DEFAULT '{}';
+        ALTER TABLE asset_provider_mappings ADD COLUMN verified_at INTEGER;
+
+        CREATE TABLE IF NOT EXISTS asset_mapping_events (
+          id                 TEXT PRIMARY KEY,
+          canonical_asset_id TEXT NOT NULL,
+          provider           TEXT NOT NULL,
+          provider_asset_id  TEXT NOT NULL,
+          action             TEXT NOT NULL,
+          status             TEXT NOT NULL,
+          evidence_json      TEXT NOT NULL,
+          at                 INTEGER NOT NULL,
+          FOREIGN KEY (canonical_asset_id) REFERENCES canonical_assets(id)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_asset_mapping_events_asset_at
+          ON asset_mapping_events (canonical_asset_id, at DESC);
+      `);
+    },
+  },
+  {
+    version: 28,
+    name: 'append_only_runtime_incidents',
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS runtime_incidents (
+          id          TEXT PRIMARY KEY,
+          profile_id  TEXT NOT NULL,
+          run_id      TEXT,
+          kind        TEXT NOT NULL CHECK (
+            kind IN (
+              'stale_data', 'sequence_gap', 'reconciliation', 'scheduler_failure',
+              'risk_stop', 'execution_fault', 'provider_invalid', 'worker_failure'
+            )
+          ),
+          severity    TEXT NOT NULL CHECK (severity IN ('warning', 'blocking', 'critical')),
+          source      TEXT NOT NULL,
+          detail_json TEXT NOT NULL,
+          occurred_at INTEGER NOT NULL,
+          resolved_at INTEGER,
+          resolution  TEXT
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_runtime_incidents_profile_at
+          ON runtime_incidents (profile_id, occurred_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_runtime_incidents_unresolved
+          ON runtime_incidents (profile_id, resolved_at, severity);
+      `);
+    },
+  },
 ];

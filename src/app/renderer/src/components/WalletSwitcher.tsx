@@ -11,7 +11,11 @@ const PANEL_WIDTH = 260;
  * full wallet list, a "+ New wallet" inline creator, and a link into the manage modal.
  * Mirrors AlertsBell's portal + outside-click-close pattern.
  */
-export function WalletSwitcher({ onActiveWalletChange }: { onActiveWalletChange: (walletId: string) => void }) {
+export function WalletSwitcher({
+  onActiveWalletChange,
+}: {
+  onActiveWalletChange: (walletId: string) => void;
+}) {
   const [wallets, setWallets] = useState<WalletProfileView[]>([]);
   const [open, setOpen] = useState(false);
   const [manageOpen, setManageOpen] = useState(false);
@@ -28,6 +32,11 @@ export function WalletSwitcher({ onActiveWalletChange }: { onActiveWalletChange:
 
   useEffect(() => {
     refresh();
+    const onProfilesChanged = () => refresh();
+    window.addEventListener('kokincrypto:wallet-profiles-changed', onProfilesChanged);
+    return () => {
+      window.removeEventListener('kokincrypto:wallet-profiles-changed', onProfilesChanged);
+    };
   }, []);
 
   function place() {
@@ -127,8 +136,18 @@ export function WalletSwitcher({ onActiveWalletChange }: { onActiveWalletChange:
           maxWidth: 160,
         }}
       >
-        <span style={{ width: 9, height: 9, borderRadius: '50%', background: active?.color ?? 'var(--text-dim)', flexShrink: 0 }} />
-        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{active?.name ?? 'Wallet'}</span>
+        <span
+          style={{
+            width: 9,
+            height: 9,
+            borderRadius: '50%',
+            background: active?.color ?? 'var(--text-dim)',
+            flexShrink: 0,
+          }}
+        />
+        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {active?.name ?? 'Wallet'}
+        </span>
       </button>
 
       {open &&
@@ -151,9 +170,27 @@ export function WalletSwitcher({ onActiveWalletChange }: { onActiveWalletChange:
               WebkitAppRegion: 'no-drag' as never,
             }}
           >
-            <div style={{ padding: '0.5rem', display: 'flex', flexDirection: 'column', gap: '0.15rem', maxHeight: '55vh', overflowY: 'auto' }}>
+            <div
+              style={{
+                padding: '0.5rem',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '0.15rem',
+                maxHeight: '55vh',
+                overflowY: 'auto',
+              }}
+            >
               {wallets.length === 0 && (
-                <p style={{ margin: 0, padding: '0.5rem', fontSize: '0.72rem', color: 'var(--text-dim)' }}>Loading…</p>
+                <p
+                  style={{
+                    margin: 0,
+                    padding: '0.5rem',
+                    fontSize: '0.72rem',
+                    color: 'var(--text-dim)',
+                  }}
+                >
+                  Loading…
+                </p>
               )}
               {wallets.map((w) => (
                 <button
@@ -202,7 +239,16 @@ export function WalletSwitcher({ onActiveWalletChange }: { onActiveWalletChange:
                     {w.name}
                   </span>
                   {w.isActive && (
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                    <svg
+                      width="13"
+                      height="13"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="var(--accent)"
+                      strokeWidth="2.2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
                       <path d="M20 6 9 17l-5-5" />
                     </svg>
                   )}
@@ -261,7 +307,16 @@ export function WalletSwitcher({ onActiveWalletChange }: { onActiveWalletChange:
                     padding: '0.4rem 0.3rem',
                   }}
                 >
-                  <span style={{ width: 20, height: 20, borderRadius: '50%', border: '1px dashed var(--border-bright)', display: 'grid', placeItems: 'center' }}>
+                  <span
+                    style={{
+                      width: 20,
+                      height: 20,
+                      borderRadius: '50%',
+                      border: '1px dashed var(--border-bright)',
+                      display: 'grid',
+                      placeItems: 'center',
+                    }}
+                  >
                     +
                   </span>
                   New wallet

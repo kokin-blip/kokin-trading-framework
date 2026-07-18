@@ -116,7 +116,7 @@ describe('trade profitability gate', () => {
     expect(check.ok).toBe(false);
     expect(check.estimatedCostUsd).toBeCloseTo(0.85, 6);
     expect(check.requiredEdgeUsd).toBeCloseTo(1.7, 6);
-    expect(check.reason).toContain('expected edge');
+    expect(check.reason).toContain('historical net-edge estimate');
   });
 
   it('adds tax drag to sell suppression and allows loss-harvest credit to help', () => {
@@ -206,8 +206,12 @@ describe('net profitability reports', () => {
     expect(reports.trendvol.excessVsPassivePct).toBeLessThan(0);
   });
 
-  it('only clears the paper gate after forward paper days', () => {
-    const reports = buildNetProfitabilityReports(scoreboard(), 45);
+  it('only clears the paper gate after observed days, decisions, and fills', () => {
+    const reports = buildNetProfitabilityReports(scoreboard(), {
+      days: 90,
+      decisions: 50,
+      fills: 30,
+    });
 
     expect(reports.trendvol.status).toBe('clears_paper_gate');
   });

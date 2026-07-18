@@ -37,6 +37,13 @@ describe('createMemoryStore', () => {
     expect(await store.get('gemini-api-key')).toBe('gk_123');
   });
 
+  it('stores the app-wide CoinGecko key under its own account name', async () => {
+    const store = createMemoryStore();
+    await store.set('coingecko-api-key', 'cg-pro');
+    expect(await store.get('coingecko-api-key')).toBe('cg-pro');
+    expect(keytarAccountFor(null, 'coingecko-api-key')).toBe('coingecko-api-key');
+  });
+
   it('readSecret returns found:false when store.get throws, reason is error message', async () => {
     const store = createMemoryStore();
     // Simulate keychain daemon unavailable — error message should NOT include any secret value.

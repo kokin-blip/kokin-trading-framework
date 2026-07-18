@@ -7,11 +7,13 @@ import {
   buildDefaultManifest,
   createWalletRecord,
   dbFilenameForWallet,
+  findWalletWithCoinbaseIdentity,
   markWalletOpened,
   nextWalletColor,
   reorderManifest,
   removeWalletRecord,
   sanitizeWalletName,
+  setWalletCoinbaseIdentity,
   updateWalletRecord,
   WALLET_COLORS,
   type WalletManifest,
@@ -38,10 +40,7 @@ describe('sanitizeWalletName', () => {
 
 describe('nextWalletColor', () => {
   it('picks a color unused by any existing wallet', () => {
-    const existing = [
-      { color: WALLET_COLORS[0]! } as never,
-      { color: WALLET_COLORS[0]! } as never,
-    ];
+    const existing = [{ color: WALLET_COLORS[0]! } as never, { color: WALLET_COLORS[0]! } as never];
     const color = nextWalletColor(existing);
     expect(color).not.toBe(WALLET_COLORS[0]);
   });
@@ -61,7 +60,11 @@ describe('buildDefaultManifest', () => {
   it('creates a single Main Wallet pointing at the legacy db filename', () => {
     const m = buildDefaultManifest('kokintrader.db');
     expect(m.wallets).toHaveLength(1);
-    expect(m.wallets[0]).toMatchObject({ id: MAIN_WALLET_ID, name: 'Main Wallet', dbFilename: 'kokintrader.db' });
+    expect(m.wallets[0]).toMatchObject({
+      id: MAIN_WALLET_ID,
+      name: 'Main Wallet',
+      dbFilename: 'kokintrader.db',
+    });
     expect(m.activeWalletId).toBe(MAIN_WALLET_ID);
   });
 });
@@ -99,6 +102,50 @@ describe('createWalletRecord / updateWalletRecord / removeWalletRecord', () => {
   });
 });
 
+describe('Coinbase identity registry', () => {
+  it('matches both the same key and a different key for the same portfolio', () => {
+    const base = buildDefaultManifest('kokintrader.db');
+    const { manifest, record } = createWalletRecord(base, { name: 'Father' });
+    const registered = setWalletCoinbaseIdentity(manifest, MAIN_WALLET_ID, {
+      keyFingerprint: 'key-one',
+      portfolioFingerprint: 'portfolio-one',
+    });
+
+    expect(
+      findWalletWithCoinbaseIdentity(
+        registered,
+        { keyFingerprint: 'key-one', portfolioFingerprint: null },
+        record.id,
+      )?.name,
+    ).toBe('Main Wallet');
+    expect(
+      findWalletWithCoinbaseIdentity(
+        registered,
+        { keyFingerprint: 'different-key', portfolioFingerprint: 'portfolio-one' },
+        record.id,
+      )?.name,
+    ).toBe('Main Wallet');
+  });
+
+  it('allows the active wallet to replace its own key and clears identity on disconnect', () => {
+    const base = buildDefaultManifest('kokintrader.db');
+    const registered = setWalletCoinbaseIdentity(base, MAIN_WALLET_ID, {
+      keyFingerprint: 'key-one',
+      portfolioFingerprint: 'portfolio-one',
+    });
+    expect(
+      findWalletWithCoinbaseIdentity(
+        registered,
+        { keyFingerprint: 'key-one', portfolioFingerprint: 'portfolio-one' },
+        MAIN_WALLET_ID,
+      ),
+    ).toBeNull();
+    expect(
+      setWalletCoinbaseIdentity(registered, MAIN_WALLET_ID, null).wallets[0],
+    ).not.toHaveProperty('coinbaseKeyFingerprint');
+  });
+});
+
 describe('markWalletOpened', () => {
   it('sets activeWalletId and bumps lastOpenedAt for the target wallet', () => {
     const base = buildDefaultManifest('kokintrader.db');
@@ -106,7 +153,9 @@ describe('markWalletOpened', () => {
     const before = record.lastOpenedAt;
     const updated = markWalletOpened(manifest, record.id);
     expect(updated.activeWalletId).toBe(record.id);
-    expect(updated.wallets.find((w) => w.id === record.id)!.lastOpenedAt).toBeGreaterThanOrEqual(before);
+    expect(updated.wallets.find((w) => w.id === record.id)!.lastOpenedAt).toBeGreaterThanOrEqual(
+      before,
+    );
   });
 });
 

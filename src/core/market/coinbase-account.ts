@@ -12,37 +12,66 @@
  * Degrade-safe: a failed balances call imports nothing (never wipes existing).
  */
 
+import { createHash } from 'node:crypto';
+import { z } from 'zod';
 import type { HttpClient } from '../http';
 import type { AccountSource, AssetRef, CostBasisMethod, Disposal, TaxLot } from '../types';
 import { disposeLots } from '../portfolio';
 import { COINBASE_API_HOST } from './coinbase-auth';
 
-interface CbBalance {
-  value?: string;
-}
-interface CbAccount {
-  currency?: string;
-  available_balance?: CbBalance;
-  hold?: CbBalance;
-}
-interface CbAccountsPage {
-  accounts?: CbAccount[];
-  has_next?: boolean;
-  cursor?: string;
-}
-interface CbFill {
-  trade_id?: string;
-  product_id?: string;
-  price?: string;
-  size?: string;
-  commission?: string;
-  side?: string;
-  trade_time?: string;
-}
-interface CbFillsPage {
-  fills?: CbFill[];
-  cursor?: string;
-}
+const nonNegativeDecimal = z
+  .string()
+  .regex(/^(?:0|[1-9]\d*)(?:\.\d+)?$/, 'must be a non-negative decimal string');
+const positiveDecimal = nonNegativeDecimal.refine((value) => Number(value) > 0, {
+  message: 'must be greater than zero',
+});
+const nonEmptyIdentifier = z.string().trim().min(1).max(256);
+const coinbaseBalanceSchema = z.object({ value: nonNegativeDecimal }).passthrough();
+const coinbaseAccountSchema = z
+  .object({
+    currency: z.string().trim().min(1).max(32),
+    available_balance: coinbaseBalanceSchema,
+    hold: coinbaseBalanceSchema.optional(),
+  })
+  .passthrough();
+const coinbaseAccountsPageSchema = z
+  .object({
+    accounts: z.array(coinbaseAccountSchema).max(10_000),
+    has_next: z.boolean().optional().default(false),
+    cursor: z.string().min(1).max(4_096).optional(),
+  })
+  .passthrough()
+  .superRefine((page, context) => {
+    if (page.has_next && !page.cursor) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['cursor'],
+        message: 'is required when has_next is true',
+      });
+    }
+  });
+const coinbaseFillSchema = z
+  .object({
+    trade_id: nonEmptyIdentifier,
+    product_id: z.string().regex(/^[A-Z0-9][A-Z0-9._-]*-[A-Z0-9][A-Z0-9._-]*$/i),
+    price: positiveDecimal,
+    size: positiveDecimal,
+    commission: nonNegativeDecimal,
+    side: z.enum(['BUY', 'SELL']),
+    trade_time: z.string().refine((value) => Number.isFinite(Date.parse(value)), {
+      message: 'must be a valid timestamp',
+    }),
+  })
+  .passthrough();
+const coinbaseFillsPageSchema = z
+  .object({
+    fills: z.array(coinbaseFillSchema).max(10_000),
+    cursor: z.string().min(1).max(4_096).optional(),
+  })
+  .passthrough();
+
+type CbAccount = z.infer<typeof coinbaseAccountSchema>;
+type CbFill = z.infer<typeof coinbaseFillSchema>;
 
 const BASE = `https://${COINBASE_API_HOST}/api/v3/brokerage`;
 
@@ -92,6 +121,23 @@ function zeroCostLot(currency: string, quantity: number, now: number): TaxLot {
 export interface CoinbaseLedger {
   lots: TaxLot[];
   disposals: Disposal[];
+  reconciliation: CoinbaseReconciliationDiscrepancy[];
+  completion: CoinbaseImportCompletion;
+}
+
+export interface CoinbaseImportCompletion {
+  status: 'complete';
+  accountPages: number;
+  accountRows: number;
+  fillPages: number;
+  fillRows: number;
+  datasetHash: string;
+}
+
+export interface CoinbaseReconciliationDiscrepancy {
+  currency: string;
+  kind: 'unexplained_balance' | 'unseen_outflow';
+  quantity: number;
 }
 
 export function replayFills(
@@ -143,67 +189,181 @@ export function replayFills(
   }
 
   const out: TaxLot[] = [];
+  const reconciliation: CoinbaseReconciliationDiscrepancy[] = [];
   for (const [currency, balance] of balances) {
     if (balance <= EPS) continue;
     const owned = byCurrency.get(currency) ?? [];
     const replayed = owned.reduce((s, l) => s + l.remaining, 0);
     if (replayed <= EPS) {
       out.push(zeroCostLot(currency, balance, now));
+      reconciliation.push({ currency, kind: 'unexplained_balance', quantity: balance });
     } else if (balance > replayed + EPS) {
       out.push(...owned, zeroCostLot(currency, balance - replayed, now));
+      reconciliation.push({
+        currency,
+        kind: 'unexplained_balance',
+        quantity: balance - replayed,
+      });
     } else if (balance < replayed - EPS) {
       const scale = balance / replayed;
       for (const l of owned) out.push({ ...l, remaining: l.remaining * scale });
+      reconciliation.push({ currency, kind: 'unseen_outflow', quantity: replayed - balance });
     } else {
       out.push(...owned);
     }
   }
-  return { lots: out, disposals };
+  return {
+    lots: out,
+    disposals,
+    reconciliation,
+    completion: {
+      status: 'complete',
+      accountPages: 0,
+      accountRows: balances.size,
+      fillPages: 0,
+      fillRows: fills.length,
+      datasetHash: hashImportDataset([], fills),
+    },
+  };
 }
 
-async function fetchAccounts(http: HttpClient, maxPages: number): Promise<CbAccount[]> {
+interface PaginatedRows<T> {
+  rows: T[];
+  pages: number;
+}
+
+function invalidProviderResponse(resource: 'accounts' | 'fills'): Error {
+  return new Error(
+    `Coinbase ${resource} response was invalid or incomplete. Existing portfolio data was left unchanged.`,
+  );
+}
+
+function hashImportDataset(accounts: CbAccount[], fills: CbFill[]): string {
+  const normalized = JSON.stringify({
+    accounts: [...accounts].sort((a, b) => a.currency.localeCompare(b.currency)),
+    fills: [...fills].sort(
+      (a, b) =>
+        Date.parse(a.trade_time) - Date.parse(b.trade_time) ||
+        a.trade_id.localeCompare(b.trade_id),
+    ),
+  });
+  return createHash('sha256').update(normalized).digest('hex');
+}
+
+async function fetchAccounts(
+  http: HttpClient,
+  maxPages: number,
+): Promise<PaginatedRows<CbAccount>> {
   const out: CbAccount[] = [];
   let cursor = '';
+  const seen = new Set<string>();
+  let pages = 0;
   for (let i = 0; i < maxPages; i++) {
     const url = `${BASE}/accounts?limit=250${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
-    const res = await http.getJson<CbAccountsPage>(url);
-    if (!res.ok) return out; // degrade: keep whatever paged in (empty on first-page failure)
-    out.push(...(res.data.accounts ?? []));
-    if (!res.data.has_next || !res.data.cursor) break;
-    cursor = res.data.cursor;
+    const res = await http.getJson<unknown>(url);
+    if (!res.ok) {
+      throw new Error(
+        res.reason === 'timeout'
+          ? 'Coinbase accounts request timed out.'
+          : res.status === 0
+            ? 'Could not reach Coinbase while importing accounts.'
+            : `Coinbase accounts request failed (HTTP ${res.status}).`,
+      );
+    }
+    const parsed = coinbaseAccountsPageSchema.safeParse(res.data);
+    if (!parsed.success) throw invalidProviderResponse('accounts');
+    pages += 1;
+    out.push(...parsed.data.accounts);
+    if (!parsed.data.has_next) break;
+    const nextCursor = parsed.data.cursor;
+    if (!nextCursor) throw invalidProviderResponse('accounts');
+    if (seen.has(nextCursor)) throw new Error('Coinbase accounts pagination repeated a cursor.');
+    seen.add(nextCursor);
+    cursor = nextCursor;
+    if (i === maxPages - 1) {
+      throw new Error('Coinbase accounts pagination exceeded the safety limit.');
+    }
   }
-  return out;
+  return { rows: out, pages };
 }
 
-async function fetchFills(http: HttpClient, maxPages: number): Promise<CbFill[]> {
+async function fetchFills(
+  http: HttpClient,
+  maxPages: number,
+): Promise<PaginatedRows<CbFill>> {
   const out: CbFill[] = [];
   let cursor = '';
+  const seen = new Set<string>();
+  let pages = 0;
   for (let i = 0; i < maxPages; i++) {
     const url = `${BASE}/orders/historical/fills?limit=250${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
-    const res = await http.getJson<CbFillsPage>(url);
-    if (!res.ok) break; // fills are best-effort (cost basis); balances still import
-    out.push(...(res.data.fills ?? []));
-    if (!res.data.cursor) break;
-    cursor = res.data.cursor;
+    const res = await http.getJson<unknown>(url);
+    if (!res.ok) {
+      throw new Error(
+        res.reason === 'timeout'
+          ? 'Coinbase fills request timed out.'
+          : res.status === 0
+            ? 'Could not reach Coinbase while importing fills.'
+            : `Coinbase fills request failed (HTTP ${res.status}).`,
+      );
+    }
+    const parsed = coinbaseFillsPageSchema.safeParse(res.data);
+    if (!parsed.success) throw invalidProviderResponse('fills');
+    pages += 1;
+    out.push(...parsed.data.fills);
+    if (!parsed.data.cursor) break;
+    if (seen.has(parsed.data.cursor)) throw new Error('Coinbase fills pagination repeated a cursor.');
+    seen.add(parsed.data.cursor);
+    cursor = parsed.data.cursor;
+    if (i === maxPages - 1) {
+      throw new Error('Coinbase fills pagination exceeded the safety limit.');
+    }
   }
-  return out;
+  return { rows: out, pages };
 }
 
 /** Fetch accounts + fills and replay them into `{ lots, disposals }`. Degrade-safe. */
 export async function importCoinbaseLedger(opts: CoinbaseAccountOptions): Promise<CoinbaseLedger> {
-  const { http, method = 'fifo', now = () => Date.now(), maxPages = 20 } = opts;
-  const accounts = await fetchAccounts(http, maxPages);
-  if (accounts.length === 0) return { lots: [], disposals: [] };
-  const fills = await fetchFills(http, maxPages);
+  const { http, method = 'fifo', now = () => Date.now(), maxPages = 1_000 } = opts;
+  const accountsPage = await fetchAccounts(http, maxPages);
+  const accounts = accountsPage.rows;
+  if (accounts.length === 0) {
+    return {
+      lots: [],
+      disposals: [],
+      reconciliation: [],
+      completion: {
+        status: 'complete',
+        accountPages: accountsPage.pages,
+        accountRows: 0,
+        fillPages: 0,
+        fillRows: 0,
+        datasetHash: hashImportDataset([], []),
+      },
+    };
+  }
+  const fillsPage = await fetchFills(http, maxPages);
+  const fills = fillsPage.rows;
 
   const balances = new Map<string, number>();
   for (const a of accounts) {
     const currency = a.currency;
-    if (!currency || currency === 'USD') continue; // skip fiat cash
-    const balance = (Number(a.available_balance?.value) || 0) + (Number(a.hold?.value) || 0);
+    if (currency === 'USD') continue; // skip fiat cash
+    const balance = Number(a.available_balance.value) + Number(a.hold?.value ?? '0');
     if (balance > 0) balances.set(currency, balance);
   }
-  return replayFills(fills, balances, method, now());
+  const ledger = replayFills(fills, balances, method, now());
+  return {
+    ...ledger,
+    completion: {
+      status: 'complete',
+      accountPages: accountsPage.pages,
+      accountRows: accounts.length,
+      fillPages: fillsPage.pages,
+      fillRows: fills.length,
+      datasetHash: hashImportDataset(accounts, fills),
+    },
+  };
 }
 
 export function createCoinbaseAccountSource(opts: CoinbaseAccountOptions): AccountSource {

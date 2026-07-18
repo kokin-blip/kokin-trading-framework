@@ -170,6 +170,14 @@ export function PerformancePanel() {
             <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>Forward paper days</div>
             <div style={{ fontSize: '0.95rem', fontWeight: 750 }}>{bot?.realReadiness?.forwardPaperDays ?? 0}</div>
           </div>
+          <div style={{ flex: '1 1 150px' }}>
+            <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>Eligible decisions</div>
+            <div style={{ fontSize: '0.95rem', fontWeight: 750 }}>{bot?.realReadiness?.forwardPaperDecisions ?? 0}</div>
+          </div>
+          <div style={{ flex: '1 1 150px' }}>
+            <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>Paper fills</div>
+            <div style={{ fontSize: '0.95rem', fontWeight: 750 }}>{bot?.realReadiness?.forwardPaperFills ?? 0}</div>
+          </div>
         </div>
       </div>
 

@@ -21,6 +21,7 @@ import { RecommendationsPanel } from './components/RecommendationsPanel';
 import { SocialPanel } from './components/SocialPanel';
 import { Advisor } from './components/Advisor';
 import { WalletSwitcher } from './components/WalletSwitcher';
+import { WalletPageSelector } from './components/WalletPageSelector';
 import { ComparePanel } from './components/ComparePanel';
 
 export type Tab =
@@ -176,7 +177,10 @@ function Icon({ id }: { id: Tab }) {
   if (id === 'recommend')
     return (
       <svg {...common}>
-        <path d="M12 3l2.5 5 5.5.8-4 3.9.9 5.5L12 21l-4.9 2.6.9-5.5-4-3.9 5.5-.8Z" transform="scale(0.85) translate(2 1)" />
+        <path
+          d="M12 3l2.5 5 5.5.8-4 3.9.9 5.5L12 21l-4.9 2.6.9-5.5-4-3.9 5.5-.8Z"
+          transform="scale(0.85) translate(2 1)"
+        />
       </svg>
     );
   if (id === 'social')
@@ -247,7 +251,8 @@ function Logo() {
         borderRadius: 7,
         display: 'grid',
         placeItems: 'center',
-        background: 'linear-gradient(155deg, rgba(255,255,255,0.16), rgba(255,255,255,0.04)), linear-gradient(155deg, var(--accent) 0%, var(--accent-dim) 100%)',
+        background:
+          'linear-gradient(155deg, rgba(255,255,255,0.16), rgba(255,255,255,0.04)), linear-gradient(155deg, var(--accent) 0%, var(--accent-dim) 100%)',
         border: '1px solid rgba(255,255,255,0.18)',
         boxShadow: '0 1px 0 rgba(255,255,255,0.25) inset, 0 10px 22px -14px var(--accent-glow)',
         flexShrink: 0,
@@ -279,12 +284,35 @@ export function App() {
   const [migrationBannerDismissed, setMigrationBannerDismissed] = useState(false);
   const labEnabled = appInfo?.experimental === true;
   const walletsEnabled = appInfo?.walletsEnabled === true;
-  const visibleTabs = TABS.filter((t) => (t.id === 'lab' ? labEnabled : t.id === 'compare' ? walletsEnabled : true));
+  const visibleTabs = TABS.filter((t) =>
+    t.id === 'lab' ? labEnabled : t.id === 'compare' ? walletsEnabled : true,
+  );
   const tabIdx = ORDER.indexOf(tab);
   const direction = tabIdx > prevIdx ? 1 : -1;
+  const walletSpecificTabs = new Set<Tab>([
+    'portfolio',
+    'allocation',
+    'tax',
+    'performance',
+    'paper',
+    'bot',
+    'recommend',
+    'watch',
+    'alerts',
+    'settings',
+  ]);
+
+  const onActiveWalletChange = (id: string) => {
+    setActiveWalletId(id);
+    setMigrationBannerDismissed(true);
+    window.dispatchEvent(new Event('kokincrypto:wallet-profiles-changed'));
+  };
 
   useEffect(() => {
-    void window.kokincrypto.getAppInfo().then(setAppInfo).catch(() => undefined);
+    void window.kokincrypto
+      .getAppInfo()
+      .then(setAppInfo)
+      .catch(() => undefined);
     void window.kokincrypto
       .getActiveWalletProfile()
       .then((w) => setActiveWalletId(w?.id ?? null))
@@ -414,9 +442,11 @@ export function App() {
                       position: 'absolute',
                       inset: 0,
                       borderRadius: '0.625rem',
-                      background: 'linear-gradient(180deg, rgb(255 255 255 / 0.1), rgb(var(--accent-rgb) / 0.12))',
+                      background:
+                        'linear-gradient(180deg, rgb(255 255 255 / 0.1), rgb(var(--accent-rgb) / 0.12))',
                       border: '1px solid var(--border-bright)',
-                      boxShadow: '0 1px 0 rgb(255 255 255 / 0.12) inset, 0 10px 24px -18px var(--accent-glow)',
+                      boxShadow:
+                        '0 1px 0 rgb(255 255 255 / 0.12) inset, 0 10px 24px -18px var(--accent-glow)',
                       zIndex: 0,
                     }}
                   />
@@ -424,7 +454,9 @@ export function App() {
                 <span style={{ position: 'relative', zIndex: 1, display: 'inline-flex' }}>
                   <Icon id={t.id} />
                 </span>
-                <span className="nav-tab-label" style={{ position: 'relative', zIndex: 1 }}>{t.label}</span>
+                <span className="nav-tab-label" style={{ position: 'relative', zIndex: 1 }}>
+                  {t.label}
+                </span>
               </button>
             );
           })}
@@ -442,15 +474,10 @@ export function App() {
           }}
         >
           {walletsEnabled && (
-            <WalletSwitcher
-              onActiveWalletChange={(id) => {
-                setActiveWalletId(id);
-                setMigrationBannerDismissed(true);
-              }}
-            />
+            <WalletSwitcher onActiveWalletChange={onActiveWalletChange} />
           )}
-          <AutoTradeControl />
-          <AlertsBell />
+          <AutoTradeControl key={`auto:${activeWalletId ?? ''}`} />
+          <AlertsBell key={`alerts:${activeWalletId ?? ''}`} />
           <button
             data-tour-tab="settings"
             onClick={() => {
@@ -508,7 +535,8 @@ export function App() {
             textAlign: 'center',
           }}
         >
-          kokincrypto Lab - EXPERIMENTAL PAPER ONLY - separate research database - live trading disabled
+          kokincrypto Lab {appInfo.version} · {appInfo.revision} · built {appInfo.builtAt} -
+          EXPERIMENTAL PAPER ONLY - separate research database - live trading disabled
         </div>
       )}
 
@@ -529,8 +557,8 @@ export function App() {
           }}
         >
           <span>
-            Your existing data is now organized as <strong>Main Wallet</strong> — nothing moved, and you can add more
-            named wallets from the switcher above.
+            Your existing data is now organized as <strong>Main Wallet</strong> — nothing moved, and
+            you can add more named wallets from the switcher above.
           </span>
           <button
             onClick={() => setMigrationBannerDismissed(true)}
@@ -564,6 +592,12 @@ export function App() {
             exit="exit"
             style={{ height: '100%', overflow: 'auto', padding: 'var(--app-content-padding)' }}
           >
+            {walletsEnabled && walletSpecificTabs.has(tab) && (
+              <WalletPageSelector
+                activeWalletId={activeWalletId}
+                onWalletSwitch={onActiveWalletChange}
+              />
+            )}
             {tab === 'dashboard' && (
               <DashboardPanel
                 onGoToPortfolio={() => {
@@ -571,6 +605,12 @@ export function App() {
                 }}
                 onGoToBot={() => {
                   switchTab('bot');
+                }}
+                onWalletSwitch={(id) => {
+                  if (id === activeWalletId) return;
+                  void window.kokincrypto.switchWalletProfile(id).then((record) => {
+                    if (record) onActiveWalletChange(id);
+                  });
                 }}
               />
             )}
@@ -595,11 +635,15 @@ export function App() {
             {tab === 'watch' && <WatchlistPanel />}
             {tab === 'alerts' && <AlertsPanel />}
             {tab === 'compare' && walletsEnabled && <ComparePanel />}
-            {tab === 'settings' && <SettingsPanel />}
+            {tab === 'settings' && (
+              <SettingsPanel
+                onActiveWalletChange={onActiveWalletChange}
+              />
+            )}
           </motion.div>
         </AnimatePresence>
       </main>
-      <Advisor tab={tab} onNavigate={switchTab} />
+      <Advisor key={`advisor:${activeWalletId ?? ''}`} tab={tab} onNavigate={switchTab} />
     </div>
   );
 }

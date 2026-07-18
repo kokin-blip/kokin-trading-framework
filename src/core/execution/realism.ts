@@ -47,6 +47,8 @@ export interface NetProfitabilityReport {
   volatilityShockCount: number;
   executionShortfallUsd: number;
   forwardPaperDays: number;
+  forwardPaperDecisions: number;
+  forwardPaperFills: number;
   blockedTrades: number;
   summary: string;
 }
@@ -56,7 +58,7 @@ export interface TradeProfitabilityCheck {
   symbol: string;
   side: 'buy' | 'sell';
   amountUsd: number;
-  expectedEdgeUsd: number;
+  historicalNetEdgeEstimateUsd: number;
   estimatedCostUsd: number;
   requiredEdgeUsd: number;
   taxDragUsd: number;
@@ -80,7 +82,15 @@ export interface ProfitabilityGateOptions {
   marketQuality?: MarketQualitySnapshot | null;
 }
 
-export const MIN_FORWARD_PAPER_DAYS = 30;
+export const MIN_FORWARD_PAPER_DAYS = 90;
+export const MIN_FORWARD_PAPER_DECISIONS = 50;
+export const MIN_FORWARD_PAPER_FILLS = 30;
+
+export interface ForwardPaperEvidence {
+  days: number;
+  decisions: number;
+  fills: number;
+}
 
 export const DEFAULT_VENUE_COST_PROFILE: VenueCostProfile = {
   preset: 'conservative',
@@ -119,6 +129,7 @@ export function resolveVenueCostProfile(profile?: Partial<VenueCostProfile> | nu
 export function tradeCostConfigFromVenue(profile?: Partial<VenueCostProfile> | null): TradeCostConfig {
   const resolved = resolveVenueCostProfile(profile);
   return {
+    modelVersion: 'coinbase-venue-v2',
     feeBps: resolved.preferredLiquidity === 'maker' ? resolved.makerFeeBps : resolved.takerFeeBps,
     spreadBps: resolved.spreadBps,
     slippageBps: resolved.slippageBps,
@@ -163,7 +174,7 @@ function track(bt: StrategyBacktestResult, strategy: ConcreteAutoStrategy): Trac
 function reportForStrategy(
   bt: StrategyBacktestResult,
   strategy: ConcreteAutoStrategy,
-  forwardPaperDays: number,
+  evidence: ForwardPaperEvidence,
   blockedTrades = 0,
 ): NetProfitabilityReport {
   const t = track(bt, strategy);
@@ -186,7 +197,9 @@ function reportForStrategy(
 
   const status: StrategyReadinessStatus = !historicalPass
     ? 'not_ready'
-    : forwardPaperDays >= MIN_FORWARD_PAPER_DAYS
+    : evidence.days >= MIN_FORWARD_PAPER_DAYS &&
+        evidence.decisions >= MIN_FORWARD_PAPER_DECISIONS &&
+        evidence.fills >= MIN_FORWARD_PAPER_FILLS
       ? 'clears_paper_gate'
       : 'watching';
 
@@ -196,8 +209,8 @@ function reportForStrategy(
         ? `Passive is not net-positive in this window (${fmtPct(netReturnPct)} after costs).`
         : `${strategy} stands down: net ${fmtPct(netReturnPct)}, excess vs hold ${fmtPct(excessVsHoldPct)}, vs passive ${fmtPct(excessVsPassivePct)}, walk-forward ${bt.walkForward.verdict}.`
       : status === 'watching'
-        ? `${strategy} clears historical cost checks, but needs ${MIN_FORWARD_PAPER_DAYS}+ forward paper days before readiness can improve.`
-        : `${strategy} clears the paper gate after ${forwardPaperDays} forward paper day${forwardPaperDays === 1 ? '' : 's'}.`;
+        ? `${strategy} clears historical cost checks, but needs ${MIN_FORWARD_PAPER_DAYS} observed days, ${MIN_FORWARD_PAPER_DECISIONS} decisions, and ${MIN_FORWARD_PAPER_FILLS} fills (now ${evidence.days}/${evidence.decisions}/${evidence.fills}).`
+        : `${strategy} clears the forward paper activity gate (${evidence.days} days, ${evidence.decisions} decisions, ${evidence.fills} fills).`;
 
   return {
     strategy,
@@ -217,7 +230,9 @@ function reportForStrategy(
     drawdownState: drawdownStage(t.metrics.maxDrawdownPct),
     volatilityShockCount: volatilityShockCount(t),
     executionShortfallUsd: t.costs.totalCostUsd,
-    forwardPaperDays,
+    forwardPaperDays: evidence.days,
+    forwardPaperDecisions: evidence.decisions,
+    forwardPaperFills: evidence.fills,
     blockedTrades,
     summary,
   };
@@ -225,13 +240,17 @@ function reportForStrategy(
 
 export function buildNetProfitabilityReports(
   bt: StrategyBacktestResult,
-  forwardPaperDays: number,
+  forwardPaper: number | ForwardPaperEvidence,
   blockedTradesByStrategy: Partial<Record<ConcreteAutoStrategy, number>> = {},
 ): Record<ConcreteAutoStrategy, NetProfitabilityReport> {
+  const evidence: ForwardPaperEvidence =
+    typeof forwardPaper === 'number'
+      ? { days: forwardPaper, decisions: 0, fills: 0 }
+      : forwardPaper;
   return Object.fromEntries(
     STRATEGIES.map((strategy) => [
       strategy,
-      reportForStrategy(bt, strategy, forwardPaperDays, blockedTradesByStrategy[strategy] ?? 0),
+      reportForStrategy(bt, strategy, evidence, blockedTradesByStrategy[strategy] ?? 0),
     ]),
   ) as Record<ConcreteAutoStrategy, NetProfitabilityReport>;
 }
@@ -247,7 +266,7 @@ export function bestActiveReadiness(
 export function checkTradeProfitability(
   intent: ExecutionIntent,
   profile: VenueCostProfile,
-  expectedEdgePct: number,
+  historicalNetEdgeEstimatePct: number,
   taxDragUsd = 0,
   options: ProfitabilityGateOptions = {},
 ): TradeProfitabilityCheck {
@@ -262,20 +281,21 @@ export function checkTradeProfitability(
     marketQuality,
     DEFAULT_RISK_CONTROL_PROFILE,
   );
-  const expectedEdgeUsd = Math.max(0, intent.amountUsd) * (Math.max(0, expectedEdgePct) / 100);
+  const historicalNetEdgeEstimateUsd =
+    Math.max(0, intent.amountUsd) * (Math.max(0, historicalNetEdgeEstimatePct) / 100);
   const taxPenaltyUsd = Math.max(0, taxDragUsd);
   const estimatedCostUsd = Math.max(estimate.totalCostUsd, executionPolicy.estimatedCostUsd);
   const requiredEdgeUsd = (estimatedCostUsd + taxPenaltyUsd) * profile.profitBufferMultiple;
-  const netEdgeUsd = expectedEdgeUsd - estimatedCostUsd - taxDragUsd;
-  const availableEdgeUsd = expectedEdgeUsd - taxDragUsd;
+  const netEdgeUsd = historicalNetEdgeEstimateUsd - estimatedCostUsd - taxDragUsd;
+  const availableEdgeUsd = historicalNetEdgeEstimateUsd - taxDragUsd;
   const blockReasons: string[] = [];
   if (options.riskState?.blockReason) blockReasons.push(options.riskState.blockReason);
   if (executionPolicy.reason) blockReasons.push(executionPolicy.reason);
   if (availableEdgeUsd < requiredEdgeUsd) {
     blockReasons.push(
       intent.side === 'sell' && taxPenaltyUsd > 0
-        ? `blocked by tax drag: expected edge $${expectedEdgeUsd.toFixed(2)} is below ${profile.profitBufferMultiple.toFixed(1)}x costs + taxes ($${requiredEdgeUsd.toFixed(2)})`
-        : `expected edge $${expectedEdgeUsd.toFixed(2)} is below ${profile.profitBufferMultiple.toFixed(1)}x estimated cost buffer ($${requiredEdgeUsd.toFixed(2)})`,
+        ? `blocked by tax drag: historical net-edge estimate $${historicalNetEdgeEstimateUsd.toFixed(2)} is below ${profile.profitBufferMultiple.toFixed(1)}x costs + taxes ($${requiredEdgeUsd.toFixed(2)})`
+        : `historical net-edge estimate $${historicalNetEdgeEstimateUsd.toFixed(2)} is below ${profile.profitBufferMultiple.toFixed(1)}x estimated cost buffer ($${requiredEdgeUsd.toFixed(2)})`,
     );
   }
   const ok = blockReasons.length === 0;
@@ -290,7 +310,7 @@ export function checkTradeProfitability(
     symbol: intent.asset.symbol,
     side: intent.side,
     amountUsd: intent.amountUsd,
-    expectedEdgeUsd,
+    historicalNetEdgeEstimateUsd,
     estimatedCostUsd,
     requiredEdgeUsd,
     taxDragUsd,
@@ -307,7 +327,7 @@ export function checkTradeProfitability(
 export function applyProfitabilityGate(
   intents: ExecutionIntent[],
   profile: VenueCostProfile,
-  expectedEdgePct: number,
+  historicalNetEdgeEstimatePct: number,
   taxDragUsdForIntent: (intent: ExecutionIntent) => number = () => 0,
   options: ProfitabilityGateOptions = {},
 ): ProfitabilityGateResult {
@@ -316,7 +336,13 @@ export function applyProfitabilityGate(
   const checks: TradeProfitabilityCheck[] = [];
 
   for (const intent of intents) {
-    const check = checkTradeProfitability(intent, profile, expectedEdgePct, taxDragUsdForIntent(intent), options);
+    const check = checkTradeProfitability(
+      intent,
+      profile,
+      historicalNetEdgeEstimatePct,
+      taxDragUsdForIntent(intent),
+      options,
+    );
     checks.push(check);
     if (check.ok) {
       kept.push(intent);

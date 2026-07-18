@@ -40,6 +40,9 @@ export interface WalletProfileRecord {
   lastOpenedAt: number;
   /** Display order in the switcher; lower sorts first. */
   order: number;
+  /** Non-secret hashes used to prevent one Coinbase connection being assigned twice. */
+  coinbaseKeyFingerprint?: string;
+  coinbasePortfolioFingerprint?: string;
 }
 
 /** The root registry of all wallets, stored outside any individual wallet's db. */
@@ -117,7 +120,10 @@ export function createWalletRecord(
   const record: WalletProfileRecord = {
     id: newWalletId(),
     name: sanitizeWalletName(input.name),
-    color: input.color && WALLET_COLORS.includes(input.color) ? input.color : nextWalletColor(manifest.wallets),
+    color:
+      input.color && WALLET_COLORS.includes(input.color)
+        ? input.color
+        : nextWalletColor(manifest.wallets),
     icon: input.icon && WALLET_ICONS.includes(input.icon) ? input.icon : DEFAULT_ICON,
     dbFilename: '',
     createdAt: now,
@@ -160,6 +166,55 @@ export function removeWalletRecord(manifest: WalletManifest, id: string): Wallet
   return { ...manifest, wallets: manifest.wallets.filter((w) => w.id !== id) };
 }
 
+export interface WalletCoinbaseIdentity {
+  keyFingerprint: string;
+  portfolioFingerprint: string | null;
+}
+
+/** Set or clear the non-secret Coinbase identity registered to one wallet. */
+export function setWalletCoinbaseIdentity(
+  manifest: WalletManifest,
+  id: string,
+  identity: WalletCoinbaseIdentity | null,
+): WalletManifest {
+  return {
+    ...manifest,
+    wallets: manifest.wallets.map((wallet) => {
+      if (wallet.id !== id) return wallet;
+      const updated = { ...wallet };
+      if (identity) {
+        updated.coinbaseKeyFingerprint = identity.keyFingerprint;
+        if (identity.portfolioFingerprint) {
+          updated.coinbasePortfolioFingerprint = identity.portfolioFingerprint;
+        } else {
+          delete updated.coinbasePortfolioFingerprint;
+        }
+      } else {
+        delete updated.coinbaseKeyFingerprint;
+        delete updated.coinbasePortfolioFingerprint;
+      }
+      return updated;
+    }),
+  };
+}
+
+/** Find another wallet using either the exact API key or the same Coinbase portfolio. */
+export function findWalletWithCoinbaseIdentity(
+  manifest: WalletManifest,
+  identity: WalletCoinbaseIdentity,
+  exceptWalletId: string,
+): WalletProfileRecord | null {
+  return (
+    manifest.wallets.find(
+      (wallet) =>
+        wallet.id !== exceptWalletId &&
+        (wallet.coinbaseKeyFingerprint === identity.keyFingerprint ||
+          (identity.portfolioFingerprint !== null &&
+            wallet.coinbasePortfolioFingerprint === identity.portfolioFingerprint)),
+    ) ?? null
+  );
+}
+
 /** Record that a wallet was just opened: bumps its lastOpenedAt and sets it as active. */
 export function markWalletOpened(manifest: WalletManifest, id: string): WalletManifest {
   const now = Date.now();
@@ -175,7 +230,10 @@ export function markWalletOpened(manifest: WalletManifest, id: string): WalletMa
  * wallet ids (every existing id present exactly once, no others). Throws on mismatch — this is
  * an internal consistency invariant, not a user-facing validation the caller should recover from.
  */
-export function reorderManifest(manifest: WalletManifest, orderedIds: readonly string[]): WalletManifest {
+export function reorderManifest(
+  manifest: WalletManifest,
+  orderedIds: readonly string[],
+): WalletManifest {
   const current = new Set(manifest.wallets.map((w) => w.id));
   const requested = new Set(orderedIds);
   if (
@@ -183,7 +241,9 @@ export function reorderManifest(manifest: WalletManifest, orderedIds: readonly s
     requested.size !== orderedIds.length ||
     [...current].some((id) => !requested.has(id))
   ) {
-    throw new Error('reorderManifest: orderedIds must be a permutation of the manifest\'s wallet ids');
+    throw new Error(
+      "reorderManifest: orderedIds must be a permutation of the manifest's wallet ids",
+    );
   }
   const orderById = new Map(orderedIds.map((id, i) => [id, i]));
   return {

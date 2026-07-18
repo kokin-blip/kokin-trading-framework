@@ -6,15 +6,15 @@ on:
       tag:
         description: Release tag to create or update
         required: true
-        default: v0.2.2
+        default: v0.2.6
       version:
         description: App/package version expected in artifact names
         required: true
-        default: 0.2.2
+        default: 0.2.6
       title:
         description: GitHub Release title
         required: true
-        default: kokincrypto v0.2.2
+        default: kokincrypto v0.2.6
       prerelease:
         description: Mark as prerelease
         required: true

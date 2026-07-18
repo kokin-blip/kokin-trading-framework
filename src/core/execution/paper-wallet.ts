@@ -10,6 +10,7 @@
  *    periodically-rebalanced track against a plain buy-and-hold track, so the
  *    user sees the rebalancing premium (or drag) over the window.
  */
+import type { DecisionMarketDataset } from './market-bars';
 
 /** One holding in the pretend wallet (quantity only — no cost basis; it's a sim). */
 export interface PaperWalletPosition {
@@ -135,11 +136,7 @@ export interface PaperBacktestOpts {
    * day-0 value weights, rebalancing back to them each cadence.
    */
   targets?: { assetId: string; weight: number }[];
-  /** Unix ms of the most recent close; earlier days are spaced 1 day back. */
-  now: number;
 }
-
-const DAY_MS = 86_400_000;
 
 /**
  * Replay the wallet against real daily closes (oldest-first, keyed by assetId),
@@ -151,7 +148,7 @@ const DAY_MS = 86_400_000;
  */
 export function backtestPaperWallet(
   positions: PaperWalletPosition[],
-  closesById: Record<string, number[]>,
+  dataset: DecisionMarketDataset,
   opts: PaperBacktestOpts,
 ): PaperBacktest | null {
   const cadence = Math.max(1, Math.floor(opts.rebalanceEveryDays));
@@ -159,7 +156,7 @@ export function backtestPaperWallet(
   const included: { pos: PaperWalletPosition; closes: number[] }[] = [];
   const skippedSymbols: string[] = [];
   for (const pos of positions) {
-    const closes = closesById[pos.assetId];
+    const closes = dataset.closesById[pos.assetId];
     if (pos.quantity > 0 && Array.isArray(closes) && closes.length >= 2) {
       included.push({ pos, closes });
     } else {
@@ -168,15 +165,14 @@ export function backtestPaperWallet(
   }
   if (included.length === 0) return null;
 
-  // Align to the shortest overlapping window (assume daily cadence lines up at
-  // the recent end), taking the last L closes of each series.
-  const L = Math.min(...included.map((x) => x.closes.length));
+  // The dataset has already been aligned by canonical UTC interval key.
+  const L = dataset.dayKeys.length;
   if (L < 2) return null;
   const assets = included.map(({ pos, closes }) => ({
     id: pos.assetId,
     symbol: pos.symbol,
     qty: pos.quantity,
-    prices: closes.slice(closes.length - L),
+    prices: closes,
   }));
 
   // Target weights for the algo track.
@@ -216,7 +212,7 @@ export function backtestPaperWallet(
       rebalanceCount++;
     }
     series.push({
-      t: opts.now - (L - 1 - d) * DAY_MS,
+      t: dataset.barsById[assets[0]!.id]![d]!.endTimeMs,
       algoValueUsd: valueAt(algoQty, d),
       holdValueUsd: valueAt(holdQty, d),
     });

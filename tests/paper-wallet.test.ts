@@ -5,13 +5,45 @@ import {
   rotateIntoCandidate,
   type PaperWalletPosition,
 } from '../src/core/execution/paper-wallet';
+import {
+  buildDecisionMarketDataset,
+  type DecisionMarketDataset,
+  type MarketBar,
+} from '../src/core/execution/market-bars';
 
 const NOW = 1_700_000_000_000;
+const DAY = 86_400_000;
+const END = Math.floor(NOW / DAY) * DAY;
 
 const POS: PaperWalletPosition[] = [
   { assetId: 'BTC', symbol: 'BTC', quantity: 1 },
   { assetId: 'ETH', symbol: 'ETH', quantity: 10 },
 ];
+
+function dataset(closesById: Record<string, number[]>): DecisionMarketDataset {
+  const barsById: Record<string, MarketBar[]> = {};
+  for (const [assetId, closes] of Object.entries(closesById)) {
+    barsById[assetId] = closes.map((close, index) => {
+      const endTimeMs = END - (closes.length - 1 - index) * DAY;
+      return {
+        assetId,
+        source: 'fixture',
+        interval: '1d',
+        startTimeMs: endTimeMs - DAY,
+        endTimeMs,
+        open: close,
+        high: close,
+        low: close,
+        close,
+        volume: 1,
+        isComplete: true,
+        retrievedAtMs: NOW,
+        quality: 'reported_ohlc',
+      };
+    });
+  }
+  return buildDecisionMarketDataset(barsById, Object.keys(closesById), { nowMs: NOW });
+}
 
 describe('valuePositions', () => {
   it('values priced positions and flags unpriced ones', () => {
@@ -31,12 +63,12 @@ describe('valuePositions', () => {
 
 describe('backtestPaperWallet', () => {
   it('returns null when nothing has enough history', () => {
-    expect(backtestPaperWallet(POS, { BTC: [1] }, { rebalanceEveryDays: 7, now: NOW })).toBeNull();
+    expect(backtestPaperWallet(POS, dataset({ BTC: [1] }), { rebalanceEveryDays: 7 })).toBeNull();
   });
 
   it('both tracks start equal and a flat market leaves them equal', () => {
     const closes = { BTC: [100, 100, 100, 100], ETH: [10, 10, 10, 10] };
-    const bt = backtestPaperWallet(POS, closes, { rebalanceEveryDays: 1, now: NOW })!;
+    const bt = backtestPaperWallet(POS, dataset(closes), { rebalanceEveryDays: 1 })!;
     expect(bt.days).toBe(4);
     expect(bt.startValueUsd).toBe(200); // 1*100 + 10*10
     expect(bt.algoEndValueUsd).toBeCloseTo(200, 6);
@@ -55,7 +87,7 @@ describe('backtestPaperWallet', () => {
       { assetId: 'BTC', symbol: 'BTC', quantity: 1 },
       { assetId: 'ETH', symbol: 'ETH', quantity: 1 },
     ];
-    const bt = backtestPaperWallet(pos, closes, { rebalanceEveryDays: 1, now: NOW })!;
+    const bt = backtestPaperWallet(pos, dataset(closes), { rebalanceEveryDays: 1 })!;
     // Hold round-trips back to start (200 → 400 → 200).
     expect(bt.holdEndValueUsd).toBeCloseTo(200, 6);
     // Algo trimmed BTC at 200 into ETH, so the BTC crash hurts less → ends above hold.
@@ -68,15 +100,14 @@ describe('backtestPaperWallet', () => {
       { assetId: 'BTC', symbol: 'BTC', quantity: 1 },
       { assetId: 'ETH', symbol: 'ETH', quantity: 1 },
     ];
-    const bt = backtestPaperWallet(pos, closes, {
+    const bt = backtestPaperWallet(pos, dataset(closes), {
       rebalanceEveryDays: 1,
-      now: NOW,
       targets: [{ assetId: 'BTC', weight: 1 }],
     })!;
     // All value forced into BTC at day 0 ($200 → 2 BTC), so end = 2 * 120 = 240.
     expect(bt.algoEndValueUsd).toBeCloseTo(240, 6);
-    expect(bt.series[bt.series.length - 1]!.t).toBe(NOW);
-    expect(bt.series[0]!.t).toBe(NOW - 86_400_000);
+    expect(bt.series[bt.series.length - 1]!.t).toBe(END);
+    expect(bt.series[0]!.t).toBe(END - DAY);
   });
 
   it('aligns to the shortest series and reports skipped symbols', () => {
@@ -86,7 +117,7 @@ describe('backtestPaperWallet', () => {
       { assetId: 'ETH', symbol: 'ETH', quantity: 1 },
       { assetId: 'NOPE', symbol: 'NOPE', quantity: 1 },
     ];
-    const bt = backtestPaperWallet(pos, closes, { rebalanceEveryDays: 7, now: NOW })!;
+    const bt = backtestPaperWallet(pos, dataset(closes), { rebalanceEveryDays: 7 })!;
     expect(bt.days).toBe(2); // min(4, 2)
     expect(bt.includedSymbols).toEqual(['BTC', 'ETH']);
     expect(bt.skippedSymbols).toEqual(['NOPE']);

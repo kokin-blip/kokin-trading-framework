@@ -215,6 +215,23 @@ describe('simulateRebalance', () => {
     expect(res.costEstimate.turnoverUsd).toBe(1000);
   });
 
+  it('charges modeled costs to simulated cash and caps buys to available proceeds', () => {
+    const holdings = [holding('BTC', 2, 1000), holding('ETH', 1, 1000)];
+    const res = simulateRebalance(
+      holdings,
+      [
+        { asset: asset('BTC'), side: 'sell', amountUsd: 1000, origin: 'rebalance', urgency: 'passive' },
+        { asset: asset('ETH'), side: 'buy', amountUsd: 1000, origin: 'rebalance', urgency: 'passive' },
+      ],
+      NOW,
+      () => 'x',
+      { initialCashUsd: 0, enforceCash: true },
+    );
+    expect(res.cashUsd).toBeGreaterThanOrEqual(0);
+    expect(res.trades[1]!.amountUsd).toBeLessThan(1000);
+    expect(res.positions.find((position) => position.assetId === 'ETH')!.quantity).toBeLessThan(2);
+  });
+
   it('keeps the requested amount when the asset is unpriced (quantity stays 0)', () => {
     const holdings = [holding('BTC', 1, null)];
     const res = simulateRebalance(

@@ -158,7 +158,8 @@ describe('fetchCoinbaseDailyHistory', () => {
         const endS = Math.floor(Date.parse(u.searchParams.get('end')!) / 1000);
         const rows: number[][] = [];
         for (let t = endS - DAY; t >= Math.max(startS, genesisS); t -= DAY) {
-          rows.push([t, 0, 0, 0, closeAt(t), 1]); // newest-first, close = index 4
+          const close = closeAt(t);
+          rows.push([t, close * 0.9, close * 1.1, close, close, 1]); // newest-first
         }
         return Promise.resolve({ ok: true, data: rows as T, status: 200 } as HttpResult<T>);
       },
@@ -207,9 +208,17 @@ describe('fetchCoinbaseDailyHistory', () => {
     expect(calls).toBe(1);
   });
 
-  it('returns [] for an unmappable coin and degrades on failure', async () => {
+  it('returns [] for an unmappable coin and rejects provider failure without partial promotion', async () => {
     expect(await fetchCoinbaseDailyHistory(httpReturning([]), BNB, { maxDays: 100 })).toEqual([]);
-    expect(await fetchCoinbaseDailyHistory(httpReturning(null, false), BTC, { maxDays: 100 })).toEqual([]);
+    await expect(
+      fetchCoinbaseDailyHistory(httpReturning(null, false), BTC, { maxDays: 100 }),
+    ).rejects.toThrow('cached history was left unchanged');
+    await expect(
+      fetchCoinbaseDailyHistory(httpReturning([['bad']]), BTC, {
+        maxDays: 100,
+        nowS: 1_000_000,
+      }),
+    ).rejects.toThrow('malformed candle row');
   });
 });
 
@@ -340,5 +349,30 @@ describe('market discovery providers', () => {
     expect(out.map((r) => r.id)).toEqual(['bitcoin', 'solana', 'ZZZ']); // mcap desc, cap-less ZZZ last
     expect(out[0]).toMatchObject({ id: 'bitcoin', priceUsd: 59999, marketCap: 1.3e12, image: 'btc.png', change7dPct: -3 });
     expect(out[2]).toMatchObject({ id: 'ZZZ', symbol: 'ZZZ', marketCap: null, image: null }); // Coinbase-only coin survives
+  });
+
+  it('does not auto-join ambiguous cross-provider symbols', async () => {
+    const { mergeMarkets } = await import('../src/core/market');
+    const base = {
+      name: 'Collision',
+      image: null,
+      priceUsd: 1,
+      marketCap: null,
+      rank: null,
+      volume24h: null,
+      change24hPct: null,
+      change7dPct: null,
+      circulatingSupply: null,
+      athUsd: null,
+      athChangePct: null,
+    };
+    const [row] = mergeMarkets(
+      [{ ...base, id: 'ABC', symbol: 'ABC', productId: 'ABC-USD' }],
+      [
+        { ...base, id: 'alpha-abc', symbol: 'ABC', marketCap: 100 },
+        { ...base, id: 'another-abc', symbol: 'ABC', marketCap: 90 },
+      ],
+    );
+    expect(row).toMatchObject({ id: 'ABC', productId: 'ABC-USD', marketCap: null });
   });
 });

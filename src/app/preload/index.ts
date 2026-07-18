@@ -68,13 +68,85 @@ const api: KokinCryptoAPI = {
     ipcRenderer.invoke(IPC.COINBASE_STATUS) as ReturnType<KokinCryptoAPI['getCoinbaseStatus']>,
 
   connectCoinbase: (input) =>
-    ipcRenderer.invoke(IPC.COINBASE_CONNECT, input) as ReturnType<KokinCryptoAPI['connectCoinbase']>,
+    ipcRenderer.invoke(IPC.COINBASE_CONNECT, input) as ReturnType<
+      KokinCryptoAPI['connectCoinbase']
+    >,
+
+  connectCoinbaseFromJson: (json) =>
+    ipcRenderer.invoke(IPC.COINBASE_CONNECT_JSON, json) as ReturnType<
+      KokinCryptoAPI['connectCoinbaseFromJson']
+    >,
+
+  connectCoinbaseFromKeyFile: () =>
+    ipcRenderer.invoke(IPC.COINBASE_CONNECT_FILE) as ReturnType<
+      KokinCryptoAPI['connectCoinbaseFromKeyFile']
+    >,
 
   syncCoinbase: () =>
     ipcRenderer.invoke(IPC.COINBASE_SYNC) as ReturnType<KokinCryptoAPI['syncCoinbase']>,
+  getCoinbaseImportDiscrepancies: () =>
+    ipcRenderer.invoke(IPC.COINBASE_IMPORT_DISCREPANCIES) as ReturnType<
+      KokinCryptoAPI['getCoinbaseImportDiscrepancies']
+    >,
+  resolveCoinbaseImport: (input) =>
+    ipcRenderer.invoke(IPC.COINBASE_IMPORT_RESOLVE, input) as ReturnType<
+      KokinCryptoAPI['resolveCoinbaseImport']
+    >,
 
   disconnectCoinbase: () =>
     ipcRenderer.invoke(IPC.COINBASE_DISCONNECT) as ReturnType<KokinCryptoAPI['disconnectCoinbase']>,
+
+  getCoinGeckoStatus: () =>
+    ipcRenderer.invoke(IPC.COINGECKO_STATUS) as ReturnType<KokinCryptoAPI['getCoinGeckoStatus']>,
+
+  connectCoinGecko: (apiKey) =>
+    ipcRenderer.invoke(IPC.COINGECKO_CONNECT, apiKey) as ReturnType<
+      KokinCryptoAPI['connectCoinGecko']
+    >,
+
+  disconnectCoinGecko: () =>
+    ipcRenderer.invoke(IPC.COINGECKO_DISCONNECT) as ReturnType<
+      KokinCryptoAPI['disconnectCoinGecko']
+    >,
+
+  syncCoinGeckoResearch: () =>
+    ipcRenderer.invoke(IPC.COINGECKO_RESEARCH_SYNC) as ReturnType<
+      KokinCryptoAPI['syncCoinGeckoResearch']
+    >,
+
+  runResearchMatrix: (config) =>
+    ipcRenderer.invoke(IPC.RESEARCH_MATRIX_RUN, config) as ReturnType<
+      KokinCryptoAPI['runResearchMatrix']
+    >,
+
+  cancelResearchMatrix: () =>
+    ipcRenderer.invoke(IPC.RESEARCH_MATRIX_CANCEL) as ReturnType<
+      KokinCryptoAPI['cancelResearchMatrix']
+    >,
+
+  getResearchRuns: () =>
+    ipcRenderer.invoke(IPC.RESEARCH_RUNS) as ReturnType<KokinCryptoAPI['getResearchRuns']>,
+
+  startResearchJob: (request) =>
+    ipcRenderer.invoke(IPC.RESEARCH_JOB_START, request) as ReturnType<
+      KokinCryptoAPI['startResearchJob']
+    >,
+
+  listResearchJobs: () =>
+    ipcRenderer.invoke(IPC.RESEARCH_JOB_LIST) as ReturnType<KokinCryptoAPI['listResearchJobs']>,
+
+  getResearchJob: (id) =>
+    ipcRenderer.invoke(IPC.RESEARCH_JOB_GET, id) as ReturnType<KokinCryptoAPI['getResearchJob']>,
+
+  cancelResearchJob: (id) =>
+    ipcRenderer.invoke(IPC.RESEARCH_JOB_CANCEL, id) as ReturnType<
+      KokinCryptoAPI['cancelResearchJob']
+    >,
+
+  startResearchStress: (config) =>
+    ipcRenderer.invoke(IPC.RESEARCH_STRESS_START, config) as ReturnType<
+      KokinCryptoAPI['startResearchStress']
+    >,
 
   getAutoTrade: () =>
     ipcRenderer.invoke(IPC.AUTOTRADE_GET) as ReturnType<KokinCryptoAPI['getAutoTrade']>,
@@ -86,6 +158,11 @@ const api: KokinCryptoAPI = {
 
   setKillSwitch: (on) =>
     ipcRenderer.invoke(IPC.AUTOTRADE_KILL, on) as ReturnType<KokinCryptoAPI['setKillSwitch']>,
+
+  acknowledgeSafetyStop: (input) =>
+    ipcRenderer.invoke(IPC.AUTOTRADE_STOP_ACKNOWLEDGE, input) as ReturnType<
+      KokinCryptoAPI['acknowledgeSafetyStop']
+    >,
 
   runAutoTrade: () =>
     ipcRenderer.invoke(IPC.AUTOTRADE_RUN) as ReturnType<KokinCryptoAPI['runAutoTrade']>,
@@ -171,7 +248,9 @@ const api: KokinCryptoAPI = {
   getNewsView: () => ipcRenderer.invoke(IPC.NEWS_VIEW) as ReturnType<KokinCryptoAPI['getNewsView']>,
 
   setManagedBudget: (budget) =>
-    ipcRenderer.invoke(IPC.BOT_SET_BUDGET, budget) as ReturnType<KokinCryptoAPI['setManagedBudget']>,
+    ipcRenderer.invoke(IPC.BOT_SET_BUDGET, budget) as ReturnType<
+      KokinCryptoAPI['setManagedBudget']
+    >,
 
   getMetaLabelStudy: () =>
     ipcRenderer.invoke(IPC.META_LABEL_STUDY) as ReturnType<KokinCryptoAPI['getMetaLabelStudy']>,
@@ -228,14 +307,17 @@ const api: KokinCryptoAPI = {
     ipcRenderer.invoke(IPC.PAPER_ACTIVITY_GET) as ReturnType<KokinCryptoAPI['getPaperActivity']>,
 
   clearPaperActivity: () =>
-    ipcRenderer.invoke(IPC.PAPER_ACTIVITY_CLEAR) as ReturnType<KokinCryptoAPI['clearPaperActivity']>,
+    ipcRenderer.invoke(IPC.PAPER_ACTIVITY_CLEAR) as ReturnType<
+      KokinCryptoAPI['clearPaperActivity']
+    >,
 
   runPaperBacktest: (input) =>
     ipcRenderer.invoke(IPC.PAPER_WALLET_BACKTEST, input) as ReturnType<
       KokinCryptoAPI['runPaperBacktest']
     >,
 
-  listWallets: () => ipcRenderer.invoke(IPC.WALLET_LIST) as ReturnType<KokinCryptoAPI['listWallets']>,
+  listWallets: () =>
+    ipcRenderer.invoke(IPC.WALLET_LIST) as ReturnType<KokinCryptoAPI['listWallets']>,
 
   addWallet: (input) =>
     ipcRenderer.invoke(IPC.WALLET_ADD, input) as ReturnType<KokinCryptoAPI['addWallet']>,
@@ -243,9 +325,11 @@ const api: KokinCryptoAPI = {
   removeWallet: (id) =>
     ipcRenderer.invoke(IPC.WALLET_REMOVE, id) as ReturnType<KokinCryptoAPI['removeWallet']>,
 
-  syncWallets: () => ipcRenderer.invoke(IPC.WALLET_SYNC) as ReturnType<KokinCryptoAPI['syncWallets']>,
+  syncWallets: () =>
+    ipcRenderer.invoke(IPC.WALLET_SYNC) as ReturnType<KokinCryptoAPI['syncWallets']>,
 
-  getWatchlist: () => ipcRenderer.invoke(IPC.WATCHLIST_GET) as ReturnType<KokinCryptoAPI['getWatchlist']>,
+  getWatchlist: () =>
+    ipcRenderer.invoke(IPC.WATCHLIST_GET) as ReturnType<KokinCryptoAPI['getWatchlist']>,
 
   addWatchEntry: (input) =>
     ipcRenderer.invoke(IPC.WATCHLIST_ADD, input) as ReturnType<KokinCryptoAPI['addWatchEntry']>,
@@ -263,7 +347,9 @@ const api: KokinCryptoAPI = {
     ipcRenderer.invoke(IPC.ADVISOR_DISCONNECT) as ReturnType<KokinCryptoAPI['disconnectAdvisor']>,
 
   setAdvisorModel: (model) =>
-    ipcRenderer.invoke(IPC.ADVISOR_SET_MODEL, model) as ReturnType<KokinCryptoAPI['setAdvisorModel']>,
+    ipcRenderer.invoke(IPC.ADVISOR_SET_MODEL, model) as ReturnType<
+      KokinCryptoAPI['setAdvisorModel']
+    >,
 
   askAdvisor: (input) =>
     ipcRenderer.invoke(IPC.ADVISOR_ASK, input) as ReturnType<KokinCryptoAPI['askAdvisor']>,
@@ -316,16 +402,21 @@ const api: KokinCryptoAPI = {
   markAlertsRead: () =>
     ipcRenderer.invoke(IPC.ALERTS_MARK_READ) as ReturnType<KokinCryptoAPI['markAlertsRead']>,
 
-  clearAlerts: () => ipcRenderer.invoke(IPC.ALERTS_CLEAR) as ReturnType<KokinCryptoAPI['clearAlerts']>,
+  clearAlerts: () =>
+    ipcRenderer.invoke(IPC.ALERTS_CLEAR) as ReturnType<KokinCryptoAPI['clearAlerts']>,
 
   testNotification: () =>
-    ipcRenderer.invoke(IPC.ALERTS_TEST_NOTIFICATION) as ReturnType<KokinCryptoAPI['testNotification']>,
+    ipcRenderer.invoke(IPC.ALERTS_TEST_NOTIFICATION) as ReturnType<
+      KokinCryptoAPI['testNotification']
+    >,
 
   addPriceTarget: (input) =>
     ipcRenderer.invoke(IPC.PRICE_TARGET_ADD, input) as ReturnType<KokinCryptoAPI['addPriceTarget']>,
 
   removePriceTarget: (id) =>
-    ipcRenderer.invoke(IPC.PRICE_TARGET_REMOVE, id) as ReturnType<KokinCryptoAPI['removePriceTarget']>,
+    ipcRenderer.invoke(IPC.PRICE_TARGET_REMOVE, id) as ReturnType<
+      KokinCryptoAPI['removePriceTarget']
+    >,
 
   setPriceTargetEnabled: (id, enabled) =>
     ipcRenderer.invoke(IPC.PRICE_TARGET_SET_ENABLED, id, enabled) as ReturnType<
@@ -334,8 +425,7 @@ const api: KokinCryptoAPI = {
 
   getAppInfo: () => ipcRenderer.invoke(IPC.APP_INFO) as ReturnType<KokinCryptoAPI['getAppInfo']>,
 
-  backupData: () =>
-    ipcRenderer.invoke(IPC.DATA_BACKUP) as ReturnType<KokinCryptoAPI['backupData']>,
+  backupData: () => ipcRenderer.invoke(IPC.DATA_BACKUP) as ReturnType<KokinCryptoAPI['backupData']>,
 
   restoreData: () =>
     ipcRenderer.invoke(IPC.DATA_RESTORE) as ReturnType<KokinCryptoAPI['restoreData']>,
@@ -370,7 +460,8 @@ const api: KokinCryptoAPI = {
       KokinCryptoAPI['setRecommendAutoApply']
     >,
 
-  getSettings: () => ipcRenderer.invoke(IPC.SETTINGS_GET) as ReturnType<KokinCryptoAPI['getSettings']>,
+  getSettings: () =>
+    ipcRenderer.invoke(IPC.SETTINGS_GET) as ReturnType<KokinCryptoAPI['getSettings']>,
 
   setSettings: (patch) =>
     ipcRenderer.invoke(IPC.SETTINGS_SET, patch) as ReturnType<KokinCryptoAPI['setSettings']>,
@@ -379,13 +470,19 @@ const api: KokinCryptoAPI = {
     ipcRenderer.invoke(IPC.PROFILE_LIST) as ReturnType<KokinCryptoAPI['listWalletProfiles']>,
 
   getActiveWalletProfile: () =>
-    ipcRenderer.invoke(IPC.PROFILE_GET_ACTIVE) as ReturnType<KokinCryptoAPI['getActiveWalletProfile']>,
+    ipcRenderer.invoke(IPC.PROFILE_GET_ACTIVE) as ReturnType<
+      KokinCryptoAPI['getActiveWalletProfile']
+    >,
 
   createWalletProfile: (input) =>
-    ipcRenderer.invoke(IPC.PROFILE_CREATE, input) as ReturnType<KokinCryptoAPI['createWalletProfile']>,
+    ipcRenderer.invoke(IPC.PROFILE_CREATE, input) as ReturnType<
+      KokinCryptoAPI['createWalletProfile']
+    >,
 
   updateWalletProfile: (input) =>
-    ipcRenderer.invoke(IPC.PROFILE_UPDATE, input) as ReturnType<KokinCryptoAPI['updateWalletProfile']>,
+    ipcRenderer.invoke(IPC.PROFILE_UPDATE, input) as ReturnType<
+      KokinCryptoAPI['updateWalletProfile']
+    >,
 
   reorderWalletProfiles: (orderedIds) =>
     ipcRenderer.invoke(IPC.PROFILE_REORDER, orderedIds) as ReturnType<
@@ -409,7 +506,24 @@ const api: KokinCryptoAPI = {
     ipcRenderer.invoke(IPC.PROFILE_DELETE, id) as ReturnType<KokinCryptoAPI['deleteWalletProfile']>,
 
   compareWalletProfiles: (ids) =>
-    ipcRenderer.invoke(IPC.PROFILE_COMPARE, ids) as ReturnType<KokinCryptoAPI['compareWalletProfiles']>,
+    ipcRenderer.invoke(IPC.PROFILE_COMPARE, ids) as ReturnType<
+      KokinCryptoAPI['compareWalletProfiles']
+    >,
+
+  getMultiWalletDashboard: () =>
+    ipcRenderer.invoke(IPC.PROFILE_DASHBOARD) as ReturnType<
+      KokinCryptoAPI['getMultiWalletDashboard']
+    >,
+
+  refreshAllCoinbaseWallets: () =>
+    ipcRenderer.invoke(IPC.PROFILE_REFRESH_ALL) as ReturnType<
+      KokinCryptoAPI['refreshAllCoinbaseWallets']
+    >,
+
+  getAllWalletAutomationStatus: () =>
+    ipcRenderer.invoke(IPC.PROFILE_AUTOMATION_STATUS) as ReturnType<
+      KokinCryptoAPI['getAllWalletAutomationStatus']
+    >,
 };
 
 contextBridge.exposeInMainWorld('kokincrypto', api);

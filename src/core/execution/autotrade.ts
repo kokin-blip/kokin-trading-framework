@@ -20,6 +20,22 @@ import {
 
 export type AutoTradeMode = 'off' | 'paper' | 'live';
 
+// Independent future-live gates. These are intentionally compile-time false in
+// this release; no Coinbase order adapter exists behind them.
+export const LIVE_TRADING_COMPILED = false as const;
+export const LIVE_TRADING_ENVIRONMENT_ENABLED = false as const;
+export const LIVE_TRADING_USER_ENABLED = false as const;
+export const LIVE_TRADING_EVIDENCE_APPROVED = false as const;
+
+export function liveTradingUnlocked(): boolean {
+  return (
+    LIVE_TRADING_COMPILED &&
+    LIVE_TRADING_ENVIRONMENT_ENABLED &&
+    LIVE_TRADING_USER_ENABLED &&
+    LIVE_TRADING_EVIDENCE_APPROVED
+  );
+}
+
 export interface AutoTradeGuardrails {
   /** Drop moves smaller than this to avoid churn. */
   minTradeUsd: number;

@@ -16,6 +16,8 @@ export interface CostableTrade {
 }
 
 export interface TradeCostConfig {
+  /** Stable identifier persisted in research manifests and reports. */
+  modelVersion?: string;
   /** Exchange fee in basis points. */
   feeBps: number;
   /** Expected spread cost in basis points. */
@@ -45,6 +47,7 @@ export interface TradeCostEstimate {
   feeUsd: number;
   spreadUsd: number;
   slippageUsd: number;
+  impactUsd: number;
   totalCostUsd: number;
   totalCostPct: number;
   warning: string | null;
@@ -59,6 +62,7 @@ export interface PlanCostEstimate {
 }
 
 export const DEFAULT_TRADE_COST_CONFIG: TradeCostConfig = {
+  modelVersion: 'coinbase-conservative-v2',
   // Conservative blended assumption for Coinbase-style crypto execution.
   feeBps: 60,
   spreadBps: 10,
@@ -117,9 +121,9 @@ export function estimateTradeCost(
   const amountUsd = Math.max(0, trade.amountUsd);
   const feeUsd = bpsToUsd(amountUsd, config.feeBps);
   const spreadUsd = bpsToUsd(amountUsd, config.spreadBps);
-  // Flat slippage buffer + size-dependent impact (0 unless the config enables it).
-  const slippageUsd = bpsToUsd(amountUsd, config.slippageBps + impactBps(amountUsd, config));
-  const totalCostUsd = feeUsd + spreadUsd + slippageUsd;
+  const slippageUsd = bpsToUsd(amountUsd, config.slippageBps);
+  const impactUsd = bpsToUsd(amountUsd, impactBps(amountUsd, config));
+  const totalCostUsd = feeUsd + spreadUsd + slippageUsd + impactUsd;
   const totalCostPct = amountUsd > 0 ? (totalCostUsd / amountUsd) * 100 : 0;
   const { assetId, symbol } = tradeIdentity(trade);
   const warning =
@@ -135,6 +139,7 @@ export function estimateTradeCost(
     feeUsd,
     spreadUsd,
     slippageUsd,
+    impactUsd,
     totalCostUsd,
     totalCostPct,
     warning,

@@ -29,11 +29,12 @@ import { volTargetTargets, type VolTargetConfig } from './vol-target';
 import { tiltTargets, type AssetSignal, type TiltConfig, DEFAULT_TILT_CONFIG } from './signal-tilt';
 import {
   DEFAULT_TRADE_COST_CONFIG,
-  estimateTurnoverCostUsd,
+  estimateTradeCost,
   type TradeCostConfig,
 } from './trade-costs';
 import { deflatedSharpe, moments, periodSharpe, probabilisticSharpe } from './significance';
 import { walkForwardSelection, type WalkForwardResult } from './walk-forward';
+import type { DecisionMarketDataset } from './market-bars';
 
 /** A point on a strategy's equity curve. */
 export interface EquityPoint {
@@ -118,6 +119,11 @@ export interface StrategyBacktestResult {
   rebalanceEveryDays: number;
 }
 
+export interface DecisionStrategyBacktestResult extends StrategyBacktestResult {
+  executionModel: 'next_open' | 'next_close_conservative';
+  datasetHash: string;
+}
+
 /** The injected per-asset read at a point in time (null = not enough data yet). */
 export type SignalEvaluator = (
   closes: number[],
@@ -148,6 +154,13 @@ export interface StrategyBacktestOptions {
    * missing/out-of-range days default to 1. Total invested weight stays ≤ 1.
    */
   exposureScale?: number[];
+  /**
+   * Optional prices at the next eligible execution point, normally the next
+   * UTC bar's open. Signals still observe only `closesById`.
+   */
+  executionPricesById?: Record<string, number[]>;
+  /** Total registered strategy/parameter trials represented by this research family. */
+  trialCount?: number;
   /** Per-asset read for the signal track; same fn applied to each asset's closes. */
   evalSignal: SignalEvaluator;
 }
@@ -201,15 +214,24 @@ function rebalance(
   const v = bookValue(cash, units, prices);
   if (v <= 0) return { cash, units, turnoverUsd: 0, costUsd: 0 };
   let turnover = 0;
+  let cost = 0;
   for (const [id, price] of prices) {
     const oldVal = (units.get(id) ?? 0) * price;
     const newVal = (weights.get(id) ?? 0) * v;
-    turnover += Math.abs(newVal - oldVal);
+    const amountUsd = Math.abs(newVal - oldVal);
+    turnover += amountUsd;
+    if (amountUsd > 0) {
+      cost += estimateTradeCost(
+        {
+          assetId: id,
+          symbol: id,
+          side: newVal >= oldVal ? 'buy' : 'sell',
+          amountUsd,
+        },
+        tradeCosts,
+      ).totalCostUsd;
+    }
   }
-  const cashOld = cash;
-  const cashNew = (1 - [...weights.values()].reduce((s, w) => s + w, 0)) * v;
-  turnover += Math.abs(cashNew - cashOld); // moving in/out of cash is turnover too
-  const cost = estimateTurnoverCostUsd(turnover, tradeCosts);
   const vAfter = Math.max(0, v - cost);
 
   const newUnits = new Map<string, number>();
@@ -314,7 +336,10 @@ const NO_WALK_FORWARD = walkForwardSelection({}, { passive: [], hold: [] });
  * searched strategy). Finds the leader by per-day Sharpe, then reports PSR (edge > 0?)
  * and the Deflated Sharpe (edge beats the luckiest of `trials` tracks?).
  */
-function computeSignificance(tracks: Record<string, EquityPoint[]>): SignificanceReport {
+function computeSignificance(
+  tracks: Record<string, EquityPoint[]>,
+  registeredTrialCount?: number,
+): SignificanceReport {
   const entries = Object.entries(tracks).map(([name, eq]) => {
     const rets = equityReturns(eq);
     return { name, rets, sr: periodSharpe(rets) };
@@ -322,7 +347,9 @@ function computeSignificance(tracks: Record<string, EquityPoint[]>): Significanc
   const rated = entries.filter((e): e is typeof e & { sr: number } => e.sr !== null);
   if (rated.length === 0) return { ...NO_SIGNIFICANCE, trials: entries.length };
 
+  const trialCount = Math.max(entries.length, Math.floor(registeredTrialCount ?? entries.length));
   const trialSharpes = rated.map((e) => e.sr);
+  while (trialSharpes.length < trialCount) trialSharpes.push(0);
   const leader = rated.reduce((best, e) => (e.sr > best.sr ? e : best));
   const sampleDays = leader.rets.length;
   const leaderSharpeAnn = leader.sr * Math.sqrt(YEAR);
@@ -331,7 +358,7 @@ function computeSignificance(tracks: Record<string, EquityPoint[]>): Significanc
   const dsr = deflatedSharpe(leader.sr, sampleDays, skew, kurt, trialSharpes);
 
   const base = {
-    trials: entries.length,
+    trials: trialCount,
     sampleDays,
     leader: leader.name,
     leaderSharpe: leaderSharpeAnn,
@@ -358,13 +385,13 @@ function computeSignificance(tracks: Record<string, EquityPoint[]>): Significanc
     return {
       ...base,
       verdict: 'significant',
-      note: `"${leader.name}" clears the deflated-Sharpe bar (DSR ${pct(dsr)}): unlikely to be just the luckiest of ${entries.length} tracks over ${sampleDays}d.`,
+      note: `"${leader.name}" clears the deflated-Sharpe bar (DSR ${pct(dsr)}): unlikely to be just the luckiest of ${trialCount} registered trials over ${sampleDays}d.`,
     };
   }
   return {
     ...base,
     verdict: 'inconclusive',
-    note: `"${leader.name}" leads but isn't yet distinguishable from search luck (DSR ${pct(dsr)}, need ≥95%). PSR vs 0 is ${pct(psr)}. More out-of-sample time needed.`,
+    note: `"${leader.name}" leads but isn't yet distinguishable from ${trialCount}-trial search luck (DSR ${pct(dsr)}, need ≥95%). PSR vs 0 is ${pct(psr)}. More out-of-sample time needed.`,
   };
 }
 
@@ -402,8 +429,16 @@ export function backtestStrategies(
   const keptBase = normalize(assets.map((id) => ({ assetId: id, weight: baseWeights.get(id) ?? 0 })));
   const baseTargetList = assets.map((id) => ({ assetId: id, weight: keptBase.get(id) ?? 0 }));
 
-  const pricesAt = (i: number): Map<string, number> =>
+  const closePricesAt = (i: number): Map<string, number> =>
     new Map(assets.map((id) => [id, series.get(id)![i]!]));
+  const executionSeries = new Map<string, number[]>(
+    assets.map((id) => {
+      const supplied = opts.executionPricesById?.[id];
+      return [id, supplied?.length === L ? supplied : series.get(id)!];
+    }),
+  );
+  const executionPricesAt = (i: number): Map<string, number> =>
+    new Map(assets.map((id) => [id, executionSeries.get(id)![i]!]));
 
   // Base-mix value index over the full window (starts at 1 on day 0) — the value
   // series the vol-target overlay reads for realized vol + its trend gate. Uses the
@@ -421,7 +456,7 @@ export function backtestStrategies(
   // Initialize all four books fully allocated to the base mix at day `start`.
   const init = () => {
     const cash = START_VALUE;
-    const r = rebalance(cash, new Map(), pricesAt(start), keptBase, tradeCosts);
+    const r = rebalance(cash, new Map(), executionPricesAt(start), keptBase, tradeCosts);
     return r;
   };
   const initialCosts = (r: { turnoverUsd: number; costUsd: number }): StrategyCostSummary => ({
@@ -455,7 +490,8 @@ export function backtestStrategies(
 
   for (let i = start; i < L; i++) {
     const tIdx = i - start;
-    const prices = pricesAt(i);
+    const prices = closePricesAt(i);
+    const executionPrices = executionPricesAt(i);
 
     // Accrue yield on each book's cash sleeve (no-op at the default 0% APR).
     if (cashGrowthDaily !== 1 && tIdx > 0) {
@@ -469,41 +505,54 @@ export function backtestStrategies(
 
     // Rebalance on cadence (not on the first day — already allocated).
     if (tIdx > 0 && tIdx % opts.rebalanceEveryDays === 0) {
-      passive = rebalance(passive.cash, passive.units, prices, keptBase, tradeCosts);
+      passive = rebalance(passive.cash, passive.units, executionPrices, keptBase, tradeCosts);
       passiveCosts = addCost(passiveCosts, passive);
 
-      // Signal: read each asset from data up to today → tilt → rebalance.
+      // A decision made from completed bar D may execute no earlier than the
+      // next eligible interval. The execution interval itself is never passed
+      // to the signal evaluator.
       const signals: AssetSignal[] = [];
       for (const id of assets) {
-        const read = opts.evalSignal(series.get(id)!.slice(0, i + 1));
+        const read = opts.evalSignal(series.get(id)!.slice(0, i));
         if (read) signals.push({ assetId: id, action: read.action, rsi: read.rsi, regime: read.regime });
       }
       const tilted = tiltTargets(baseTargetList, signals, tiltOpts);
       const weights = new Map(tilted.targets.map((t) => [t.assetId, t.weight]));
-      signal = rebalance(signal.cash, signal.units, prices, weights, tradeCosts);
+      signal = rebalance(signal.cash, signal.units, executionPrices, weights, tradeCosts);
       signalCosts = addCost(signalCosts, signal);
 
-      // Momentum: rank/scale from data up to today. If no asset has enough
+      // Momentum: rank/scale from data through the preceding completed bar. If no asset has enough
       // lookback yet, stay with the passive base mix rather than fabricating a
       // defensive read.
       const closesToDate: Record<string, number[]> = {};
-      for (const id of assets) closesToDate[id] = series.get(id)!.slice(0, i + 1);
+      for (const id of assets) closesToDate[id] = series.get(id)!.slice(0, i);
       const mom = momentumTargets(baseTargetList, closesToDate, opts.momentum);
       const momentumWeights =
         mom.stats.length > 0 ? new Map(mom.targets.map((t) => [t.assetId, t.weight])) : keptBase;
-      momentum = rebalance(momentum.cash, momentum.units, prices, momentumWeights, tradeCosts);
+      momentum = rebalance(
+        momentum.cash,
+        momentum.units,
+        executionPrices,
+        momentumWeights,
+        tradeCosts,
+      );
       momentumCosts = addCost(momentumCosts, momentum);
 
-      // Vol-target: scale the base mix's exposure to a target vol (+ trend gate),
-      // reading the base-mix index up to today. Remainder is cash.
-      const vt = volTargetTargets(baseTargetList, mixIndex.slice(0, i + 1), opts.volTarget);
+      // Vol-target also observes only completed intervals before execution.
+      const vt = volTargetTargets(baseTargetList, mixIndex.slice(0, i), opts.volTarget);
       // External exposure modifier (e.g. F&G overlay): scale the vol-target
       // exposure, never past fully invested.
       const scale = Math.max(0, opts.exposureScale?.[i] ?? 1);
       const scaledExposure = Math.min(1, vt.exposure * scale);
       const vtFactor = vt.exposure > 0 ? scaledExposure / vt.exposure : 0;
       const voltargetWeights = new Map(vt.targets.map((t) => [t.assetId, t.weight * vtFactor]));
-      voltarget = rebalance(voltarget.cash, voltarget.units, prices, voltargetWeights, tradeCosts);
+      voltarget = rebalance(
+        voltarget.cash,
+        voltarget.units,
+        executionPrices,
+        voltargetWeights,
+        tradeCosts,
+      );
       voltargetCosts = addCost(voltargetCosts, voltarget);
 
       // Trend+Vol combo: momentum decides WHAT to hold, the vol-target exposure
@@ -511,7 +560,13 @@ export function backtestStrategies(
       // defensive cash), so scaling by exposure only ever gets more defensive.
       const trendvolWeights = new Map<string, number>();
       for (const [id, w] of momentumWeights) trendvolWeights.set(id, w * scaledExposure);
-      trendvol = rebalance(trendvol.cash, trendvol.units, prices, trendvolWeights, tradeCosts);
+      trendvol = rebalance(
+        trendvol.cash,
+        trendvol.units,
+        executionPrices,
+        trendvolWeights,
+        tradeCosts,
+      );
       trendvolCosts = addCost(trendvolCosts, trendvol);
     }
 
@@ -531,13 +586,16 @@ export function backtestStrategies(
     voltarget: { equity: voltargetEq, metrics: metricsFrom(voltargetEq), costs: voltargetCosts },
     trendvol: { equity: trendvolEq, metrics: metricsFrom(trendvolEq), costs: trendvolCosts },
     // Hold is the benchmark, not a searched strategy — deflate over the active tracks only.
-    significance: computeSignificance({
-      passive: passiveEq,
-      signal: signalEq,
-      momentum: momentumEq,
-      voltarget: voltargetEq,
-      trendvol: trendvolEq,
-    }),
+    significance: computeSignificance(
+      {
+        passive: passiveEq,
+        signal: signalEq,
+        momentum: momentumEq,
+        voltarget: voltargetEq,
+        trendvol: trendvolEq,
+      },
+      opts.trialCount,
+    ),
     // Out-of-sample: does picking the leader-so-far each period beat holding/passive?
     walkForward: walkForwardSelection(
       {
@@ -553,4 +611,26 @@ export function backtestStrategies(
     days: L - start,
     rebalanceEveryDays: opts.rebalanceEveryDays,
   };
+}
+
+/**
+ * Canonical decision entry point. It accepts only a completed, timestamp-aligned
+ * dataset and never treats close-only compatibility rows as observed opens.
+ */
+export function backtestDecisionDataset(
+  dataset: DecisionMarketDataset,
+  baseTargets: { assetId: string; weight: number }[],
+  opts: Omit<StrategyBacktestOptions, 'executionPricesById'>,
+): DecisionStrategyBacktestResult {
+  const hasObservedOpens = dataset.assets.every((assetId) =>
+    (dataset.barsById[assetId] ?? []).every(
+      (bar) => (bar.quality ?? 'reported_ohlc') === 'reported_ohlc',
+    ),
+  );
+  const executionModel = hasObservedOpens ? 'next_open' : 'next_close_conservative';
+  const result = backtestStrategies(dataset.closesById, baseTargets, {
+    ...opts,
+    ...(hasObservedOpens ? { executionPricesById: dataset.opensById } : {}),
+  });
+  return { ...result, executionModel, datasetHash: dataset.report.datasetHash };
 }

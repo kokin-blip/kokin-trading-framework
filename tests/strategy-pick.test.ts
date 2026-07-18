@@ -90,6 +90,8 @@ function readiness(
     volatilityShockCount: 0,
     executionShortfallUsd: 0,
     forwardPaperDays: 0,
+    forwardPaperDecisions: 0,
+    forwardPaperFills: 0,
     blockedTrades: 0,
     summary: '',
     ...over,

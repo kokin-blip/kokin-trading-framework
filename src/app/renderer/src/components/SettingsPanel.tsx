@@ -3,6 +3,9 @@ import { motion } from 'framer-motion';
 import { COLORWAYS, applyTheme, saveTheme, loadTheme, swatchGradient } from '../theme';
 import type {
   UserSettings,
+  CoinbaseAuthDiagnostics,
+  CoinbaseConnectResult,
+  CoinbaseImportDiscrepancyView,
   CoinbaseStatus,
   TrackedWallet,
   WalletChain,
@@ -10,6 +13,7 @@ import type {
   TiltConfig,
   TiltPreset,
   AppInfoView,
+  WalletProfileView,
 } from '../../../ipc-types';
 import { InfoHint } from './InfoHint';
 import {
@@ -66,7 +70,10 @@ function loadSetup(): Record<SetupId, boolean> {
   try {
     const raw = localStorage.getItem(SETUP_KEY);
     const parsed = raw ? (JSON.parse(raw) as Partial<Record<SetupId, boolean>>) : {};
-    return Object.fromEntries(SETUP_ITEMS.map((i) => [i.id, !!parsed[i.id]])) as Record<SetupId, boolean>;
+    return Object.fromEntries(SETUP_ITEMS.map((i) => [i.id, !!parsed[i.id]])) as Record<
+      SetupId,
+      boolean
+    >;
   } catch {
     return Object.fromEntries(SETUP_ITEMS.map((i) => [i.id, false])) as Record<SetupId, boolean>;
   }
@@ -76,7 +83,8 @@ function loadSetup(): Record<SetupId, boolean> {
 function guessChain(address: string): WalletChain | null {
   const a = address.trim();
   if (/^0x[0-9a-fA-F]{40}$/.test(a)) return 'ethereum';
-  if (/^bc1[a-z0-9]{20,}$/i.test(a) || /^[13][a-km-zA-HJ-NP-Z1-9]{24,34}$/.test(a)) return 'bitcoin';
+  if (/^bc1[a-z0-9]{20,}$/i.test(a) || /^[13][a-km-zA-HJ-NP-Z1-9]{24,34}$/.test(a))
+    return 'bitcoin';
   if (/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(a)) return 'solana';
   return null;
 }
@@ -167,7 +175,11 @@ function Toggle({ on, onClick }: { on: boolean; onClick: () => void }) {
   );
 }
 
-export function SettingsPanel() {
+export function SettingsPanel({
+  onActiveWalletChange,
+}: {
+  onActiveWalletChange: (walletId: string) => void;
+}) {
   const [theme, setTheme] = useState(loadTheme);
   const [settings, setSettings] = useState<UserSettings | null>(null);
   const [appInfo, setAppInfo] = useState<AppInfoView | null>(null);
@@ -177,10 +189,21 @@ export function SettingsPanel() {
 
   // Coinbase connection state
   const [cb, setCb] = useState<CoinbaseStatus | null>(null);
+  const [activeWallet, setActiveWallet] = useState<WalletProfileView | null>(null);
+  const [walletName, setWalletName] = useState('');
+  const [walletNameBusy, setWalletNameBusy] = useState(false);
+  const [walletNameMsg, setWalletNameMsg] = useState<string | null>(null);
+  const [addingCoinbaseWallet, setAddingCoinbaseWallet] = useState(false);
+  const [newCoinbaseWalletName, setNewCoinbaseWalletName] = useState('');
+  const [newCoinbaseWalletBusy, setNewCoinbaseWalletBusy] = useState(false);
+  const [newCoinbaseWalletError, setNewCoinbaseWalletError] = useState<string | null>(null);
+  const [cbJson, setCbJson] = useState('');
   const [cbKey, setCbKey] = useState('');
   const [cbSecret, setCbSecret] = useState('');
   const [cbMsg, setCbMsg] = useState<string | null>(null);
+  const [cbDiagnostics, setCbDiagnostics] = useState<CoinbaseAuthDiagnostics | null>(null);
   const [cbBusy, setCbBusy] = useState(false);
+  const [cbDiscrepancies, setCbDiscrepancies] = useState<CoinbaseImportDiscrepancyView[]>([]);
 
   // On-chain wallets
   const [wallets, setWallets] = useState<TrackedWallet[]>([]);
@@ -204,7 +227,9 @@ export function SettingsPanel() {
   const [aiVoice, setAiVoiceState] = useState(() => getAiVoice());
   const [iznobName, setIznobName] = useState(() => localStorage.getItem('iznob_user_name') ?? '');
   const [iznobLanguage, setIznobLanguage] = useState<IznobLanguage>(() => getIznobLanguage());
-  const [iznobMode, setIznobMode] = useState(() => (localStorage.getItem('iznob_mode') === 'chat' ? 'chat' : 'buddy'));
+  const [iznobMode, setIznobMode] = useState(() =>
+    localStorage.getItem('iznob_mode') === 'chat' ? 'chat' : 'buddy',
+  );
   const [guideStyle, setGuideStyleState] = useState<GuideStyle>(() => getGuideStyle());
 
   function saveIznobName(v: string) {
@@ -237,6 +262,11 @@ export function SettingsPanel() {
     void window.kokincrypto.getAppInfo().then(setAppInfo);
     void window.kokincrypto.getSettings().then(setSettings);
     void window.kokincrypto.getCoinbaseStatus().then(setCb);
+    void window.kokincrypto.getCoinbaseImportDiscrepancies().then(setCbDiscrepancies);
+    void window.kokincrypto.getActiveWalletProfile().then((wallet) => {
+      setActiveWallet(wallet);
+      setWalletName(wallet?.name ?? '');
+    });
     void window.kokincrypto.listWallets().then(setWallets);
     void window.kokincrypto.getStrategyConfig().then(setStrat);
     void window.kokincrypto.getAdvisorStatus().then(setAdv);
@@ -261,7 +291,7 @@ export function SettingsPanel() {
     setDataBusy(true);
     setDataMsg(null);
     const r = await window.kokincrypto.backupData();
-    setDataMsg(r.ok ? `Backup saved: ${r.path}` : r.error ?? 'Backup cancelled.');
+    setDataMsg(r.ok ? `Backup saved: ${r.path}` : (r.error ?? 'Backup cancelled.'));
     setDataBusy(false);
   }
 
@@ -270,7 +300,9 @@ export function SettingsPanel() {
     setDataMsg(null);
     const r = await window.kokincrypto.restoreData();
     if (r.ok) {
-      setDataMsg('Backup restored. Keychain API keys are not included; reconnect Coinbase/Gemini if needed.');
+      setDataMsg(
+        'Backup restored. Keychain API keys are not included; reconnect Coinbase/Gemini if needed.',
+      );
       void window.kokincrypto.getSettings().then(setSettings);
       void window.kokincrypto.getCoinbaseStatus().then(setCb);
       void window.kokincrypto.listWallets().then(setWallets);
@@ -283,18 +315,22 @@ export function SettingsPanel() {
 
   async function revealDataFolder() {
     const r = await window.kokincrypto.revealDataFolder();
-    setDataMsg(r.ok ? `Opened local data: ${r.path}` : r.error ?? 'Could not open the data folder.');
+    setDataMsg(
+      r.ok ? `Opened local data: ${r.path}` : (r.error ?? 'Could not open the data folder.'),
+    );
   }
 
   async function openSupportUrl(url: string) {
     const r = await window.kokincrypto.openExternalUrl(url);
-    setDataMsg(r.ok ? `Opened: ${r.path}` : r.error ?? 'Could not open that link.');
+    setDataMsg(r.ok ? `Opened: ${r.path}` : (r.error ?? 'Could not open that link.'));
   }
 
   async function copyDiagnostics() {
     if (!appInfo) return;
     const text = [
       `kokincrypto ${appInfo.version}`,
+      `revision: ${appInfo.revision}`,
+      `builtAt: ${appInfo.builtAt}`,
       `product: ${appInfo.productName}`,
       `buildChannel: ${appInfo.buildChannel}`,
       `experimental: ${appInfo.experimental}`,
@@ -320,7 +356,9 @@ export function SettingsPanel() {
     if (r.ok) {
       setDataMsg(
         `Imported ${r.importedLots} lot${r.importedLots === 1 ? '' : 's'} and ${r.importedDisposals} disposal${r.importedDisposals === 1 ? '' : 's'}` +
-          (r.skipped.length ? ` · ${r.skipped.length} skipped row${r.skipped.length === 1 ? '' : 's'}.` : '.'),
+          (r.skipped.length
+            ? ` · ${r.skipped.length} skipped row${r.skipped.length === 1 ? '' : 's'}.`
+            : '.'),
       );
     } else {
       setDataMsg(r.error ?? 'Import cancelled.');
@@ -332,7 +370,7 @@ export function SettingsPanel() {
     setDataBusy(true);
     setDataMsg(null);
     const r = await window.kokincrypto.exportTaxPacket();
-    setDataMsg(r.ok ? `Tax packet exported: ${r.path}` : r.error ?? 'Export cancelled.');
+    setDataMsg(r.ok ? `Tax packet exported: ${r.path}` : (r.error ?? 'Export cancelled.'));
     setDataBusy(false);
   }
 
@@ -348,9 +386,7 @@ export function SettingsPanel() {
     try {
       const s = await window.kokincrypto.connectAdvisor(advKey);
       setAdv(s);
-      setSocial((current) =>
-        current ? { ...current, geminiConnected: s.aiConnected } : current,
-      );
+      setSocial((current) => (current ? { ...current, geminiConnected: s.aiConnected } : current));
       if (s.aiConnected) setAdvKey('');
       setAdvMsg(
         s.aiConnected
@@ -380,7 +416,6 @@ export function SettingsPanel() {
     }
   }
 
-
   function onWalletAddrChange(v: string) {
     setWAddr(v);
     const g = guessChain(v);
@@ -404,7 +439,9 @@ export function SettingsPanel() {
     const r = await window.kokincrypto.syncWallets();
     setWMsg(
       `Imported ${r.imported} holding${r.imported === 1 ? '' : 's'}` +
-        (r.errors.length ? ` · ${r.errors.length} error${r.errors.length === 1 ? '' : 's'}: ${r.errors.join('; ')}` : ' from your wallets.'),
+        (r.errors.length
+          ? ` · ${r.errors.length} error${r.errors.length === 1 ? '' : 's'}: ${r.errors.join('; ')}`
+          : ' from your wallets.'),
     );
     setWBusy(false);
   }
@@ -422,24 +459,86 @@ export function SettingsPanel() {
     void window.kokincrypto.setStrategyConfig(patch).then(setStrat);
   }
 
-  async function connectCb() {
-    if (!cbKey.trim() || !cbSecret.trim()) return;
+  async function saveWalletNickname() {
+    const name = walletName.trim();
+    if (!activeWallet || !name || name === activeWallet.name) return;
+    setWalletNameBusy(true);
+    setWalletNameMsg(null);
+    try {
+      const updated = await window.kokincrypto.updateWalletProfile({ id: activeWallet.id, name });
+      if (!updated) {
+        setWalletNameMsg('Could not rename this wallet.');
+        return;
+      }
+      setActiveWallet(updated);
+      setWalletName(updated.name);
+      setWalletNameMsg('Wallet nickname saved.');
+      window.dispatchEvent(new Event('kokincrypto:wallet-profiles-changed'));
+    } catch (error) {
+      setWalletNameMsg(`Could not rename this wallet: ${errorMessage(error)}`);
+    } finally {
+      setWalletNameBusy(false);
+    }
+  }
+
+  async function createAnotherCoinbaseWallet() {
+    const name = newCoinbaseWalletName.trim();
+    if (!name) return;
+    setNewCoinbaseWalletBusy(true);
+    setNewCoinbaseWalletError(null);
+    try {
+      if (cb?.connected) {
+        const registration = await window.kokincrypto.syncCoinbase();
+        if (registration.errorCode && registration.errorCode !== 'sync') {
+          setNewCoinbaseWalletError(
+            `Kokin could not verify the current wallet before adding another: ${registration.error}`,
+          );
+          return;
+        }
+      }
+      const created = await window.kokincrypto.createWalletProfile({ name });
+      const switched = await window.kokincrypto.switchWalletProfile(created.id);
+      if (!switched) {
+        setNewCoinbaseWalletError('The wallet was created, but Kokin could not switch to it.');
+        return;
+      }
+      window.dispatchEvent(new Event('kokincrypto:wallet-profiles-changed'));
+      onActiveWalletChange(switched.id);
+    } catch (error) {
+      setNewCoinbaseWalletError(`Could not add the wallet: ${errorMessage(error)}`);
+    } finally {
+      setNewCoinbaseWalletBusy(false);
+    }
+  }
+
+  function showCoinbaseConnectResult(result: CoinbaseConnectResult) {
+    setCb(result.status);
+    setCbDiagnostics(result.diagnostics);
+    if (result.status.connected) {
+      setCbJson('');
+      setCbKey('');
+      setCbSecret('');
+    }
+    setCbMsg(
+      result.error
+        ? result.status.connected
+          ? `Connected, but the initial sync failed: ${result.error}`
+          : `Connection failed: ${result.error}`
+        : `Connected and imported ${result.imported} holding${result.imported === 1 ? '' : 's'} from Coinbase.`,
+    );
+    void window.kokincrypto.getCoinbaseImportDiscrepancies().then(setCbDiscrepancies);
+  }
+
+  async function runCoinbaseConnect(connect: () => Promise<CoinbaseConnectResult | null>) {
     setCbBusy(true);
     setCbMsg('Validating and syncing…');
     try {
-      const result = await window.kokincrypto.connectCoinbase({ key: cbKey, secret: cbSecret });
-      setCb(result.status);
-      if (result.status.connected) {
-        setCbKey('');
-        setCbSecret('');
+      const result = await connect();
+      if (!result) {
+        setCbMsg(null);
+        return;
       }
-      setCbMsg(
-        result.error
-          ? result.status.connected
-            ? `Connected, but the initial sync failed: ${result.error}`
-            : `Connection failed: ${result.error}`
-          : `Connected and imported ${result.imported} holding${result.imported === 1 ? '' : 's'} from Coinbase.`,
-      );
+      showCoinbaseConnectResult(result);
     } catch (error) {
       setCbMsg(`Connection failed: ${errorMessage(error)}`);
     } finally {
@@ -447,20 +546,70 @@ export function SettingsPanel() {
     }
   }
 
+  async function connectCb() {
+    if (!cbKey.trim() || !cbSecret.trim()) return;
+    await runCoinbaseConnect(() =>
+      window.kokincrypto.connectCoinbase({ key: cbKey, secret: cbSecret }),
+    );
+  }
+
+  async function connectCbFromJson() {
+    if (!cbJson.trim()) return;
+    await runCoinbaseConnect(() => window.kokincrypto.connectCoinbaseFromJson(cbJson));
+  }
+
+  async function connectCbFromKeyFile() {
+    await runCoinbaseConnect(() => window.kokincrypto.connectCoinbaseFromKeyFile());
+  }
+
   async function syncCb() {
     setCbBusy(true);
     setCbMsg('Syncing…');
     try {
       const r = await window.kokincrypto.syncCoinbase();
+      setCbDiagnostics(r.diagnostics);
+      setCb(await window.kokincrypto.getCoinbaseStatus());
       setCbMsg(
         r.error
-          ? `Sync failed: ${r.error}. Confirm the key is Coinbase Advanced Trade, read-only, and pasted with its full private key.`
+          ? `Sync failed: ${r.error}. Reimport the downloaded Coinbase key JSON if the key needs attention.`
           : `Imported ${r.imported} holding${r.imported === 1 ? '' : 's'} from Coinbase — see the Portfolio tab.`,
       );
+      setCbDiscrepancies(await window.kokincrypto.getCoinbaseImportDiscrepancies());
     } catch (error) {
       setCbMsg(`Sync failed: ${errorMessage(error)}`);
     } finally {
       setCbBusy(false);
+    }
+  }
+
+  async function resolveCbImport(
+    jobId: string,
+    action: 'accept_adjustment' | 'cancel',
+  ) {
+    setCbBusy(true);
+    try {
+      const result = await window.kokincrypto.resolveCoinbaseImport({ jobId, action });
+      setCbMsg(
+        result.ok
+          ? action === 'accept_adjustment'
+            ? 'Staged Coinbase reconciliation accepted and portfolio updated.'
+            : 'Staged Coinbase import cancelled; existing portfolio was unchanged.'
+          : (result.error ?? 'Could not resolve the staged Coinbase import.'),
+      );
+      setCbDiscrepancies(await window.kokincrypto.getCoinbaseImportDiscrepancies());
+    } finally {
+      setCbBusy(false);
+    }
+  }
+
+  async function copyCoinbaseDiagnostics() {
+    if (!cbDiagnostics) return;
+    const text = JSON.stringify(cbDiagnostics, null, 2);
+    try {
+      await navigator.clipboard.writeText(text);
+      setCbMsg('Safe Coinbase diagnostics copied. Credentials and JWTs are not included.');
+    } catch {
+      setCbMsg(text);
     }
   }
 
@@ -470,6 +619,7 @@ export function SettingsPanel() {
     try {
       const r = await window.kokincrypto.disconnectCoinbase();
       setCb(r.status);
+      setCbDiscrepancies([]);
       setCbMsg('Disconnected — Coinbase-synced holdings removed (manual lots kept).');
     } catch (error) {
       setCbMsg(`Could not disconnect Coinbase: ${errorMessage(error)}`);
@@ -487,7 +637,12 @@ export function SettingsPanel() {
   return (
     <div style={{ maxWidth: 720, margin: '0 auto' }}>
       <h1
-        style={{ fontSize: '1.25rem', fontWeight: 700, color: 'var(--text)', margin: '0 0 0.25rem' }}
+        style={{
+          fontSize: '1.25rem',
+          fontWeight: 700,
+          color: 'var(--text)',
+          margin: '0 0 0.25rem',
+        }}
       >
         Settings
       </h1>
@@ -497,13 +652,30 @@ export function SettingsPanel() {
 
       {/* ── Release / support ── */}
       <h2 style={sectionTitle}>Release &amp; support</h2>
-      <div className="glass-card" style={{ padding: '1rem 1.1rem', display: 'grid', gap: '0.75rem' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', gap: '1rem', flexWrap: 'wrap' }}>
+      <div
+        className="glass-card"
+        style={{ padding: '1rem 1.1rem', display: 'grid', gap: '0.75rem' }}
+      >
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            gap: '1rem',
+            flexWrap: 'wrap',
+          }}
+        >
           <div>
             <div style={labelStyle}>kokincrypto {appInfo?.version ?? ''}</div>
             <div style={hintStyle}>
-              {appInfo ? `${appInfo.platform}/${appInfo.arch}${appInfo.packaged ? ' packaged' : ' dev'} / ${appInfo.buildChannel}` : 'Loading app facts...'}
+              {appInfo
+                ? `${appInfo.platform}/${appInfo.arch}${appInfo.packaged ? ' packaged' : ' dev'} / ${appInfo.buildChannel}`
+                : 'Loading app facts...'}
             </div>
+            {appInfo && (
+              <div style={hintStyle}>
+                Revision {appInfo.revision} · built {appInfo.builtAt}
+              </div>
+            )}
           </div>
           <span
             style={{
@@ -560,11 +732,23 @@ export function SettingsPanel() {
 
       {/* ── Family setup / safety / data ── */}
       <h2 style={sectionTitle}>Family setup</h2>
-      <div className="glass-card" style={{ padding: '1rem 1.1rem', display: 'grid', gap: '0.85rem' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', gap: '1rem', flexWrap: 'wrap' }}>
+      <div
+        className="glass-card"
+        style={{ padding: '1rem 1.1rem', display: 'grid', gap: '0.85rem' }}
+      >
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            gap: '1rem',
+            flexWrap: 'wrap',
+          }}
+        >
           <div>
             <div style={labelStyle}>kokincrypto {appInfo?.version ?? ''}</div>
-            <div style={hintStyle}>Local portfolio tracker and paper simulator. LIVE trading is disabled.</div>
+            <div style={hintStyle}>
+              Local portfolio tracker and paper simulator. LIVE trading is disabled.
+            </div>
           </div>
           <span
             style={{
@@ -585,7 +769,13 @@ export function SettingsPanel() {
           {SETUP_ITEMS.map((item) => (
             <label
               key={item.id}
-              style={{ display: 'flex', gap: '0.55rem', alignItems: 'flex-start', fontSize: '0.76rem', color: 'var(--text-muted)' }}
+              style={{
+                display: 'flex',
+                gap: '0.55rem',
+                alignItems: 'flex-start',
+                fontSize: '0.76rem',
+                color: 'var(--text-muted)',
+              }}
             >
               <input
                 type="checkbox"
@@ -598,18 +788,35 @@ export function SettingsPanel() {
           ))}
         </div>
 
-        <div style={{ display: 'grid', gap: '0.35rem', borderTop: '1px solid var(--border)', paddingTop: '0.75rem' }}>
+        <div
+          style={{
+            display: 'grid',
+            gap: '0.35rem',
+            borderTop: '1px solid var(--border)',
+            paddingTop: '0.75rem',
+          }}
+        >
           <div style={labelStyle}>Local data</div>
           <div style={{ ...hintStyle, wordBreak: 'break-all' }}>
             Database: {appInfo?.databasePath || 'Loading…'}
           </div>
           <div style={hintStyle}>
-            Backups include holdings, lots, disposals, alerts, settings, and paper activity. API keys stay in the macOS Keychain and are not backed up.
+            Backups include holdings, lots, disposals, alerts, settings, and paper activity. API
+            keys stay in the macOS Keychain and are not backed up.
           </div>
           {appInfo && (
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', flexWrap: 'wrap' }}>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '0.75rem',
+                flexWrap: 'wrap',
+              }}
+            >
               <div style={hintStyle}>
-                Notifications and paper monitoring run only while kokincrypto is open. Launch at login can keep it available after restart.
+                Notifications and paper monitoring run only while kokincrypto is open. Launch at
+                login can keep it available after restart.
               </div>
               <Toggle on={appInfo.launchAtLogin} onClick={toggleLaunchAtLogin} />
             </div>
@@ -647,7 +854,11 @@ export function SettingsPanel() {
               Tax packet
             </button>
           </div>
-          {dataMsg && <div style={{ ...hintStyle, color: 'var(--accent)', wordBreak: 'break-word' }}>{dataMsg}</div>}
+          {dataMsg && (
+            <div style={{ ...hintStyle, color: 'var(--accent)', wordBreak: 'break-word' }}>
+              {dataMsg}
+            </div>
+          )}
         </div>
       </div>
 
@@ -658,7 +869,11 @@ export function SettingsPanel() {
           <div style={labelStyle}>Base currency</div>
           <div style={hintStyle}>The currency everything is valued in. USD in v1.</div>
         </div>
-        <select value={settings?.baseCurrency ?? 'USD'} disabled style={{ ...controlStyle, opacity: 0.7 }}>
+        <select
+          value={settings?.baseCurrency ?? 'USD'}
+          disabled
+          style={{ ...controlStyle, opacity: 0.7 }}
+        >
           <option value="USD">USD</option>
         </select>
       </Row>
@@ -668,7 +883,9 @@ export function SettingsPanel() {
             Cost-basis method
             <InfoHint id="costBasisMethod" />
           </div>
-          <div style={hintStyle}>How sales are matched against lots for realized P&amp;L and tax.</div>
+          <div style={hintStyle}>
+            How sales are matched against lots for realized P&amp;L and tax.
+          </div>
         </div>
         <select
           value={settings?.costBasisMethod ?? 'fifo'}
@@ -691,7 +908,9 @@ export function SettingsPanel() {
             Rebalance band
             <InfoHint id="rebalanceBand" />
           </div>
-          <div style={hintStyle}>Drift (in percentage points) that flags a holding to rebalance.</div>
+          <div style={hintStyle}>
+            Drift (in percentage points) that flags a holding to rebalance.
+          </div>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
           <input
@@ -716,7 +935,8 @@ export function SettingsPanel() {
             <InfoHint id="cashYield" />
           </div>
           <div style={hintStyle}>
-            APR the backtests credit to defensive cash — e.g. ~4 if you’d park raised cash in USDC rewards. 0 = cash earns nothing.
+            APR the backtests credit to defensive cash — e.g. ~4 if you’d park raised cash in USDC
+            rewards. 0 = cash earns nothing.
           </div>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
@@ -743,7 +963,8 @@ export function SettingsPanel() {
             <InfoHint id="taxRates" />
           </div>
           <div style={hintStyle}>
-            Marginal rates the sale tax preview uses — short-term (held under a year) and long-term. Estimates only, not tax advice.
+            Marginal rates the sale tax preview uses — short-term (held under a year) and long-term.
+            Estimates only, not tax advice.
           </div>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
@@ -782,12 +1003,16 @@ export function SettingsPanel() {
       <Row>
         <div>
           <div style={labelStyle}>Fee tier preset</div>
-          <div style={hintStyle}>Conservative uses a taker-first Coinbase Advanced-style model for paper readiness.</div>
+          <div style={hintStyle}>
+            Conservative uses a taker-first Coinbase Advanced-style model for paper readiness.
+          </div>
         </div>
         <select
           value={settings?.venueCostProfile.preset ?? 'conservative'}
           disabled={!settings}
-          onChange={(e) => updateCostProfile({ preset: e.target.value === 'custom' ? 'custom' : 'conservative' })}
+          onChange={(e) =>
+            updateCostProfile({ preset: e.target.value === 'custom' ? 'custom' : 'conservative' })
+          }
           style={{ ...controlStyle, maxWidth: 220 }}
         >
           <option value="conservative">Conservative</option>
@@ -797,9 +1022,19 @@ export function SettingsPanel() {
       <Row>
         <div>
           <div style={labelStyle}>Maker / taker fees</div>
-          <div style={hintStyle}>Basis points charged per trade; taker is the safer fallback for uncertain fills.</div>
+          <div style={hintStyle}>
+            Basis points charged per trade; taker is the safer fallback for uncertain fills.
+          </div>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.4rem',
+            flexWrap: 'wrap',
+            justifyContent: 'flex-end',
+          }}
+        >
           <input
             type="number"
             min={0}
@@ -827,9 +1062,19 @@ export function SettingsPanel() {
       <Row>
         <div>
           <div style={labelStyle}>Spread / slippage buffer</div>
-          <div style={hintStyle}>Extra friction charged to every paper rebalance before readiness can improve.</div>
+          <div style={hintStyle}>
+            Extra friction charged to every paper rebalance before readiness can improve.
+          </div>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.4rem',
+            flexWrap: 'wrap',
+            justifyContent: 'flex-end',
+          }}
+        >
           <input
             type="number"
             min={0}
@@ -857,9 +1102,19 @@ export function SettingsPanel() {
       <Row>
         <div>
           <div style={labelStyle}>Trade floor / profit buffer</div>
-          <div style={hintStyle}>Trades must clear the modeled cost and tax drag by this multiple before paper execution.</div>
+          <div style={hintStyle}>
+            Trades must clear the modeled cost and tax drag by this multiple before paper execution.
+          </div>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.4rem',
+            flexWrap: 'wrap',
+            justifyContent: 'flex-end',
+          }}
+        >
           <input
             type="number"
             min={1}
@@ -886,12 +1141,18 @@ export function SettingsPanel() {
       <Row>
         <div>
           <div style={labelStyle}>Fill assumption</div>
-          <div style={hintStyle}>Maker assumes resting orders; taker assumes immediate execution.</div>
+          <div style={hintStyle}>
+            Maker assumes resting orders; taker assumes immediate execution.
+          </div>
         </div>
         <select
           value={settings?.venueCostProfile.preferredLiquidity ?? 'taker'}
           disabled={!settings || settings.venueCostProfile.preset !== 'custom'}
-          onChange={(e) => updateCostProfile({ preferredLiquidity: e.target.value === 'maker' ? 'maker' : 'taker' })}
+          onChange={(e) =>
+            updateCostProfile({
+              preferredLiquidity: e.target.value === 'maker' ? 'maker' : 'taker',
+            })
+          }
           style={{ ...controlStyle, maxWidth: 220 }}
         >
           <option value="taker">Taker first</option>
@@ -904,14 +1165,62 @@ export function SettingsPanel() {
         Connect Coinbase
         <InfoHint id="coinbaseKey" />
       </h2>
-      {cb?.connected ? (
+      {activeWallet && (
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '0.45rem',
+            padding: '0.75rem 0',
+            borderBottom: '1px solid var(--border)',
+          }}
+        >
+          <div style={labelStyle}>Wallet nickname</div>
+          <div style={hintStyle}>
+            This is the local name shown in Kokin&apos;s wallet switcher. It is never sent to
+            Coinbase and does not affect authentication.
+          </div>
+          <div style={{ display: 'flex', gap: '0.5rem' }}>
+            <input
+              type="text"
+              value={walletName}
+              maxLength={80}
+              onChange={(event) => {
+                setWalletName(event.target.value);
+                setWalletNameMsg(null);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') void saveWalletNickname();
+              }}
+              style={{ ...controlStyle, flex: 1 }}
+            />
+            <button
+              type="button"
+              disabled={
+                walletNameBusy || !walletName.trim() || walletName.trim() === activeWallet.name
+              }
+              onClick={() => void saveWalletNickname()}
+              style={{ ...controlStyle, cursor: 'pointer' }}
+            >
+              {walletNameBusy ? 'Saving…' : 'Save nickname'}
+            </button>
+          </div>
+          {walletNameMsg && (
+            <div style={{ ...hintStyle, color: 'var(--accent)' }}>{walletNameMsg}</div>
+          )}
+        </div>
+      )}
+      {cb?.state === 'verified' ? (
         <Row>
           <div>
             <div style={labelStyle}>
-              Coinbase <span style={{ color: 'var(--tier-low)' }}>● Connected</span>
+              Coinbase <span style={{ color: 'var(--tier-low)' }}>● Verified</span>
             </div>
             <div style={hintStyle}>
               Read-only key in your macOS keychain. Sync imports your balances as holdings.
+              {cb.verifiedAt
+                ? ` Last verified ${new Date(cb.verifiedAt).toLocaleString()}.`
+                : ' Verification time unknown (v0.2 marker).'}
             </div>
           </div>
           <div style={{ display: 'flex', gap: '0.5rem' }}>
@@ -938,40 +1247,259 @@ export function SettingsPanel() {
           }}
         >
           <div style={hintStyle}>
-            Paste a <strong>read-only</strong> Coinbase Advanced Trade API key to auto-import your
-            holdings. Enable view/balances only; do not enable trade, send, transfer, or withdraw.
-            Stored encrypted in your macOS keychain — it never leaves this machine. Manual entry still
-            works alongside it.
+            {cb?.state === 'attention' && (
+              <span
+                style={{ display: 'block', color: 'var(--tier-high)', marginBottom: '0.45rem' }}
+              >
+                ● Needs attention — Coinbase rejected the stored key. Reconnect with a matching
+                active pair below.
+              </span>
+            )}
+            Create a Coinbase API key for this wallet&apos;s portfolio with{' '}
+            <strong>View only</strong>, choose Ed25519 or ECDSA, and click{' '}
+            <strong>Create &amp; download</strong>. Import that JSON file here. Do not enable Trade,
+            Transfer, or Receive.
           </div>
-          <input
-            type="text"
-            placeholder="API key name"
-            value={cbKey}
-            onChange={(e) => {
-              setCbKey(e.target.value);
-            }}
-            style={controlStyle}
-          />
-          <textarea
-            placeholder="API private key (PEM or base64)"
-            value={cbSecret}
-            onChange={(e) => {
-              setCbSecret(e.target.value);
-            }}
-            style={{ ...controlStyle, minHeight: 64, fontFamily: 'monospace', resize: 'vertical' }}
-          />
           <button
             className="btn-primary"
-            disabled={cbBusy || !cbKey.trim() || !cbSecret.trim()}
-            onClick={() => void connectCb()}
+            disabled={cbBusy}
+            onClick={() => void connectCbFromKeyFile()}
             style={{ alignSelf: 'flex-start' }}
           >
-            {cbBusy ? 'Connecting and syncing…' : 'Connect & sync'}
+            {cbBusy ? 'Connecting and syncing…' : 'Choose downloaded key JSON'}
           </button>
+          <div style={hintStyle}>
+            The downloaded file contains the authentication <code>name</code> and private{' '}
+            <code>privateKey</code>. The API-key nickname and Key ID shown on Coinbase&apos;s
+            management table are not the private key. If the download was not saved, create a
+            replacement View-only key; Coinbase cannot show that secret again.
+          </div>
+
+          <details>
+            <summary style={{ ...hintStyle, cursor: 'pointer', color: 'var(--accent)' }}>
+              Paste key JSON instead
+            </summary>
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '0.5rem',
+                marginTop: '0.5rem',
+              }}
+            >
+              <textarea
+                aria-label="Coinbase key JSON"
+                placeholder={'{"name":"organizations/…/apiKeys/…","privateKey":"…"}'}
+                value={cbJson}
+                onChange={(event) => setCbJson(event.target.value)}
+                style={{
+                  ...controlStyle,
+                  minHeight: 92,
+                  fontFamily: 'monospace',
+                  resize: 'vertical',
+                }}
+              />
+              <button
+                className="btn-primary"
+                disabled={cbBusy || !cbJson.trim()}
+                onClick={() => void connectCbFromJson()}
+                style={{ alignSelf: 'flex-start' }}
+              >
+                Connect from pasted JSON
+              </button>
+            </div>
+          </details>
+
+          <details>
+            <summary style={{ ...hintStyle, cursor: 'pointer', color: 'var(--accent)' }}>
+              Advanced: enter downloaded values manually
+            </summary>
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '0.5rem',
+                marginTop: '0.5rem',
+              }}
+            >
+              <input
+                type="text"
+                aria-label="Coinbase authentication name"
+                placeholder="Authentication name from JSON (organizations/…/apiKeys/…)"
+                value={cbKey}
+                onChange={(event) => setCbKey(event.target.value)}
+                style={controlStyle}
+              />
+              <textarea
+                aria-label="Coinbase private key"
+                placeholder="privateKey from JSON (Ed25519 base64 or ECDSA PEM)"
+                value={cbSecret}
+                onChange={(event) => setCbSecret(event.target.value)}
+                style={{
+                  ...controlStyle,
+                  minHeight: 64,
+                  fontFamily: 'monospace',
+                  resize: 'vertical',
+                }}
+              />
+              <button
+                className="btn-primary"
+                disabled={cbBusy || !cbKey.trim() || !cbSecret.trim()}
+                onClick={() => void connectCb()}
+                style={{ alignSelf: 'flex-start' }}
+              >
+                Connect from manual values
+              </button>
+            </div>
+          </details>
+          {cb?.state === 'attention' && (
+            <button
+              disabled={cbBusy}
+              onClick={() => void disconnectCb()}
+              style={{
+                ...controlStyle,
+                alignSelf: 'flex-start',
+                cursor: 'pointer',
+                color: 'var(--tier-high)',
+              }}
+            >
+              Disconnect stored key
+            </button>
+          )}
         </div>
       )}
       {cbMsg && (
-        <div style={{ ...hintStyle, color: 'var(--accent)', marginTop: '0.5rem' }}>{cbMsg}</div>
+        <div style={{ ...hintStyle, color: 'var(--accent)', marginTop: '0.5rem' }}>
+          {cbMsg}
+          {cbDiagnostics && (
+            <button
+              type="button"
+              onClick={() => void copyCoinbaseDiagnostics()}
+              style={{ ...controlStyle, display: 'block', marginTop: '0.4rem', cursor: 'pointer' }}
+            >
+              Copy safe diagnostics
+            </button>
+          )}
+        </div>
+      )}
+      {cbDiscrepancies.length > 0 && (
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '0.45rem',
+            padding: '0.75rem',
+            marginTop: '0.6rem',
+            border: '1px solid var(--tier-high)',
+            borderRadius: 10,
+          }}
+        >
+          <div style={labelStyle}>Coinbase import needs review</div>
+          <div style={hintStyle}>
+            Coinbase balances do not fully match the available fill history. Kokin staged the
+            import and left your existing portfolio unchanged.
+          </div>
+          {cbDiscrepancies.map((item) => (
+            <div key={item.id} style={hintStyle}>
+              {item.currency}: {item.quantity} —{' '}
+              {item.kind === 'unexplained_balance'
+                ? 'balance without a matching acquisition fill'
+                : 'outflow missing from the fill history'}
+            </div>
+          ))}
+          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+            <button
+              className="btn-primary"
+              disabled={cbBusy}
+              onClick={() =>
+                void resolveCbImport(cbDiscrepancies[0]!.jobId, 'accept_adjustment')
+              }
+            >
+              Accept staged adjustments
+            </button>
+            <button
+              disabled={cbBusy}
+              onClick={() => void resolveCbImport(cbDiscrepancies[0]!.jobId, 'cancel')}
+              style={{ ...controlStyle, cursor: 'pointer' }}
+            >
+              Cancel import
+            </button>
+          </div>
+          <div style={hintStyle}>
+            Accepting may create zero-basis lots for unexplained deposits or proportionally reduce
+            lots for missing outflows. Review tax records separately.
+          </div>
+        </div>
+      )}
+      {activeWallet && (
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '0.5rem',
+            padding: '0.8rem 0',
+            borderBottom: '1px solid var(--border)',
+          }}
+        >
+          <div style={labelStyle}>Manage another Coinbase wallet</div>
+          <div style={hintStyle}>
+            Add a separate wallet for another person or Coinbase portfolio. It gets its own
+            holdings, API key, history, settings, and paper-bot state. Kokin blocks the same API key
+            or Coinbase portfolio from being connected twice. Automation currently runs only for the
+            active wallet. If this wallet is connected, Kokin verifies it before adding the next one
+            so older connections are included in the duplicate check.
+          </div>
+          {addingCoinbaseWallet ? (
+            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+              <input
+                autoFocus
+                type="text"
+                maxLength={40}
+                placeholder="e.g. Grandfather's Wallet"
+                value={newCoinbaseWalletName}
+                onChange={(event) => {
+                  setNewCoinbaseWalletName(event.target.value);
+                  setNewCoinbaseWalletError(null);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') void createAnotherCoinbaseWallet();
+                  if (event.key === 'Escape') setAddingCoinbaseWallet(false);
+                }}
+                style={{ ...controlStyle, flex: '1 1 240px' }}
+              />
+              <button
+                className="btn-primary"
+                disabled={newCoinbaseWalletBusy || !newCoinbaseWalletName.trim()}
+                onClick={() => void createAnotherCoinbaseWallet()}
+              >
+                {newCoinbaseWalletBusy ? 'Adding…' : 'Add and switch'}
+              </button>
+              <button
+                type="button"
+                disabled={newCoinbaseWalletBusy}
+                onClick={() => {
+                  setAddingCoinbaseWallet(false);
+                  setNewCoinbaseWalletName('');
+                  setNewCoinbaseWalletError(null);
+                }}
+                style={{ ...controlStyle, cursor: 'pointer' }}
+              >
+                Cancel
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setAddingCoinbaseWallet(true)}
+              style={{ ...controlStyle, alignSelf: 'flex-start', cursor: 'pointer' }}
+            >
+              Add another Coinbase wallet
+            </button>
+          )}
+          {newCoinbaseWalletError && (
+            <div style={{ ...hintStyle, color: 'var(--tier-high)' }}>{newCoinbaseWalletError}</div>
+          )}
+        </div>
       )}
 
       {/* ── On-chain wallets ── */}
@@ -989,8 +1517,9 @@ export function SettingsPanel() {
         }}
       >
         <div style={hintStyle}>
-          Paste a <strong>public</strong> address to import its native balance (BTC / ETH / SOL) as a
-          holding. Read-only — no keys, nothing to sign. No cost basis on-chain (imported at $0 cost).
+          Paste a <strong>public</strong> address to import its native balance (BTC / ETH / SOL) as
+          a holding. Read-only — no keys, nothing to sign. No cost basis on-chain (imported at $0
+          cost).
         </div>
         <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
           <select
@@ -1015,7 +1544,11 @@ export function SettingsPanel() {
             }}
             style={{ ...controlStyle, flex: 1, minWidth: 220 }}
           />
-          <button className="btn-primary" disabled={wBusy || !wAddr.trim()} onClick={() => void addWallet()}>
+          <button
+            className="btn-primary"
+            disabled={wBusy || !wAddr.trim()}
+            onClick={() => void addWallet()}
+          >
             Add
           </button>
         </div>
@@ -1034,7 +1567,9 @@ export function SettingsPanel() {
               >
                 <span style={{ textTransform: 'capitalize', width: 64 }}>{w.chain}</span>
                 <span style={{ flex: 1, fontFamily: 'monospace', color: 'var(--text-dim)' }}>
-                  {w.address.length > 18 ? `${w.address.slice(0, 8)}…${w.address.slice(-6)}` : w.address}
+                  {w.address.length > 18
+                    ? `${w.address.slice(0, 8)}…${w.address.slice(-6)}`
+                    : w.address}
                 </span>
                 <button
                   aria-label="Remove wallet"
@@ -1106,9 +1641,9 @@ export function SettingsPanel() {
           }}
         >
           <div style={hintStyle}>
-            The advisor works offline with scripted help. Paste a <strong>free</strong> Google Gemini
-            key for free-form AI answers (get one at aistudio.google.com/apikey). When AI is on your
-            questions go to Google; your portfolio data is never sent.
+            The advisor works offline with scripted help. Paste a <strong>free</strong> Google
+            Gemini key for free-form AI answers (get one at aistudio.google.com/apikey). When AI is
+            on your questions go to Google; your portfolio data is never sent.
           </div>
           <div style={{ display: 'flex', gap: '0.5rem' }}>
             <input
@@ -1120,7 +1655,11 @@ export function SettingsPanel() {
               }}
               style={{ ...controlStyle, flex: 1 }}
             />
-            <button className="btn-primary" disabled={advBusy || !advKey.trim()} onClick={() => void connectAdvisor()}>
+            <button
+              className="btn-primary"
+              disabled={advBusy || !advKey.trim()}
+              onClick={() => void connectAdvisor()}
+            >
               Connect
             </button>
           </div>
@@ -1137,7 +1676,9 @@ export function SettingsPanel() {
         <div>
           <div style={labelStyle}>
             Gemini qualitative read{' '}
-            <span style={{ color: social?.geminiConnected ? 'var(--tier-low)' : 'var(--text-dim)' }}>
+            <span
+              style={{ color: social?.geminiConnected ? 'var(--tier-low)' : 'var(--text-dim)' }}
+            >
               {social?.geminiConnected ? '● Connected' : '○ Off'}
             </span>
           </div>
@@ -1160,16 +1701,21 @@ export function SettingsPanel() {
         <div>
           <div style={labelStyle}>
             CoinGecko social read{' '}
-            <span style={{ color: social?.primaryConnected ? 'var(--tier-low)' : 'var(--text-dim)' }}>
+            <span
+              style={{ color: social?.primaryConnected ? 'var(--tier-low)' : 'var(--text-dim)' }}
+            >
               {social?.primaryConnected ? '● Free · keyless' : '○ Off'}
             </span>
           </div>
           <div style={hintStyle}>
-            The primary social signal — crowd sentiment votes, watchlist attention, and trending rank.
-            Free, keyless, and on by default; used only on the Social tab, on demand.
+            The primary social signal — crowd sentiment votes, watchlist attention, and trending
+            rank. Free, keyless, and on by default; used only on the Social tab, on demand.
           </div>
         </div>
-        <span style={{ ...controlStyle, cursor: 'default', opacity: 0.55 }} title="No key required.">
+        <span
+          style={{ ...controlStyle, cursor: 'default', opacity: 0.55 }}
+          title="No key required."
+        >
           No key needed
         </span>
       </Row>
@@ -1178,7 +1724,8 @@ export function SettingsPanel() {
         <div>
           <div style={labelStyle}>Let Iznob mirror profanity</div>
           <div style={hintStyle}>
-            Iznob stays professional by default. When this is on, he can lightly match your tone if you swear first.
+            Iznob stays professional by default. When this is on, he can lightly match your tone if
+            you swear first.
           </div>
         </div>
         <Toggle
@@ -1250,11 +1797,25 @@ export function SettingsPanel() {
           </Row>
           <Row>
             <div style={labelStyle}>Speed</div>
-            <input type="range" min={0.6} max={1.5} step={0.05} value={vPrefs.rate} onChange={(e) => updVoice({ rate: Number(e.target.value) })} />
+            <input
+              type="range"
+              min={0.6}
+              max={1.5}
+              step={0.05}
+              value={vPrefs.rate}
+              onChange={(e) => updVoice({ rate: Number(e.target.value) })}
+            />
           </Row>
           <Row>
             <div style={labelStyle}>Pitch</div>
-            <input type="range" min={0} max={2} step={0.1} value={vPrefs.pitch} onChange={(e) => updVoice({ pitch: Number(e.target.value) })} />
+            <input
+              type="range"
+              min={0}
+              max={2}
+              step={0.1}
+              value={vPrefs.pitch}
+              onChange={(e) => updVoice({ pitch: Number(e.target.value) })}
+            />
           </Row>
         </>
       )}
@@ -1262,7 +1823,11 @@ export function SettingsPanel() {
         <div style={labelStyle}>Test voice</div>
         <button
           onClick={() => {
-            window.dispatchEvent(new CustomEvent('iznob:say', { detail: "Hi! I'm Iznob Buddy — here to help you get around." }));
+            window.dispatchEvent(
+              new CustomEvent('iznob:say', {
+                detail: "Hi! I'm Iznob Buddy — here to help you get around.",
+              }),
+            );
           }}
           style={{ ...controlStyle, cursor: 'pointer' }}
         >
@@ -1272,7 +1837,9 @@ export function SettingsPanel() {
       <Row>
         <div>
           <div style={labelStyle}>Your name</div>
-          <div style={hintStyle}>Iznob greets you by it and personalizes AI answers (optional).</div>
+          <div style={hintStyle}>
+            Iznob greets you by it and personalizes AI answers (optional).
+          </div>
         </div>
         <input
           value={iznobName}
@@ -1302,7 +1869,9 @@ export function SettingsPanel() {
       <Row>
         <div>
           <div style={labelStyle}>Iznob style</div>
-          <div style={hintStyle}>Buddy = pop-out character with voice; Chat = compact text bubble.</div>
+          <div style={hintStyle}>
+            Buddy = pop-out character with voice; Chat = compact text bubble.
+          </div>
         </div>
         <select
           value={iznobMode}
@@ -1318,7 +1887,9 @@ export function SettingsPanel() {
       <Row>
         <div>
           <div style={labelStyle}>How Iznob guides</div>
-          <div style={hintStyle}>Walk = he roams the app and points things out; Bubble = a tidy pop-out card.</div>
+          <div style={hintStyle}>
+            Walk = he roams the app and points things out; Bubble = a tidy pop-out card.
+          </div>
         </div>
         <select
           value={guideStyle}
@@ -1366,7 +1937,9 @@ export function SettingsPanel() {
       <Row>
         <div>
           <div style={labelStyle}>CoinGecko fallback</div>
-          <div style={hintStyle}>Fill gaps from CoinGecko&apos;s free tier when Coinbase has no data.</div>
+          <div style={hintStyle}>
+            Fill gaps from CoinGecko&apos;s free tier when Coinbase has no data.
+          </div>
         </div>
         <Toggle
           on={settings?.coinGeckoFallback ?? true}
@@ -1384,12 +1957,22 @@ export function SettingsPanel() {
       {strat && (
         <>
           <div style={{ ...hintStyle, marginBottom: '0.5rem' }}>
-            Shapes the <strong>Signal</strong> paper strategy (the one on the dashboard + Performance backtest).
-            Pick a preset or fine-tune. Defaults are built to be effective; still SIMULATED — no real trades.
+            Shapes the <strong>Signal</strong> paper strategy (the one on the dashboard +
+            Performance backtest). Pick a preset or fine-tune. Defaults are built to be effective;
+            still SIMULATED — no real trades.
           </div>
           <Row>
             <div style={labelStyle}>Preset</div>
-            <div style={{ display: 'flex', gap: 4, padding: 3, borderRadius: '0.55rem', background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+            <div
+              style={{
+                display: 'flex',
+                gap: 4,
+                padding: 3,
+                borderRadius: '0.55rem',
+                background: 'var(--surface-2)',
+                border: '1px solid var(--border)',
+              }}
+            >
               {(['cautious', 'balanced', 'bold'] as TiltPreset[]).map((p) => (
                 <button
                   key={p}
@@ -1429,7 +2012,9 @@ export function SettingsPanel() {
                 value={strat.maxTilt}
                 onChange={(e) => updateStrategy({ maxTilt: Number(e.target.value) })}
               />
-              <span style={{ ...hintStyle, minWidth: 38, textAlign: 'right' }}>{Math.round(strat.maxTilt * 100)}%</span>
+              <span style={{ ...hintStyle, minWidth: 38, textAlign: 'right' }}>
+                {Math.round(strat.maxTilt * 100)}%
+              </span>
             </div>
           </Row>
           <Row>
@@ -1449,7 +2034,9 @@ export function SettingsPanel() {
                 value={strat.volatileDampen}
                 onChange={(e) => updateStrategy({ volatileDampen: Number(e.target.value) })}
               />
-              <span style={{ ...hintStyle, minWidth: 38, textAlign: 'right' }}>{Math.round(strat.volatileDampen * 100)}%</span>
+              <span style={{ ...hintStyle, minWidth: 38, textAlign: 'right' }}>
+                {Math.round(strat.volatileDampen * 100)}%
+              </span>
             </div>
           </Row>
           <Row>
@@ -1458,7 +2045,9 @@ export function SettingsPanel() {
                 Let winners run
                 <InfoHint id="calmTrimRelief" />
               </div>
-              <div style={hintStyle}>In a calm uptrend, trim gently (higher) or lock gains sooner (lower).</div>
+              <div style={hintStyle}>
+                In a calm uptrend, trim gently (higher) or lock gains sooner (lower).
+              </div>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
               <input
@@ -1469,7 +2058,9 @@ export function SettingsPanel() {
                 value={strat.calmTrimRelief}
                 onChange={(e) => updateStrategy({ calmTrimRelief: Number(e.target.value) })}
               />
-              <span style={{ ...hintStyle, minWidth: 38, textAlign: 'right' }}>{Math.round(strat.calmTrimRelief * 100)}%</span>
+              <span style={{ ...hintStyle, minWidth: 38, textAlign: 'right' }}>
+                {Math.round(strat.calmTrimRelief * 100)}%
+              </span>
             </div>
           </Row>
         </>

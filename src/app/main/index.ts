@@ -3,7 +3,7 @@ import {
   app,
   BrowserWindow,
   dialog,
-  ipcMain,
+  ipcMain as electronIpcMain,
   Notification,
   powerSaveBlocker,
   shell,
@@ -11,16 +11,30 @@ import {
   type SaveDialogOptions,
 } from 'electron';
 import { dirname, join } from 'path';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { randomUUID } from 'node:crypto';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { availableParallelism } from 'node:os';
+import { Worker } from 'node:worker_threads';
+import Decimal from 'decimal.js';
 import { loadConfigAsync, defaultConfig, type Config } from '../../core/config';
 import {
   buildDefaultManifest,
   createWalletRecord,
+  findWalletWithCoinbaseIdentity,
   markWalletOpened,
   reorderManifest,
   removeWalletRecord,
+  setWalletCoinbaseIdentity,
   updateWalletRecord,
+  type WalletCoinbaseIdentity,
   type WalletManifest,
   type WalletProfileRecord,
 } from '../../core/wallets';
@@ -45,8 +59,58 @@ import {
   upsertDailyCloses,
   listDailyCloses,
   latestDailyCloseTime,
+  upsertMarketBarsV2,
+  listMarketBarsV2,
+  upsertCanonicalAssetMapping,
+  stageCoinbaseImport,
+  finalizeCoinbaseImportJob,
+  listCoinbaseImportDiscrepancies,
+  loadStagedCoinbaseImport,
+  resolveCoinbaseImportDiscrepancies,
   upsertEvidenceSnapshot,
   listEvidenceSnapshots,
+  upsertMarketHistory,
+  listMarketHistory,
+  latestMarketHistoryDay,
+  upsertGlobalMarketHistory,
+  listGlobalMarketHistory,
+  saveCoinGeckoConnection,
+  getCoinGeckoConnection,
+  clearCoinGeckoConnection,
+  saveResearchRun,
+  listResearchRuns,
+  finalizeInterruptedResearchRuns,
+  saveResearchJob,
+  getResearchJob as getStoredResearchJob,
+  listResearchJobs as listStoredResearchJobs,
+  appendResearchJobEvent,
+  recoverInterruptedResearchJobs,
+  ensureWalletSchedule,
+  acquireWalletScheduleLease,
+  releaseWalletScheduleLease,
+  saveWalletRiskState,
+  getWalletRiskState,
+  getWalletSafetyStop,
+  activateWalletSafetyStop,
+  acknowledgeWalletSafetyStop,
+  appendRuntimeIncident,
+  listRuntimeIncidents,
+  saveWalletRiskProfile,
+  getWalletRiskProfile,
+  saveWalletDecisionRun,
+  appendWalletRunAudit,
+  listWalletRunAudits,
+  listPaperBalances,
+  paperEvidenceCountsV3,
+  countCompletedDecisionRuns,
+  saveProductRuleSnapshotV3,
+  savePaperOrderV3,
+  appendPaperOrderEventV3,
+  commitPaperFillV3,
+  bootstrapPaperBalancesV3,
+  listPaperBalancesV3,
+  recoverInterruptedPaperOrdersV3,
+  type StoredResearchJob,
   type Db,
 } from '../../core/storage';
 import {
@@ -59,16 +123,37 @@ import {
   type SecretStore,
 } from '../../core/secrets';
 import { connectAndSyncCoinbase } from './coinbase-connect';
-import { askGemini, synthesizeSpeech, DEFAULT_AI_VOICE, DEFAULT_GEMINI_MODEL, type AdvisorTurn } from '../../core/advisor';
+import { authenticateCoinbase } from './coinbase-probe';
+import {
+  parseResearchWorkerEnvelope,
+  type ResearchWorkerResult,
+} from './research-worker-contract';
+import { getIpcContract } from './ipc-contracts';
+import {
+  attentionStatusAfterFailure,
+  coinbaseStatusFromMarkers,
+  type PersistedCoinbaseStatus,
+} from './coinbase-status';
+import {
+  askGemini,
+  synthesizeSpeech,
+  DEFAULT_AI_VOICE,
+  DEFAULT_GEMINI_MODEL,
+  type AdvisorTurn,
+} from '../../core/advisor';
 import { combineSocialConsensus, type SocialSignal, type SocialJudgment } from '../../core/social';
 import { askGeminiSocialJudge } from '../../core/social/judge';
 import {
   canExecute,
+  liveTradingUnlocked,
   planAutoRebalance,
   applyAutoTradeGuardrails,
   DEFAULT_AUTO_TRADE_GUARDRAILS,
   realityCheckNotices,
   simulateRebalance,
+  normalizePaperOrderDecimal,
+  paperExecutionPrice,
+  paperFillLedgerEntriesV3,
   tiltTargets,
   momentumTargets,
   DEFAULT_MOMENTUM_CONFIG,
@@ -83,7 +168,9 @@ import {
   resolvePortfolioSizingPolicy,
   resolveTiltConfig,
   TILT_PRESETS,
-  backtestStrategies,
+  backtestDecisionDataset,
+  buildDecisionMarketDataset,
+  dailyCloseRowsToMarketBars,
   pickAutoStrategy,
   estimateTurnoverCostUsd,
   evidenceFromBacktest,
@@ -98,6 +185,7 @@ import {
   applyProfitabilityGate,
   marketQualityFromCosts,
   resolveRiskControlState,
+  resolveRiskControlProfile,
   runSimulationLab,
   DEFAULT_LEARNING_STATE,
   DEFAULT_WORKER_STATE,
@@ -136,6 +224,7 @@ import {
   type ConcreteAutoStrategy,
   type NetProfitabilityReport,
   type RiskControlState,
+  type RiskControlProfile,
   type MarketQualitySnapshot,
   type BuildChannel,
   type LearningOutcome,
@@ -143,6 +232,14 @@ import {
   type KokibotWorkerState,
   type KokibotWorkerTelemetry,
   type ResearchInboxState,
+  type ResearchMatrixConfig,
+  type ResearchMatrixResult,
+  type ResearchDatasetManifest,
+  type AlignmentReport,
+  type DecisionMarketDataset,
+  type MarketBar,
+  type ProductRuleSnapshot,
+  type PaperOrderStateV3,
 } from '../../core/execution';
 import {
   holdingsFromLots,
@@ -195,13 +292,21 @@ import {
   createCoinbasePriceSource,
   createCoinGeckoPriceSource,
   createCoinbaseSignedFetch,
+  fetchCoinbaseClockOffset,
+  parseCoinbaseKeyFileJson,
+  validateCoinbaseCredentials,
+  MAX_COINBASE_KEY_FILE_BYTES,
   fetchCoinGeckoSocialSignal,
+  fetchCoinGeckoUsage,
+  fetchCoinGeckoMarketHistory,
+  fetchCoinGeckoGlobalHistory,
   importCoinbaseLedger,
   COINBASE_API_HOST,
   fetchWalletBalance,
   walletLot,
   SEED_WATCHLIST,
   sanitizeWatchEntry,
+  CoinbasePublicMarketQualityService,
   type WatchEntry,
   withFallback,
   fetchUnlock,
@@ -250,10 +355,18 @@ import {
   type HarvestView,
   type ExportResult,
   type CoinbaseStatus,
+  type CoinbaseAuthDiagnostics,
+  type CoinbaseKeyAlgorithm,
+  type CoinbaseKeyFormat,
   type CoinbaseConnectInput,
   type CoinbaseConnectResult,
   type CoinbaseSyncResult,
   type CoinbaseDisconnectResult,
+  type CoinbaseImportDiscrepancyView,
+  type CoinbaseImportResolutionInput,
+  type CoinbaseImportResolutionResult,
+  type WalletOperationContext,
+  type SafetyStopAcknowledgementInput,
   type AutoTradeState,
   type AutoStrategy,
   type ResolvedAutoStrategy,
@@ -261,6 +374,10 @@ import {
   type StrategyConfigPatch,
   type StrategyBacktestView,
   type SimulationLabView,
+  type CoinGeckoConnectionStatus,
+  type CoinGeckoConnectResult,
+  type CoinGeckoResearchSyncResult,
+  type ResearchRunView,
   type MetaLabelStudyView,
   type RealityCheckView,
   type SignificanceVerdict,
@@ -314,6 +431,17 @@ import {
   type WalletProfileDuplicateInput,
   type WalletProfileDeletePreview,
   type WalletCompareSummary,
+  type MultiWalletDashboardView,
+  type WalletDashboardSummary,
+  type WalletRefreshResult,
+  type MultiWalletRefreshResult,
+  type ResearchJobRequest,
+  type ResearchJobView,
+  type ResearchJobProgress,
+  type ResearchStressConfig,
+  type WalletRuntimeContext,
+  type WalletAutomationStatus,
+  type WalletRunAudit,
 } from '../ipc-types';
 import { createFullHttpClient, createRateLimiterRegistry } from '../../core/http';
 import type { HttpClient, RateLimiterRegistry } from '../../core/http';
@@ -340,12 +468,59 @@ interface PaperAutoTradeRun {
 // ---------------------------------------------------------------------------
 
 let mainWindow: BrowserWindow | null = null;
+const IPC_MAX_PAYLOAD_BYTES = 1_000_000;
+
+type IpcHandler = Parameters<typeof electronIpcMain.handle>[1];
+
+const ipcMain = {
+  handle(channel: string, listener: IpcHandler): void {
+    const contract = getIpcContract(channel);
+    electronIpcMain.handle(channel, async (event, ...args) => {
+      if (
+        !mainWindow ||
+        event.sender.id !== mainWindow.webContents.id ||
+        event.senderFrame !== event.sender.mainFrame
+      ) {
+        throw new Error('IPC request rejected: untrusted renderer.');
+      }
+      let payloadBytes: number;
+      try {
+        payloadBytes = Buffer.byteLength(JSON.stringify(args) ?? '');
+      } catch {
+        throw new Error('IPC request rejected: malformed payload.');
+      }
+      if (payloadBytes > Math.min(IPC_MAX_PAYLOAD_BYTES, contract.maxPayloadBytes)) {
+        throw new Error('IPC request rejected: payload is too large.');
+      }
+      const request = contract.request.safeParse(args);
+      if (!request.success) {
+        throw new Error('IPC request rejected: payload did not match the channel contract.');
+      }
+      const response = await listener(event, ...request.data);
+      const validatedResponse = contract.response.safeParse(response);
+      if (!validatedResponse.success) {
+        throw new Error('IPC response rejected: handler returned an invalid payload.');
+      }
+      return validatedResponse.data;
+    });
+  },
+};
 let db: Db | null = null;
+let researchDb: Db | null = null;
 let activeDbPath: string | null = null;
-const BUILD_CHANNEL: BuildChannel = process.env['KOKINCRYPTO_BUILD_CHANNEL'] === 'lab' ? 'lab' : 'stable';
+const BUILD_CHANNEL: BuildChannel =
+  process.env['KOKINCRYPTO_BUILD_CHANNEL'] === 'lab' ||
+  /\blab\b/i.test(app.getName()) ||
+  /\blab\b/i.test(process.execPath)
+    ? 'lab'
+    : 'stable';
+const BUILD_REVISION = __KOKIN_BUILD_REVISION__;
+const BUILT_AT = __KOKIN_BUILT_AT__;
 if (BUILD_CHANNEL === 'lab') app.setName('kokincrypto Lab');
 /** OS keychain (keytar) — holds the optional read-only Coinbase API key. */
 let secretStore: SecretStore | null = null;
+/** App-wide CoinGecko secret; unlike wallet credentials this is never wallet-scoped. */
+let appSecretStore: SecretStore | null = null;
 /** Active wallet profile id, or null when running with an explicit KOKINCRYPTO_DB_PATH
  * override (dev/test) — in that mode the wallet-profile system is bypassed entirely and
  * behavior is identical to the pre-multi-wallet app. */
@@ -359,8 +534,11 @@ let justMigratedToMainWallet = false;
 let rateRegistry: RateLimiterRegistry | null = null;
 /** HTTP client for the (free, keyless) CoinGecko market data. */
 let marketHttp: HttpClient | null = null;
+let coingeckoResearchHttp: HttpClient | null = null;
 /** Free, keyless Coinbase client — primary price/candle source + CoinGecko fallback. */
 let coinbaseHttp: HttpClient | null = null;
+/** Session-only server clock correction; never persisted or secret. */
+let coinbaseClockOffsetMs: number | null = null;
 /** Free, keyless alternative.me client for the Fear & Greed Index. */
 let fngHttp: HttpClient | null = null;
 /** Free, keyless DefiLlama emissions client for token-unlock schedules. */
@@ -500,7 +678,9 @@ function loadUserSettings(config: Config): UserSettings {
     return {
       ...defaults,
       ...parsed,
-      venueCostProfile: resolveVenueCostProfile(parsed.venueCostProfile ?? defaults.venueCostProfile),
+      venueCostProfile: resolveVenueCostProfile(
+        parsed.venueCostProfile ?? defaults.venueCostProfile,
+      ),
     };
   } catch {
     return defaults;
@@ -529,7 +709,8 @@ function sanitizeSettingsPatch(patch: Partial<UserSettings>): Partial<UserSettin
     out.taxShortTermPct = Math.max(0, Math.min(60, patch.taxShortTermPct));
   if (typeof patch.taxLongTermPct === 'number' && Number.isFinite(patch.taxLongTermPct))
     out.taxLongTermPct = Math.max(0, Math.min(60, patch.taxLongTermPct));
-  if (patch.venueCostProfile) out.venueCostProfile = resolveVenueCostProfile(patch.venueCostProfile);
+  if (patch.venueCostProfile)
+    out.venueCostProfile = resolveVenueCostProfile(patch.venueCostProfile);
   return out;
 }
 
@@ -556,6 +737,8 @@ function getAppInfo(): AppInfoView {
   const version = app.getVersion();
   return {
     version,
+    revision: BUILD_REVISION,
+    builtAt: BUILT_AT,
     productName: app.getName(),
     buildChannel: BUILD_CHANNEL,
     experimental: BUILD_CHANNEL === 'lab',
@@ -567,7 +750,7 @@ function getAppInfo(): AppInfoView {
     launchAtLogin: app.getLoginItemSettings().openAtLogin,
     latestReleaseUrl: 'https://github.com/kokin-blip/kokin-trading-framework/releases/latest',
     installHelpUrl: `https://github.com/kokin-blip/kokin-trading-framework/releases/download/v${version}/INSTALL.md`,
-    liveTradingEnabled: false,
+    liveTradingEnabled: liveTradingUnlocked() as false,
     walletsEnabled: activeWalletId !== null,
     justMigratedToMainWallet,
   };
@@ -589,13 +772,19 @@ async function backupData(): Promise<DataOperationResult> {
     defaultPath: join(app.getPath('documents'), `kokincrypto-backup-${stamp}.db`),
     filters: [{ name: 'SQLite database', extensions: ['db'] }],
   };
-  const res = mainWindow ? await dialog.showSaveDialog(mainWindow, options) : await dialog.showSaveDialog(options);
+  const res = mainWindow
+    ? await dialog.showSaveDialog(mainWindow, options)
+    : await dialog.showSaveDialog(options);
   if (res.canceled || !res.filePath) return { ok: false, error: 'Backup cancelled.' };
   try {
     await db.backup(res.filePath);
     return { ok: true, path: res.filePath };
   } catch (e) {
-    return { ok: false, path: res.filePath, error: e instanceof Error ? e.message : 'Backup failed.' };
+    return {
+      ok: false,
+      path: res.filePath,
+      error: e instanceof Error ? e.message : 'Backup failed.',
+    };
   }
 }
 
@@ -606,7 +795,9 @@ async function restoreData(): Promise<DataOperationResult> {
     properties: ['openFile'],
     filters: [{ name: 'SQLite database backup', extensions: ['db', 'sqlite', 'sqlite3'] }],
   };
-  const res = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options);
+  const res = mainWindow
+    ? await dialog.showOpenDialog(mainWindow, options)
+    : await dialog.showOpenDialog(options);
   const picked = res.filePaths[0];
   if (res.canceled || !picked) return { ok: false, error: 'Restore cancelled.' };
 
@@ -666,14 +857,16 @@ async function openExternalUrl(raw: string): Promise<DataOperationResult> {
 function openHttpUrl(raw: string): void {
   try {
     const url = new URL(raw);
-    if (url.protocol === 'https:' || url.protocol === 'http:') void shell.openExternal(url.toString());
+    if (url.protocol === 'https:' || url.protocol === 'http:')
+      void shell.openExternal(url.toString());
   } catch {
     /* ignore malformed renderer links */
   }
 }
 
 function testNotification(): DataOperationResult {
-  if (!Notification.isSupported()) return { ok: false, error: 'Native notifications are not supported on this system.' };
+  if (!Notification.isSupported())
+    return { ok: false, error: 'Native notifications are not supported on this system.' };
   new Notification({
     title: 'kokincrypto test notification',
     body: 'Notifications are working. LIVE trading is still disabled.',
@@ -689,16 +882,31 @@ async function resolveImportAsset(symbol: string): Promise<AssetRef | null> {
 
 async function importPortfolioCsv(): Promise<CsvImportResult> {
   const dbRef = db;
-  if (!dbRef) return { ok: false, importedLots: 0, importedDisposals: 0, skipped: [], error: 'Database is not open.' };
+  if (!dbRef)
+    return {
+      ok: false,
+      importedLots: 0,
+      importedDisposals: 0,
+      skipped: [],
+      error: 'Database is not open.',
+    };
   const options: OpenDialogOptions = {
     title: 'Import portfolio CSV',
     properties: ['openFile'],
     filters: [{ name: 'CSV files', extensions: ['csv'] }],
   };
-  const picked = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options);
+  const picked = mainWindow
+    ? await dialog.showOpenDialog(mainWindow, options)
+    : await dialog.showOpenDialog(options);
   const path = picked.filePaths[0];
   if (picked.canceled || !path) {
-    return { ok: false, importedLots: 0, importedDisposals: 0, skipped: [], error: 'Import cancelled.' };
+    return {
+      ok: false,
+      importedLots: 0,
+      importedDisposals: 0,
+      skipped: [],
+      error: 'Import cancelled.',
+    };
   }
 
   const parsed = parsePortfolioCsv(readFileSync(path, 'utf8'));
@@ -711,7 +919,10 @@ async function importPortfolioCsv(): Promise<CsvImportResult> {
   for (const row of parsed.trades) {
     const asset = await resolveImportAsset(row.symbol);
     if (!asset) {
-      skipped.push({ rowNumber: row.rowNumber, reason: `Unknown or unsupported asset symbol: ${row.symbol}.` });
+      skipped.push({
+        rowNumber: row.rowNumber,
+        reason: `Unknown or unsupported asset symbol: ${row.symbol}.`,
+      });
       continue;
     }
     if (row.action === 'buy') {
@@ -745,12 +956,16 @@ async function importPortfolioCsv(): Promise<CsvImportResult> {
       });
     }
     const beforeIds = new Set(openLots.filter((l) => l.asset.id === asset.id).map((l) => l.id));
-    const afterIds = new Set(result.updatedLots.filter((l) => l.asset.id === asset.id).map((l) => l.id));
+    const afterIds = new Set(
+      result.updatedLots.filter((l) => l.asset.id === asset.id).map((l) => l.id),
+    );
     for (const id of beforeIds) {
       if (!afterIds.has(id)) deletedLotIds.add(id);
     }
     openLots = result.updatedLots;
-    newDisposals.push(...result.disposals.map((d) => ({ ...d, id: `${d.id}-csv-${row.rowNumber}` })));
+    newDisposals.push(
+      ...result.disposals.map((d) => ({ ...d, id: `${d.id}-csv-${row.rowNumber}` })),
+    );
   }
 
   const persist = dbRef.transaction(() => {
@@ -793,7 +1008,9 @@ function lotsToCsv(lots: TaxLot[]): string {
 }
 
 function harvestToCsv(view: HarvestView): string {
-  const lines = ['Asset,Symbol,Quantity,Current Value (USD),Cost Basis (USD),Unrealized Loss (USD),Long-Term Loss (USD),Short-Term Loss (USD)'];
+  const lines = [
+    'Asset,Symbol,Quantity,Current Value (USD),Cost Basis (USD),Unrealized Loss (USD),Long-Term Loss (USD),Short-Term Loss (USD)',
+  ];
   for (const o of view.opportunities) {
     lines.push(
       [
@@ -817,7 +1034,9 @@ async function exportTaxPacket(): Promise<DataOperationResult> {
     title: 'Choose a folder for the tax packet',
     properties: ['openDirectory', 'createDirectory'],
   };
-  const picked = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options);
+  const picked = mainWindow
+    ? await dialog.showOpenDialog(mainWindow, options)
+    : await dialog.showOpenDialog(options);
   const parent = picked.filePaths[0];
   if (picked.canceled || !parent) return { ok: false, error: 'Export cancelled.' };
   try {
@@ -844,7 +1063,11 @@ async function exportTaxPacket(): Promise<DataOperationResult> {
     );
     return { ok: true, path: dir };
   } catch (e) {
-    return { ok: false, path: parent, error: e instanceof Error ? e.message : 'Tax packet export failed.' };
+    return {
+      ok: false,
+      path: parent,
+      error: e instanceof Error ? e.message : 'Tax packet export failed.',
+    };
   }
 }
 
@@ -942,7 +1165,7 @@ async function getDcaPlan(
       name: coinId,
       kind: 'custom',
     };
-  const closes = await getClosesCached(coin);
+  const closes = await getCompletedClosesCached(coin);
   return dcaBacktest(closes, contribUsd, everyNDays);
 }
 
@@ -975,11 +1198,11 @@ function coinMetaToAssetRef(c: CoinMeta): AssetRef {
   };
 }
 
-/** Backfill a catalog AssetRef's CoinGecko id from the curated majors (by symbol). */
+/** Backfill only from the curated canonical asset id; display symbols never join datasets. */
 function enrichAssetRef(a: AssetRef): AssetRef {
   if (a.coingeckoId) return a;
   const curated = COIN_CATALOG.find(
-    (c) => c.kind !== 'custom' && c.symbol.toUpperCase() === a.symbol.toUpperCase(),
+    (c) => c.kind !== 'custom' && c.symbol.toUpperCase() === a.id.toUpperCase(),
   );
   return curated ? { ...a, coingeckoId: curated.id } : a;
 }
@@ -1229,12 +1452,12 @@ async function getAllocationView(): Promise<AllocationView> {
  * Risk methods that lack enough overlapping history fall back to market-cap/equal and
  * flag `fellBack`. A suggestion only — the user tweaks before saving; nothing executes.
  */
-async function getSuggestedTargets(method: AllocationMethod = 'market_cap'): Promise<SuggestedTargets> {
+async function getSuggestedTargets(
+  method: AllocationMethod = 'market_cap',
+): Promise<SuggestedTargets> {
   // Stablecoins are cash, not positions — never suggest allocating INTO them
   // (inverse-vol/HRP would otherwise pour everything into a ~0-vol asset).
-  const assets = (await pricedHoldings())
-    .map((h) => h.asset)
-    .filter((a) => !isStablecoin(a));
+  const assets = (await pricedHoldings()).map((h) => h.asset).filter((a) => !isStablecoin(a));
   if (assets.length === 0) return { targets: [], method: 'equal_weight' };
 
   const equalWeight = (): SuggestedTargets => {
@@ -1270,8 +1493,13 @@ async function getSuggestedTargets(method: AllocationMethod = 'market_cap'): Pro
     const closes = await Promise.all(
       assets.map((a) => {
         const e = enrichAssetRef(a);
-        const coin: CoinMeta = { id: e.coingeckoId ?? e.id, symbol: e.symbol, name: e.name, kind: 'custom' };
-        return getClosesCached(coin).catch(() => [] as number[]);
+        const coin: CoinMeta = {
+          id: e.coingeckoId ?? e.id,
+          symbol: e.symbol,
+          name: e.name,
+          kind: 'custom',
+        };
+        return getCompletedClosesCached(coin).catch(() => [] as number[]);
       }),
     );
     const weights = riskBudgetWeights(closes, method);
@@ -1297,7 +1525,10 @@ async function saveAllocationTargets(targets: AllocationTargetInput[]): Promise<
           !!t && typeof t.assetId === 'string' && Number.isFinite(t.weight) && t.weight > 0,
       )
       .map((t) => ({ assetId: t.assetId, weight: t.weight }));
-    saveAllocationPolicy({ targets: clean, rebalanceBandPct: currentSettings().rebalanceBandPct }, db);
+    saveAllocationPolicy(
+      { targets: clean, rebalanceBandPct: currentSettings().rebalanceBandPct },
+      db,
+    );
   }
   return getAllocationView();
 }
@@ -1385,7 +1616,13 @@ async function deleteDisposal(id: string): Promise<RecordSaleResult> {
  */
 async function getHarvestView(): Promise<HarvestView> {
   if (!db) {
-    return { opportunities: [], totalHarvestableLossUsd: 0, totalLongTermLossUsd: 0, totalShortTermLossUsd: 0, asOf: Date.now() };
+    return {
+      opportunities: [],
+      totalHarvestableLossUsd: 0,
+      totalLongTermLossUsd: 0,
+      totalShortTermLossUsd: 0,
+      asOf: Date.now(),
+    };
   }
   const openLots = listTaxLots(db, true);
   const assets = [...new Map(openLots.map((l) => [l.asset.id, l.asset])).values()];
@@ -1402,7 +1639,8 @@ async function exportTaxCsv(year?: number): Promise<ExportResult> {
   if (!db) return { ok: false, count: 0, error: 'No database' };
   const yr = typeof year === 'number' && Number.isFinite(year) ? Math.floor(year) : undefined;
   const all = listDisposals(db);
-  const rows = yr === undefined ? all : all.filter((d) => new Date(d.disposedAt).getFullYear() === yr);
+  const rows =
+    yr === undefined ? all : all.filter((d) => new Date(d.disposedAt).getFullYear() === yr);
   if (rows.length === 0) return { ok: false, count: 0, error: 'No disposals to export' };
 
   const csv = disposalsToCsv(all, yr);
@@ -1441,7 +1679,14 @@ function readKillSwitch(): boolean {
 }
 function readAutoStrategy(): AutoStrategy {
   const v = db ? getSetting(AUTO_STRATEGY_KEY, db) : null;
-  if (v === 'passive' || v === 'signal' || v === 'momentum' || v === 'voltarget' || v === 'trendvol' || v === 'auto') {
+  if (
+    v === 'passive' ||
+    v === 'signal' ||
+    v === 'momentum' ||
+    v === 'voltarget' ||
+    v === 'trendvol' ||
+    v === 'auto'
+  ) {
     return v;
   }
   // Unset → the app chooses for the user (Erick's 2026-07-04 ask). An explicit
@@ -1458,14 +1703,28 @@ function readRealReadinessGateStartedAt(now = Date.now()): number {
   return now;
 }
 
-function forwardPaperDaysSinceGate(now = Date.now()): number {
+function forwardPaperEvidenceSinceGate(now = Date.now()): {
+  days: number;
+  decisions: number;
+  fills: number;
+  gateStartedAt: number;
+} {
   const gateStartedAt = readRealReadinessGateStartedAt(now);
   const activity = readPaperActivity();
-  const firstForward = activity.equity
-    .filter((p) => p.at >= gateStartedAt && p.totalUsd > 0)
-    .sort((a, b) => a.at - b.at)[0];
-  if (!firstForward) return 0;
-  return Math.max(0, Math.floor((now - firstForward.at) / DAY_MS));
+  // Count observed UTC paper days, not elapsed calendar time. Historical,
+  // synthetic, missing-monitor, and app-closed days cannot advance this gate.
+  const days = new Set(
+    activity.equity
+      .filter((point) => point.at >= gateStartedAt && point.at <= now && point.totalUsd > 0)
+      .map((point) => new Date(point.at).toISOString().slice(0, 10)),
+  ).size;
+  const profileId = activeWalletId ?? 'legacy';
+  return {
+    days,
+    decisions: db ? countCompletedDecisionRuns(profileId, gateStartedAt, db) : 0,
+    fills: db ? paperEvidenceCountsV3(profileId, gateStartedAt, db).filled : 0,
+    gateStartedAt,
+  };
 }
 
 /**
@@ -1503,6 +1762,30 @@ async function resolveStrategyChoice(): Promise<ResolvedAutoStrategy> {
 
 function getAutoTrade(): AutoTradeState {
   const strategy = readAutoStrategy();
+  const profileId = activeWalletId ?? 'legacy';
+  if (db && readKillSwitch() && !getWalletSafetyStop(profileId, db)) {
+    activateWalletSafetyStop(
+      {
+        eventId: `legacy-kill:${profileId}`,
+        profileId,
+        kind: 'manual_kill',
+        reason: 'Preserved from the existing paper-automation kill switch.',
+        at: Date.now(),
+      },
+      db,
+    );
+  }
+  const storedStop = db ? getWalletSafetyStop(profileId, db) : null;
+  const safetyStop = storedStop
+    ? {
+        active: storedStop.active,
+        kind: storedStop.kind,
+        reason: storedStop.reason,
+        triggeredAt: storedStop.triggeredAt,
+        acknowledgedAt: storedStop.acknowledgedAt,
+        acknowledgementReason: storedStop.acknowledgementReason,
+      }
+    : null;
   if (strategy === 'auto') {
     // Serve the cached pick immediately; refresh in the background so the next
     // poll (the card ticks every 60s) sees a fresh one.
@@ -1513,6 +1796,7 @@ function getAutoTrade(): AutoTradeState {
       strategy,
       resolvedStrategy: strategyPickCache?.pick.strategy ?? null,
       pickReason: strategyPickCache?.pick.reason ?? null,
+      safetyStop,
     };
   }
   return {
@@ -1521,6 +1805,7 @@ function getAutoTrade(): AutoTradeState {
     strategy,
     resolvedStrategy: strategy,
     pickReason: null,
+    safetyStop,
   };
 }
 
@@ -1531,7 +1816,51 @@ function setAutoTradeMode(mode: AutoTradeMode): AutoTradeState {
   return getAutoTrade();
 }
 function setKillSwitch(on: boolean): AutoTradeState {
-  if (db) setSetting(KILL_SWITCH_KEY, on ? '1' : '0', db);
+  if (!on) {
+    throw new Error('A safety stop can only be cleared with an acknowledgement reason.');
+  }
+  if (db) {
+    const profileId = activeWalletId ?? 'legacy';
+    const at = Date.now();
+    activateWalletSafetyStop(
+      {
+        eventId: randomUUID(),
+        profileId,
+        kind: 'manual_kill',
+        reason: 'User activated the paper-automation safety stop.',
+        at,
+      },
+      db,
+    );
+    setSetting(KILL_SWITCH_KEY, '1', db);
+  }
+  return getAutoTrade();
+}
+
+function acknowledgeCurrentSafetyStop(
+  input: SafetyStopAcknowledgementInput,
+): AutoTradeState {
+  if (!db) throw new Error('No wallet database is open.');
+  const profileId = activeWalletId ?? 'legacy';
+  const at = Date.now();
+  acknowledgeWalletSafetyStop(
+    { eventId: randomUUID(), profileId, reason: input.reason, at },
+    db,
+  );
+  setSetting(KILL_SWITCH_KEY, '0', db);
+  const risk = getWalletRiskState(profileId, db);
+  if (risk?.hardStopped) {
+    saveWalletRiskState(
+      {
+        ...risk,
+        stage: 'normal',
+        hardStopped: false,
+        reason: `Acknowledged: ${input.reason.trim()}`,
+        updatedAt: at,
+      },
+      db,
+    );
+  }
   return getAutoTrade();
 }
 function setAutoStrategy(strategy: AutoStrategy): AutoTradeState {
@@ -1556,8 +1885,11 @@ function readStrategyConfig(): TiltConfig {
 }
 
 /** Apply an optional preset then merge field overrides; validates + persists. */
-function setStrategyConfig(patch: (Partial<TiltConfig> & { preset?: keyof typeof TILT_PRESETS }) | null): TiltConfig {
-  const preset = patch?.preset && TILT_PRESETS[patch.preset] ? TILT_PRESETS[patch.preset] : readStrategyConfig();
+function setStrategyConfig(
+  patch: (Partial<TiltConfig> & { preset?: keyof typeof TILT_PRESETS }) | null,
+): TiltConfig {
+  const preset =
+    patch?.preset && TILT_PRESETS[patch.preset] ? TILT_PRESETS[patch.preset] : readStrategyConfig();
   const next: TiltConfig = { ...preset };
   const num = (v: unknown): number | undefined =>
     typeof v === 'number' && Number.isFinite(v) ? v : undefined;
@@ -1604,10 +1936,13 @@ function basePolicy(): AllocationPolicy {
 
 /** Warm (non-stale) daily closes for one asset from the shared cache, or null. */
 function warmCloses(assetId: string, held?: AssetRef): number[] | null {
-  const coin: CoinMeta =
-    (held ? paperCoinMeta(held) : undefined) ??
-    COIN_CATALOG.find((c) => c.symbol.toUpperCase() === assetId.toUpperCase()) ??
-    { id: assetId, symbol: assetId, name: assetId, kind: 'custom' };
+  const coin: CoinMeta = (held ? paperCoinMeta(held) : undefined) ??
+    COIN_CATALOG.find((c) => c.symbol.toUpperCase() === assetId.toUpperCase()) ?? {
+      id: assetId,
+      symbol: assetId,
+      name: assetId,
+      kind: 'custom',
+    };
   const c = closesCache.get(coin.id);
   return c && Date.now() - c.at < LONG_TERM_TTL_MS ? c.closes : null;
 }
@@ -1721,13 +2056,18 @@ async function buyCandidateMarkets(holdings: Holding[]): Promise<BuyCandidateMar
   const out: BuyCandidateMarket[] = [];
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i]!;
-    const coin: CoinMeta =
-      COIN_CATALOG.find((c) => c.symbol.toUpperCase() === row.symbol.toUpperCase()) ??
-      { id: row.id || row.symbol.toUpperCase(), symbol: row.symbol, name: row.name, kind: 'custom' };
+    const coin: CoinMeta = COIN_CATALOG.find(
+      (c) => c.symbol.toUpperCase() === row.symbol.toUpperCase(),
+    ) ?? {
+      id: row.id || row.symbol.toUpperCase(),
+      symbol: row.symbol,
+      name: row.name,
+      kind: 'custom',
+    };
     const cached = closesCache.get(coin.id);
     const fresh = cached !== undefined && Date.now() - cached.at < LONG_TERM_TTL_MS;
     if (i > 0 && !fresh) await sleep(LONG_TERM_FETCH_GAP_MS);
-    const closes = await getClosesCached(coin);
+    const closes = await getCompletedClosesCached(coin);
     out.push({
       asset: assetFromMarketRow(row),
       priceUsd: row.priceUsd,
@@ -1781,11 +2121,14 @@ function paperSizingPolicy(holdings: Holding[]): PortfolioSizingPolicy {
 
 function paperRiskControlState(): RiskControlState {
   const activity = readPaperActivity();
-  const equityValues = activity.equity.map((p) => p.totalUsd).filter((n) => Number.isFinite(n) && n > 0);
+  const equityValues = activity.equity
+    .map((p) => p.totalUsd)
+    .filter((n) => Number.isFinite(n) && n > 0);
   const volValues = (longTermCache?.signals ?? [])
     .map((s) => s.volatilityPct)
     .filter((n): n is number => typeof n === 'number' && Number.isFinite(n));
-  const latestVolatilityPct = volValues.length > 0 ? volValues.reduce((sum, n) => sum + n, 0) / volValues.length : null;
+  const latestVolatilityPct =
+    volValues.length > 0 ? volValues.reduce((sum, n) => sum + n, 0) / volValues.length : null;
   const marketDataAgeMs = longTermCache ? Date.now() - longTermCache.at : null;
   return resolveRiskControlState({
     equityValues,
@@ -1795,7 +2138,9 @@ function paperRiskControlState(): RiskControlState {
   });
 }
 
-function paperMarketQuality(profile = resolveVenueCostProfile(currentSettings().venueCostProfile)): MarketQualitySnapshot {
+function paperMarketQuality(
+  profile = resolveVenueCostProfile(currentSettings().venueCostProfile),
+): MarketQualitySnapshot {
   return marketQualityFromCosts({
     asOf: Date.now(),
     feedAgeMs: longTermCache ? Date.now() - longTermCache.at : 0,
@@ -1806,7 +2151,7 @@ function paperMarketQuality(profile = resolveVenueCostProfile(currentSettings().
   });
 }
 
-function expectedEdgePctForPaperTrade(
+function historicalNetEdgeEstimatePctForPaperTrade(
   strategy: ResolvedAutoStrategy,
   bt: StrategyBacktestView | null,
 ): number {
@@ -1836,7 +2181,9 @@ function sellTaxDragUsd(intent: ExecutionIntent, holdings: Holding[], now = Date
   return preview.shortfall > 0 ? 0 : preview.estTaxUsd;
 }
 
-async function latestReadinessForStrategy(strategy: ResolvedAutoStrategy): Promise<StrategyBacktestView | null> {
+async function latestReadinessForStrategy(
+  strategy: ResolvedAutoStrategy,
+): Promise<StrategyBacktestView | null> {
   try {
     const bt = await getStrategyBacktest(DEFAULT_SCOREBOARD_CADENCE_DAYS);
     return bt.realism.reports[strategy as ConcreteAutoStrategy] ? bt : null;
@@ -1859,7 +2206,9 @@ async function runAutoTrade(): Promise<PaperResult | null> {
   const strategy = await resolveStrategyChoice();
   const holdings = await pricedHoldings();
   let policy = policyForStrategy(strategy, holdings);
-  const sizing = resolvePortfolioSizingPolicy({ portfolioValueUsd: portfolioValueUsdFromHoldings(holdings) });
+  const sizing = resolvePortfolioSizingPolicy({
+    portfolioValueUsd: portfolioValueUsdFromHoldings(holdings),
+  });
   const now = Date.now();
   const overlay = await candidateOverlayForStrategy(strategy, holdings, policy, sizing);
   const planningHoldings = overlay ? [...holdings, ...overlay.candidateHoldings] : holdings;
@@ -1868,7 +2217,11 @@ async function runAutoTrade(): Promise<PaperResult | null> {
   const intents = planAutoRebalance(planningHoldings, policy, now).map((intent) =>
     annotateCandidateBuyIntent(intent, candidatesById.get(intent.asset.id)),
   );
-  const guarded = applyAutoTradeGuardrails(intents, planningHoldings, guardrailsForPortfolioSizing(sizing));
+  const guarded = applyAutoTradeGuardrails(
+    intents,
+    planningHoldings,
+    guardrailsForPortfolioSizing(sizing),
+  );
   const bt = await latestReadinessForStrategy(strategy);
   const profile = resolveVenueCostProfile(currentSettings().venueCostProfile);
   const riskState = paperRiskControlState();
@@ -1876,13 +2229,15 @@ async function runAutoTrade(): Promise<PaperResult | null> {
   const profitability = applyProfitabilityGate(
     guarded.intents,
     profile,
-    expectedEdgePctForPaperTrade(strategy, bt),
+    historicalNetEdgeEstimatePctForPaperTrade(strategy, bt),
     (intent) => sellTaxDragUsd(intent, planningHoldings, now),
     { riskState, marketQuality },
   );
   const profitWarnings =
     profitability.skippedTrades.length > 0
-      ? [`${profitability.skippedTrades.length} move${profitability.skippedTrades.length === 1 ? '' : 's'} blocked by profitability/tax gate.`]
+      ? [
+          `${profitability.skippedTrades.length} move${profitability.skippedTrades.length === 1 ? '' : 's'} blocked by profitability/tax gate.`,
+        ]
       : [];
   return simulateRebalance(planningHoldings, profitability.intents, now, () => randomUUID(), {
     skippedTrades: [...guarded.skippedTrades, ...profitability.skippedTrades],
@@ -1907,36 +2262,43 @@ async function getStrategyComparison(): Promise<StrategyComparison> {
   // scoreboard comparison (and the LIVE evidence gate that reads it) is fair —
   // previously only the signal track got these; passive/momentum/voltarget/
   // trendvol used defaults, so they weren't apples-to-apples.
-  const sizing = resolvePortfolioSizingPolicy({ portfolioValueUsd: portfolioValueUsdFromHoldings(holdings) });
+  const sizing = resolvePortfolioSizingPolicy({
+    portfolioValueUsd: portfolioValueUsdFromHoldings(holdings),
+  });
   const guardrails = guardrailsForPortfolioSizing(sizing);
-  const passivePlan = applyAutoTradeGuardrails(planAutoRebalance(holdings, base, now), holdings, guardrails);
-  const passive = simulateRebalance(
+  const passivePlan = applyAutoTradeGuardrails(
+    planAutoRebalance(holdings, base, now),
     holdings,
-    passivePlan.intents,
-    now,
-    () => randomUUID(),
-    { skippedTrades: passivePlan.skippedTrades, warnings: passivePlan.warnings },
+    guardrails,
   );
+  const passive = simulateRebalance(holdings, passivePlan.intents, now, () => randomUUID(), {
+    skippedTrades: passivePlan.skippedTrades,
+    warnings: passivePlan.warnings,
+  });
   const signals = signalsForHoldings(holdings);
   const tilt = signals ? tiltTargets(base.targets, signals, readStrategyConfig()) : null;
   let signalPolicy: AllocationPolicy = tilt
     ? { targets: tilt.targets, rebalanceBandPct: base.rebalanceBandPct }
     : base;
-  const candidateOverlay = await candidateOverlayForStrategy('signal', holdings, signalPolicy, sizing);
-  const signalHoldings = candidateOverlay ? [...holdings, ...candidateOverlay.candidateHoldings] : holdings;
+  const candidateOverlay = await candidateOverlayForStrategy(
+    'signal',
+    holdings,
+    signalPolicy,
+    sizing,
+  );
+  const signalHoldings = candidateOverlay
+    ? [...holdings, ...candidateOverlay.candidateHoldings]
+    : holdings;
   if (candidateOverlay) signalPolicy = { ...signalPolicy, targets: candidateOverlay.targets };
   const candidatesById = new Map((candidateOverlay?.selected ?? []).map((c) => [c.asset.id, c]));
   const signalIntents = planAutoRebalance(signalHoldings, signalPolicy, now).map((intent) =>
     annotateCandidateBuyIntent(intent, candidatesById.get(intent.asset.id)),
   );
   const signalPlan = applyAutoTradeGuardrails(signalIntents, signalHoldings, guardrails);
-  const signal = simulateRebalance(
-    signalHoldings,
-    signalPlan.intents,
-    now,
-    () => randomUUID(),
-    { skippedTrades: signalPlan.skippedTrades, warnings: signalPlan.warnings },
-  );
+  const signal = simulateRebalance(signalHoldings, signalPlan.intents, now, () => randomUUID(), {
+    skippedTrades: signalPlan.skippedTrades,
+    warnings: signalPlan.warnings,
+  });
   // Momentum track — reweight the base targets by dual-momentum + vol-scaling over
   // the same holdings (no candidate overlay). Needs warm closes for every target.
   const momPolicy = momentumPolicy(base, holdings);
@@ -1994,6 +2356,10 @@ interface MixCloses {
   label: string;
   baseMix: { assetId: string; weight: number }[];
   closesById: Record<string, number[]>;
+  opensById: Record<string, number[]>;
+  barsById: Record<string, MarketBar[]>;
+  alignment: AlignmentReport;
+  dataset: DecisionMarketDataset;
 }
 
 /**
@@ -2006,17 +2372,27 @@ async function resolveMixCloses(coinId?: string): Promise<MixCloses> {
   const heldById = new Map(holdings.map((h) => [h.asset.id, h.asset]));
 
   if (coinId) {
-    const coin: CoinMeta =
-      COIN_CATALOG.find((c) => c.id === coinId || c.symbol.toUpperCase() === coinId.toUpperCase()) ??
-      trackedCoins.find((c) => c.id === coinId) ??
-      { id: coinId, symbol: coinId.toUpperCase(), name: coinId, kind: 'custom' };
+    const coin: CoinMeta = COIN_CATALOG.find(
+      (c) => c.id === coinId || c.symbol.toUpperCase() === coinId.toUpperCase(),
+    ) ??
+      trackedCoins.find((c) => c.id === coinId) ?? {
+        id: coinId,
+        symbol: coinId.toUpperCase(),
+        name: coinId,
+        kind: 'custom',
+      };
     const key = coin.symbol.toUpperCase();
-    const closes = await getClosesCached(coin);
+    const bars = await getBarsCached(coin);
+    const aligned = buildDecisionMarketDataset({ [key]: bars }, [key]);
     return {
       basedOn: 'coin',
       label: key,
       baseMix: [{ assetId: key, weight: 1 }],
-      closesById: closes.length > 0 ? { [key]: closes } : {},
+      closesById: aligned.closesById,
+      opensById: aligned.opensById,
+      barsById: aligned.barsById,
+      alignment: aligned.report,
+      dataset: aligned,
     };
   }
 
@@ -2042,19 +2418,35 @@ async function resolveMixCloses(coinId?: string): Promise<MixCloses> {
     baseMix = majors.map((c) => ({ assetId: c.symbol.toUpperCase(), weight: w }));
   }
 
-  const closesById: Record<string, number[]> = {};
+  const barsById: Record<string, MarketBar[]> = {};
   for (let i = 0; i < baseMix.length; i++) {
     const id = baseMix[i]!.assetId;
     const held = heldById.get(id);
-    const coin: CoinMeta =
-      (held ? paperCoinMeta(held) : undefined) ??
-      COIN_CATALOG.find((c) => c.symbol.toUpperCase() === id.toUpperCase()) ??
-      { id, symbol: id, name: id, kind: 'custom' };
+    const coin: CoinMeta = (held ? paperCoinMeta(held) : undefined) ??
+      COIN_CATALOG.find((c) => c.symbol.toUpperCase() === id.toUpperCase()) ?? {
+        id,
+        symbol: id,
+        name: id,
+        kind: 'custom',
+      };
     if (i > 0) await sleep(LONG_TERM_FETCH_GAP_MS);
-    const closes = await getClosesCached(coin);
-    if (closes.length > 0) closesById[id] = closes;
+    const bars = await getBarsCached(coin);
+    if (bars.length > 0) barsById[id] = bars;
   }
-  return { basedOn, label, baseMix, closesById };
+  const aligned = buildDecisionMarketDataset(
+    barsById,
+    baseMix.map((target) => target.assetId),
+  );
+  return {
+    basedOn,
+    label,
+    baseMix,
+    closesById: aligned.closesById,
+    opensById: aligned.opensById,
+    barsById: aligned.barsById,
+    alignment: aligned.report,
+    dataset: aligned,
+  };
 }
 
 /** The evaluator the signal track uses in backtests (real long-term read). */
@@ -2075,16 +2467,22 @@ let lastBacktestMeta: { verdict: SignificanceVerdict; days: number } | null = nu
 /** Default scoreboard cadence (days) — 14d beat 7d across the aligned sweeps. */
 const DEFAULT_SCOREBOARD_CADENCE_DAYS = 14;
 
-async function getStrategyBacktest(rebalanceEveryDays = DEFAULT_SCOREBOARD_CADENCE_DAYS): Promise<StrategyBacktestView> {
-  const cadence = Math.max(1, Math.min(60, Math.floor(Number(rebalanceEveryDays) || DEFAULT_SCOREBOARD_CADENCE_DAYS)));
+async function getStrategyBacktest(
+  rebalanceEveryDays = DEFAULT_SCOREBOARD_CADENCE_DAYS,
+): Promise<StrategyBacktestView> {
+  const cadence = Math.max(
+    1,
+    Math.min(60, Math.floor(Number(rebalanceEveryDays) || DEFAULT_SCOREBOARD_CADENCE_DAYS)),
+  );
   const now = Date.now();
   const mix = await resolveMixCloses();
   const settings = currentSettings();
   const costProfile = resolveVenueCostProfile(settings.venueCostProfile);
-  const result = backtestStrategies(mix.closesById, mix.baseMix, {
+  const tradeCosts = tradeCostConfigFromVenue(costProfile);
+  const result = backtestDecisionDataset(mix.dataset, mix.baseMix, {
     warmup: DEFAULT_LONG_TERM_PARAMS.trendPeriod,
     rebalanceEveryDays: cadence,
-    tradeCosts: tradeCostConfigFromVenue(costProfile),
+    tradeCosts,
     tilt: readStrategyConfig(),
     cashAprPct: settings.cashYieldAprPct,
     evalSignal: backtestEvalSignal,
@@ -2096,8 +2494,8 @@ async function getStrategyBacktest(rebalanceEveryDays = DEFAULT_SCOREBOARD_CADEN
     upsertEvidenceSnapshot(evidenceFromBacktest(result, dayKey(now)), db);
   }
   const basedOn: StrategyBacktestView['basedOn'] = mix.basedOn === 'coin' ? 'majors' : mix.basedOn;
-  const forwardPaperDays = forwardPaperDaysSinceGate(now);
-  const reports = buildNetProfitabilityReports(result, forwardPaperDays);
+  const forwardPaperEvidence = forwardPaperEvidenceSinceGate(now);
+  const reports = buildNetProfitabilityReports(result, forwardPaperEvidence);
   return {
     ...result,
     basedOn,
@@ -2105,9 +2503,19 @@ async function getStrategyBacktest(rebalanceEveryDays = DEFAULT_SCOREBOARD_CADEN
     cashAprPct: settings.cashYieldAprPct,
     realism: {
       costProfile,
-      forwardPaperDays,
+      forwardPaperDays: forwardPaperEvidence.days,
+      forwardPaperDecisions: forwardPaperEvidence.decisions,
+      forwardPaperFills: forwardPaperEvidence.fills,
       reports,
       bestActive: bestActiveReadiness(reports),
+    },
+    reproducibility: {
+      datasetHash: mix.alignment.datasetHash,
+      alignment: mix.alignment,
+      strategyVersion: 'strategy-backtest-v2',
+      costModelVersion: tradeCosts.modelVersion ?? 'unknown',
+      randomSeed: null,
+      datasetCutoff: mix.alignment.lastAlignedInterval,
     },
     asOf: now,
   };
@@ -2153,9 +2561,20 @@ async function getSimulationLab(): Promise<SimulationLabView> {
       naturalMarketAudit: {
         status: 'insufficient_data',
         volatilityDeciles: [],
-        regime: { bullDays: 0, bearDays: 0, highVolChopDays: 0, crashDays: 0, correlationSpikeWindows: 0 },
+        regime: {
+          bullDays: 0,
+          bearDays: 0,
+          highVolChopDays: 0,
+          crashDays: 0,
+          correlationSpikeWindows: 0,
+        },
         risk: { maxDrawdownPct: 0, expectedShortfallPct: 0, drawdownState: 'normal' },
-        execution: { turnoverUsd: 0, costUsd: 0, annualCostDragPct: 0, implementationShortfallUsd: 0 },
+        execution: {
+          turnoverUsd: 0,
+          costUsd: 0,
+          annualCostDragPct: 0,
+          implementationShortfallUsd: 0,
+        },
         notes: ['Unavailable in stable build.'],
       },
       volatilityForecast: {
@@ -2172,7 +2591,12 @@ async function getSimulationLab(): Promise<SimulationLabView> {
       costShocks: [],
       accountSizes: [],
       scenarios: [],
-      lookahead: { status: 'skipped', checkedDays: 0, maxDiffPct: 0, note: 'Unavailable in stable build.' },
+      lookahead: {
+        status: 'skipped',
+        checkedDays: 0,
+        maxDiffPct: 0,
+        note: 'Unavailable in stable build.',
+      },
       warnings: ['Simulation Lab is hidden in stable builds.'],
       basedOn: 'majors',
       baseMix: [],
@@ -2186,6 +2610,7 @@ async function getSimulationLab(): Promise<SimulationLabView> {
     warmup: DEFAULT_LONG_TERM_PARAMS.trendPeriod,
     rebalanceEveryDays: DEFAULT_SCOREBOARD_CADENCE_DAYS,
     costProfile,
+    executionPricesById: mix.opensById,
     cashAprPct: settings.cashYieldAprPct,
     tilt: readStrategyConfig(),
     evalSignal: backtestEvalSignal,
@@ -2217,7 +2642,22 @@ async function getEvidenceTracker(): Promise<EvidenceTrackerView> {
         wfVerdict: r.wfVerdict,
       }))
     : [];
-  return { snapshot, gate, history, asOf: now };
+  const forward = forwardPaperEvidenceSinceGate(now);
+  const paperActivity = db
+    ? paperEvidenceCountsV3(activeWalletId ?? 'legacy', forward.gateStartedAt, db)
+    : {
+        proposed: 0,
+        submitted: 0,
+        partial: 0,
+        filled: 0,
+        rejected: 0,
+        cancelled: 0,
+        unknown: 0,
+        twoSidedCycles: 0,
+        incidentCount: 0,
+        slippageUsd: 0,
+      };
+  return { snapshot, gate, history, paperActivity, asOf: now };
 }
 
 function evidenceReportMarkdown(view: EvidenceTrackerView): string {
@@ -2236,6 +2676,19 @@ function evidenceReportMarkdown(view: EvidenceTrackerView): string {
     ...view.gate.items.map((i) => `- ${i.met ? '[x]' : '[ ]'} ${i.label}: ${i.detail}`),
     '',
     view.gate.summary,
+    '',
+    '## Forward paper activity',
+    '',
+    `Proposed: ${view.paperActivity.proposed}`,
+    `Submitted: ${view.paperActivity.submitted}`,
+    `Partial: ${view.paperActivity.partial}`,
+    `Filled: ${view.paperActivity.filled}`,
+    `Rejected: ${view.paperActivity.rejected}`,
+    `Cancelled: ${view.paperActivity.cancelled}`,
+    `Unknown: ${view.paperActivity.unknown}`,
+    `Two-sided cycles: ${view.paperActivity.twoSidedCycles}`,
+    `Runtime incidents: ${view.paperActivity.incidentCount}`,
+    `Recorded slippage: $${view.paperActivity.slippageUsd.toFixed(2)}`,
     '',
     '## DSR trail',
     '',
@@ -2258,16 +2711,25 @@ async function exportEvidenceReport(): Promise<DataOperationResult> {
   const view = await getEvidenceTracker();
   const options: SaveDialogOptions = {
     title: 'Export evidence report',
-    defaultPath: join(app.getPath('documents'), `kokincrypto-evidence-${new Date().toISOString().slice(0, 10)}.md`),
+    defaultPath: join(
+      app.getPath('documents'),
+      `kokincrypto-evidence-${new Date().toISOString().slice(0, 10)}.md`,
+    ),
     filters: [{ name: 'Markdown', extensions: ['md'] }],
   };
-  const res = mainWindow ? await dialog.showSaveDialog(mainWindow, options) : await dialog.showSaveDialog(options);
+  const res = mainWindow
+    ? await dialog.showSaveDialog(mainWindow, options)
+    : await dialog.showSaveDialog(options);
   if (res.canceled || !res.filePath) return { ok: false, error: 'Export cancelled.' };
   try {
     writeFileSync(res.filePath, evidenceReportMarkdown(view), 'utf8');
     return { ok: true, path: res.filePath };
   } catch (e) {
-    return { ok: false, path: res.filePath, error: e instanceof Error ? e.message : 'Evidence export failed.' };
+    return {
+      ok: false,
+      path: res.filePath,
+      error: e instanceof Error ? e.message : 'Evidence export failed.',
+    };
   }
 }
 
@@ -2276,18 +2738,41 @@ async function exportEvidenceReport(): Promise<DataOperationResult> {
  * method (pure compareSaleTax) at the user's assumed marginal rates. Preview
  * only — nothing is recorded, and none of this is tax advice.
  */
-function getSaleTaxPreview(assetId: string, quantity: number, proceedsUsd: number): SaleTaxPreviewView {
+function getSaleTaxPreview(
+  assetId: string,
+  quantity: number,
+  proceedsUsd: number,
+): SaleTaxPreviewView {
   const now = Date.now();
   const settings = currentSettings();
   const rates = { shortTermPct: settings.taxShortTermPct, longTermPct: settings.taxLongTermPct };
   const qty = Number(quantity);
   const proceeds = Number(proceedsUsd);
-  if (!db || !assetId || !Number.isFinite(qty) || qty <= 0 || !Number.isFinite(proceeds) || proceeds < 0) {
+  if (
+    !db ||
+    !assetId ||
+    !Number.isFinite(qty) ||
+    qty <= 0 ||
+    !Number.isFinite(proceeds) ||
+    proceeds < 0
+  ) {
     return { comparison: null, rates, asOf: now };
   }
   const openLots = listTaxLots(db, true);
-  const comparison = compareSaleTax(openLots, assetId, qty, proceeds, settings.costBasisMethod, rates, now);
-  return { comparison: comparison.previews.some((p) => p.shortfall < qty) ? comparison : null, rates, asOf: now };
+  const comparison = compareSaleTax(
+    openLots,
+    assetId,
+    qty,
+    proceeds,
+    settings.costBasisMethod,
+    rates,
+    now,
+  );
+  return {
+    comparison: comparison.previews.some((p) => p.shortfall < qty) ? comparison : null,
+    rates,
+    asOf: now,
+  };
 }
 
 /**
@@ -2304,7 +2789,11 @@ function readManagedBudget(): ManagedBudget | null {
   if (!Number.isFinite(amount) || amount <= 0) return null;
   if (src !== 'usdc_balance' && src !== 'debit_card') return null;
   const grantedAt = Number(raw.grantedAt);
-  return { amountUsd: amount, fundingSource: src, grantedAt: Number.isFinite(grantedAt) ? grantedAt : Date.now() };
+  return {
+    amountUsd: amount,
+    fundingSource: src,
+    grantedAt: Number.isFinite(grantedAt) ? grantedAt : Date.now(),
+  };
 }
 
 /**
@@ -2355,7 +2844,9 @@ async function getBotView(): Promise<BotView> {
       const profit = best.totalUsd - best.baselineUsd;
       return profit > 1 ? Math.round(profit * 100) / 100 : null;
     };
-    const lastSell = [...activity.trades].filter((t) => t.side === 'sell').sort((a, b) => b.at - a.at)[0];
+    const lastSell = [...activity.trades]
+      .filter((t) => t.side === 'sell')
+      .sort((a, b) => b.at - a.at)[0];
     if (lastSell) {
       const p = profitAt(lastSell.at);
       if (p !== null) return p;
@@ -2395,14 +2886,22 @@ async function getBotView(): Promise<BotView> {
           plan: null,
           realReadiness,
           lastRunAt: lastApplied?.at ?? null,
-          nextRunAt: armed && monitor.enabled ? (lastApplied ? lastApplied.at + TACTICAL_CADENCE_MS : now) : null,
+          nextRunAt:
+            armed && monitor.enabled
+              ? lastApplied
+                ? lastApplied.at + TACTICAL_CADENCE_MS
+                : now
+              : null,
           cooldownMs: TACTICAL_CADENCE_MS,
           events: [...activity.events].sort((a, b) => b.at - a.at).slice(0, 12),
           equity: activity.equity.slice(-180),
           asOf: now,
         };
       }
-      const invested = Math.min(1, policy.targets.reduce((sum, t) => sum + Math.max(0, t.weight), 0));
+      const invested = Math.min(
+        1,
+        policy.targets.reduce((sum, t) => sum + Math.max(0, t.weight), 0),
+      );
       exposure = { investedPct: invested * 100, cashPct: Math.max(0, 1 - invested) * 100 };
       targets = [...policy.targets]
         .filter((t) => t.weight > 0)
@@ -2417,15 +2916,20 @@ async function getBotView(): Promise<BotView> {
         riskState,
       });
       const botGuardrails = guardrailsForPortfolioSizing(botSizing);
-      const guarded = applyAutoTradeGuardrails(planAutoRebalance(holdings, policy, now), holdings, botGuardrails);
+      const guarded = applyAutoTradeGuardrails(
+        planAutoRebalance(holdings, policy, now),
+        holdings,
+        botGuardrails,
+      );
       const bt = await latestReadinessForStrategy(running);
       const profile = resolveVenueCostProfile(currentSettings().venueCostProfile);
       const marketQuality = paperMarketQuality(profile);
-      const expectedEdgePct = expectedEdgePctForPaperTrade(running, bt);
+      const historicalNetEdgeEstimatePct =
+        historicalNetEdgeEstimatePctForPaperTrade(running, bt);
       const profitability = applyProfitabilityGate(
         guarded.intents,
         profile,
-        expectedEdgePct,
+        historicalNetEdgeEstimatePct,
         (intent) => sellTaxDragUsd(intent, holdings, now),
         { riskState, marketQuality },
       );
@@ -2434,14 +2938,13 @@ async function getBotView(): Promise<BotView> {
         state.strategy === 'auto'
           ? (bt?.realism.bestActive ?? null)
           : (bt?.realism.reports[running as ConcreteAutoStrategy] ?? null);
-      realReadiness = withBlockedTrades(
-        readinessReport,
-        blockedByProfitability,
-      );
+      realReadiness = withBlockedTrades(readinessReport, blockedByProfitability);
       const turnoverUsd = profitability.intents.reduce((sum, i) => sum + Math.abs(i.amountUsd), 0);
       const profitWarnings =
         blockedByProfitability > 0
-          ? [`${blockedByProfitability} move${blockedByProfitability === 1 ? '' : 's'} blocked by profitability/tax gate.`]
+          ? [
+              `${blockedByProfitability} move${blockedByProfitability === 1 ? '' : 's'} blocked by profitability/tax gate.`,
+            ]
           : [];
       plan = {
         legs: profitability.intents.map((i) => ({
@@ -2643,10 +3146,15 @@ async function getContributionPlan(
 
 /** Build the base-mix's weighted, normalized close index (start = 100) for the ML study. */
 function baseMixIndex(mix: MixCloses): number[] {
-  const ids = mix.baseMix.map((b) => b.assetId).filter((id) => (mix.closesById[id]?.length ?? 0) > 0);
+  const ids = mix.baseMix
+    .map((b) => b.assetId)
+    .filter((id) => (mix.closesById[id]?.length ?? 0) > 0);
   if (ids.length === 0) return [];
   const L = Math.min(...ids.map((id) => mix.closesById[id]!.length));
-  const wsum = mix.baseMix.reduce((s, b) => (ids.includes(b.assetId) ? s + Math.max(0, b.weight) : s), 0);
+  const wsum = mix.baseMix.reduce(
+    (s, b) => (ids.includes(b.assetId) ? s + Math.max(0, b.weight) : s),
+    0,
+  );
   const weight = (id: string) => {
     const w = mix.baseMix.find((b) => b.assetId === id)?.weight ?? 0;
     return wsum > 0 ? Math.max(0, w) / wsum : 1 / ids.length;
@@ -2686,7 +3194,7 @@ async function getPlaybackData(coinId?: string, dcaEveryDays = 30): Promise<Play
   const dca = Math.max(1, Math.min(90, Math.floor(Number(dcaEveryDays) || 30)));
   await getLongTermSignals().catch(() => []);
   const mix = await resolveMixCloses(coinId);
-  const bt = backtestStrategies(mix.closesById, mix.baseMix, {
+  const bt = backtestDecisionDataset(mix.dataset, mix.baseMix, {
     warmup: DEFAULT_LONG_TERM_PARAMS.trendPeriod,
     rebalanceEveryDays: 7,
     commissionPct: 0.1,
@@ -2750,6 +3258,7 @@ async function getPlaybackData(coinId?: string, dcaEveryDays = 30): Promise<Play
 // ---------------------------------------------------------------------------
 
 const PAPER_WALLET_KEY = 'paper_wallet';
+const PAPER_CASH_KEY = 'paper_cash_usd.v1';
 const PAPER_MONITOR_KEY = 'paper_monitor';
 const PAPER_ACTIVITY_KEY = 'paper_activity';
 const PAPER_AUTO_LAST_APPLIED_KEY = 'paper_auto_last_applied';
@@ -2807,27 +3316,35 @@ function normalizePaperEquityPoint(raw: unknown): PaperEquityPoint | null {
     totalUsd,
     baselineUsd:
       typeof p.baselineUsd === 'number' && Number.isFinite(p.baselineUsd) ? p.baselineUsd : null,
-    returnPct:
-      typeof p.returnPct === 'number' && Number.isFinite(p.returnPct) ? p.returnPct : null,
+    returnPct: typeof p.returnPct === 'number' && Number.isFinite(p.returnPct) ? p.returnPct : null,
     holdValueUsd:
       typeof p.holdValueUsd === 'number' && Number.isFinite(p.holdValueUsd) ? p.holdValueUsd : null,
     holdReturnPct:
-      typeof p.holdReturnPct === 'number' && Number.isFinite(p.holdReturnPct) ? p.holdReturnPct : null,
+      typeof p.holdReturnPct === 'number' && Number.isFinite(p.holdReturnPct)
+        ? p.holdReturnPct
+        : null,
   };
 }
 
 function normalizePaperTradeJournalEntry(raw: unknown): PaperTradeJournalEntry | null {
   const t = raw as Partial<PaperTradeJournalEntry> | null;
-  if (!t || typeof t.id !== 'string' || typeof t.at !== 'number' || !Number.isFinite(t.at)) return null;
+  if (!t || typeof t.id !== 'string' || typeof t.at !== 'number' || !Number.isFinite(t.at))
+    return null;
   if (typeof t.assetId !== 'string' || typeof t.symbol !== 'string') return null;
   const side = t.side === 'buy' || t.side === 'sell' ? t.side : null;
   if (!side) return null;
-  const action = t.action === 'BUY' || t.action === 'SELL' || t.action === 'HOLD'
-    ? t.action
-    : side === 'buy' ? 'BUY' : 'SELL';
-  const reasonCode = typeof t.reasonCode === 'string' && t.reasonCode.trim()
-    ? t.reasonCode
-    : action === 'BUY' ? 'BUY_ENTRY_SIGNAL_CONFIRMED' : 'SELL_REBALANCE_SIGNAL_CONFIRMED';
+  const action =
+    t.action === 'BUY' || t.action === 'SELL' || t.action === 'HOLD'
+      ? t.action
+      : side === 'buy'
+        ? 'BUY'
+        : 'SELL';
+  const reasonCode =
+    typeof t.reasonCode === 'string' && t.reasonCode.trim()
+      ? t.reasonCode
+      : action === 'BUY'
+        ? 'BUY_ENTRY_SIGNAL_CONFIRMED'
+        : 'SELL_REBALANCE_SIGNAL_CONFIRMED';
   const reason = typeof t.reason === 'string' ? t.reason : null;
   const strategy: AutoStrategy =
     t.strategy === 'auto' ||
@@ -2850,12 +3367,18 @@ function normalizePaperTradeJournalEntry(raw: unknown): PaperTradeJournalEntry |
     amountUsd: Number.isFinite(Number(t.amountUsd)) ? Number(t.amountUsd) : 0,
     quantity: Number.isFinite(Number(t.quantity)) ? Number(t.quantity) : 0,
     reason,
-    explanation: typeof t.explanation === 'string' && t.explanation.trim() ? t.explanation : reason ?? reasonLabel(reasonCode),
+    explanation:
+      typeof t.explanation === 'string' && t.explanation.trim()
+        ? t.explanation
+        : (reason ?? reasonLabel(reasonCode)),
     notice: typeof t.notice === 'string' && t.notice.trim() ? t.notice : actionNotice(action),
     estimatedCostUsd: Number.isFinite(Number(t.estimatedCostUsd)) ? Number(t.estimatedCostUsd) : 0,
     riskCheckResult: typeof t.riskCheckResult === 'string' ? t.riskCheckResult : null,
     realTrade: false,
-    note: typeof t.note === 'string' && t.note.trim() ? t.note : 'PAPER SIM ONLY - no real order placed',
+    note:
+      typeof t.note === 'string' && t.note.trim()
+        ? t.note
+        : 'PAPER SIM ONLY - no real order placed',
   };
 }
 
@@ -2863,8 +3386,12 @@ function readPaperMonitor(): StoredPaperMonitor {
   const raw = readJsonSetting<Partial<StoredPaperMonitor>>(PAPER_MONITOR_KEY, {});
   return {
     enabled: raw.enabled === true,
-    baselineUsd: typeof raw.baselineUsd === 'number' && Number.isFinite(raw.baselineUsd) ? raw.baselineUsd : null,
-    baselineAt: typeof raw.baselineAt === 'number' && Number.isFinite(raw.baselineAt) ? raw.baselineAt : null,
+    baselineUsd:
+      typeof raw.baselineUsd === 'number' && Number.isFinite(raw.baselineUsd)
+        ? raw.baselineUsd
+        : null,
+    baselineAt:
+      typeof raw.baselineAt === 'number' && Number.isFinite(raw.baselineAt) ? raw.baselineAt : null,
     source: raw.source === 'budget' || raw.source === 'allocator' ? raw.source : 'manual',
     baselinePositions: sanitizePaperPositions(raw.baselinePositions),
   };
@@ -2878,16 +3405,20 @@ function readPaperActivity(): StoredPaperActivity {
   const raw = readJsonSetting<Partial<StoredPaperActivity>>(PAPER_ACTIVITY_KEY, {});
   return {
     trades: Array.isArray(raw.trades)
-      ? raw.trades.flatMap((t) => {
-        const trade = normalizePaperTradeJournalEntry(t);
-        return trade ? [trade] : [];
-      }).slice(0, PAPER_ACTIVITY_CAP)
+      ? raw.trades
+          .flatMap((t) => {
+            const trade = normalizePaperTradeJournalEntry(t);
+            return trade ? [trade] : [];
+          })
+          .slice(0, PAPER_ACTIVITY_CAP)
       : [],
     equity: Array.isArray(raw.equity)
-      ? raw.equity.flatMap((p) => {
-        const point = normalizePaperEquityPoint(p);
-        return point ? [point] : [];
-      }).slice(0, PAPER_EQUITY_CAP)
+      ? raw.equity
+          .flatMap((p) => {
+            const point = normalizePaperEquityPoint(p);
+            return point ? [point] : [];
+          })
+          .slice(0, PAPER_EQUITY_CAP)
       : [],
     events: Array.isArray(raw.events) ? raw.events.slice(0, PAPER_ACTIVITY_CAP) : [],
   };
@@ -2921,6 +3452,11 @@ function savePaperPositions(positions: StoredPaperPosition[]): void {
   if (db) setSetting(PAPER_WALLET_KEY, JSON.stringify(positions), db);
 }
 
+function paperCashForDb(database: Db): number {
+  const value = Number(getSetting(PAPER_CASH_KEY, database));
+  return Number.isFinite(value) && value > 0 ? value : 0;
+}
+
 /** A CoinMeta for price/closes lookups, derived from a stored AssetRef. */
 function paperCoinMeta(asset: AssetRef): CoinMeta {
   return asset.coingeckoId
@@ -2936,14 +3472,22 @@ async function valueStoredPaperPositions(stored: StoredPaperPosition[]): Promise
     prices,
   );
   const byId = new Map(stored.map((p) => [p.asset.id, p.asset]));
+  const cashUsd = db ? paperCashForDb(db) : 0;
   return {
     positions: valued.positions.map((v) => ({
-      asset: byId.get(v.assetId) ?? { id: v.assetId, symbol: v.symbol, name: v.symbol, coinbaseProductId: null, coingeckoId: null },
+      asset: byId.get(v.assetId) ?? {
+        id: v.assetId,
+        symbol: v.symbol,
+        name: v.symbol,
+        coinbaseProductId: null,
+        coingeckoId: null,
+      },
       quantity: v.quantity,
       priceUsd: v.priceUsd,
       valueUsd: v.valueUsd,
     })),
-    totalUsd: valued.totalUsd,
+    cashUsd,
+    totalUsd: valued.totalUsd + cashUsd,
     unpriced: valued.unpriced,
     asOf: Date.now(),
   };
@@ -2971,7 +3515,13 @@ async function paperBudgetSeedAssets(
 
 function fallbackAssetRef(assetId: string): AssetRef {
   const symbol = assetId.toUpperCase();
-  return { id: assetId, symbol, name: symbol, coinbaseProductId: `${symbol}-USD`, coingeckoId: null };
+  return {
+    id: assetId,
+    symbol,
+    name: symbol,
+    coinbaseProductId: `${symbol}-USD`,
+    coingeckoId: null,
+  };
 }
 
 async function knownPaperAllocationAssets(): Promise<AssetRef[]> {
@@ -2986,14 +3536,17 @@ async function paperAutoAllocationTargets(): Promise<{
   source: PaperAutoAllocateSource;
   targets: { asset: AssetRef; weight: number }[];
 }> {
-  const stored = db ? getAllocationPolicy(db) : { targets: [], rebalanceBandPct: currentSettings().rebalanceBandPct };
+  const stored = db
+    ? getAllocationPolicy(db)
+    : { targets: [], rebalanceBandPct: currentSettings().rebalanceBandPct };
   const savedTargets = stored.targets.filter((t) => Number.isFinite(t.weight) && t.weight > 0);
   if (savedTargets.length > 0) {
     const known = await knownPaperAllocationAssets();
     const byId = new Map(known.map((a) => [a.id, a]));
     const bySymbol = new Map(known.map((a) => [a.symbol.toUpperCase(), a]));
     const targets = savedTargets.map((t) => ({
-      asset: byId.get(t.assetId) ?? bySymbol.get(t.assetId.toUpperCase()) ?? fallbackAssetRef(t.assetId),
+      asset:
+        byId.get(t.assetId) ?? bySymbol.get(t.assetId.toUpperCase()) ?? fallbackAssetRef(t.assetId),
       weight: t.weight,
     }));
     return { source: 'targets', targets };
@@ -3036,8 +3589,14 @@ async function paperHoldingsFromStoredPositions(stored: StoredPaperPosition[]): 
   });
 }
 
-async function valueBaselineHold(state: StoredPaperMonitor): Promise<{ valueUsd: number | null; returnPct: number | null }> {
-  if (state.baselinePositions.length === 0 || state.baselineUsd === null || state.baselineUsd <= 0) {
+async function valueBaselineHold(
+  state: StoredPaperMonitor,
+): Promise<{ valueUsd: number | null; returnPct: number | null }> {
+  if (
+    state.baselinePositions.length === 0 ||
+    state.baselineUsd === null ||
+    state.baselineUsd <= 0
+  ) {
     return { valueUsd: null, returnPct: null };
   }
   const hold = await valueStoredPaperPositions(state.baselinePositions);
@@ -3073,7 +3632,8 @@ async function getPaperMonitor(): Promise<PaperMonitorView> {
       ? (wallet.totalUsd / state.baselineUsd - 1) * 100
       : null;
   const hold = await valueBaselineHold(state);
-  const algoVsHoldPct = returnPct !== null && hold.returnPct !== null ? returnPct - hold.returnPct : null;
+  const algoVsHoldPct =
+    returnPct !== null && hold.returnPct !== null ? returnPct - hold.returnPct : null;
   // Profit attribution ($): split total P&L into natural market movement (what
   // buy-and-hold of the starting bag made) and algorithm alpha (what the trades
   // added/subtracted vs holding). market + algo = total, exactly.
@@ -3127,8 +3687,12 @@ async function getPaperActivity(): Promise<PaperActivityView> {
       algoVsHoldPct: monitor.algoVsHoldPct,
       maxDrawdownPct: paperMaxDrawdownPct(activity.equity),
       tradeCount: activity.trades.length,
-      estimatedCostUsd: activity.trades.reduce((sum, t) => sum + Math.max(0, t.estimatedCostUsd), 0),
-      lastEventAt: activity.events[0]?.at ?? activity.trades[0]?.at ?? activity.equity[0]?.at ?? null,
+      estimatedCostUsd: activity.trades.reduce(
+        (sum, t) => sum + Math.max(0, t.estimatedCostUsd),
+        0,
+      ),
+      lastEventAt:
+        activity.events[0]?.at ?? activity.trades[0]?.at ?? activity.equity[0]?.at ?? null,
     },
     asOf: Date.now(),
   };
@@ -3204,7 +3768,12 @@ function paperResultSignature(strategy: AutoStrategy, result: PaperResult): stri
 }
 
 function markPaperAutoApplied(strategy: AutoStrategy, result: PaperResult, now: number): void {
-  if (db) setSetting(PAPER_AUTO_LAST_APPLIED_KEY, JSON.stringify({ at: now, signature: paperResultSignature(strategy, result) }), db);
+  if (db)
+    setSetting(
+      PAPER_AUTO_LAST_APPLIED_KEY,
+      JSON.stringify({ at: now, signature: paperResultSignature(strategy, result) }),
+      db,
+    );
 }
 
 function resetPaperAutoApplied(): void {
@@ -3238,14 +3807,19 @@ function readWorkerState(): KokibotWorkerState {
 }
 
 function saveWorkerState(state: KokibotWorkerState): void {
-  if (db && BUILD_CHANNEL === 'lab') setSetting(KOKIBOT_WORKER_STATE_KEY, JSON.stringify(sanitizeWorkerState(state)), db);
+  if (db && BUILD_CHANNEL === 'lab')
+    setSetting(KOKIBOT_WORKER_STATE_KEY, JSON.stringify(sanitizeWorkerState(state)), db);
 }
 
 function reviewableDecisionCount(state: LearningState, now = Date.now()): number {
   const outcomes = new Set(state.outcomes.map((o) => o.id));
   let count = 0;
   for (const snapshot of state.decisions) {
-    if (snapshot.reviewWindowsDays.some((days) => now - snapshot.at >= days * DAY_MS && !outcomes.has(`${snapshot.id}:${days}`))) {
+    if (
+      snapshot.reviewWindowsDays.some(
+        (days) => now - snapshot.at >= days * DAY_MS && !outcomes.has(`${snapshot.id}:${days}`),
+      )
+    ) {
       count += 1;
     }
   }
@@ -3286,9 +3860,10 @@ async function reviewedLearningState(now = Date.now()): Promise<LearningState> {
   const next = sanitizeLearningState({
     ...state,
     outcomes,
-    lessons: newOutcomes.length > 0
-      ? updateLearningLessons(state.lessons, state.decisions, newOutcomes, now)
-      : state.lessons,
+    lessons:
+      newOutcomes.length > 0
+        ? updateLearningLessons(state.lessons, state.decisions, newOutcomes, now)
+        : state.lessons,
   });
   saveLearningState(next);
   return next;
@@ -3313,7 +3888,8 @@ async function recordLearningSnapshots(
     regime: longTermCache?.signals[0]?.regime ?? 'unknown',
     guardrails,
     taxDragUsd: result.skippedTrades.reduce(
-      (sum, skipped) => sum + (skipped.reason.toLowerCase().includes('tax') ? skipped.amountUsd : 0),
+      (sum, skipped) =>
+        sum + (skipped.reason.toLowerCase().includes('tax') ? skipped.amountUsd : 0),
       0,
     ),
   });
@@ -3321,11 +3897,18 @@ async function recordLearningSnapshots(
   saveLearningState(appendLearningDecisions(readLearningState(), decisions));
 }
 
-async function buildWorkerTelemetry(state: LearningState, labStatus: string | null): Promise<KokibotWorkerTelemetry> {
+async function buildWorkerTelemetry(
+  state: LearningState,
+  labStatus: string | null,
+): Promise<KokibotWorkerTelemetry> {
   const activity = await getPaperActivity();
   const inbox = readResearchInboxState();
-  const rejectedResearchCount = inbox.results.filter((r) => r.outOfSampleVerdict === 'rejected_overfit').length;
-  const pendingResearchCount = inbox.hypotheses.filter((h) => h.status === 'queued' || h.status === 'ready_to_test').length;
+  const rejectedResearchCount = inbox.results.filter(
+    (r) => r.outOfSampleVerdict === 'rejected_overfit',
+  ).length;
+  const pendingResearchCount = inbox.hypotheses.filter(
+    (h) => h.status === 'queued' || h.status === 'ready_to_test',
+  ).length;
   const regimeSignal = longTermCache?.signals[0] ?? null;
   return {
     paper: {
@@ -3347,7 +3930,10 @@ async function buildWorkerTelemetry(state: LearningState, labStatus: string | nu
   };
 }
 
-async function runKokibotWorkerChecks(force = true, labStatus: string | null = null): Promise<KokibotWorkerState> {
+async function runKokibotWorkerChecks(
+  force = true,
+  labStatus: string | null = null,
+): Promise<KokibotWorkerState> {
   if (BUILD_CHANNEL !== 'lab') return { ...DEFAULT_WORKER_STATE, proposals: [], runs: [] };
   const current = readWorkerState();
   const now = Date.now();
@@ -3363,7 +3949,11 @@ async function runKokibotWorkerChecks(force = true, labStatus: string | null = n
 
 async function getKokibotCrew(
   forceWorkerChecks = false,
-  options: { refreshLabStatus?: boolean; refreshReadiness?: boolean; reviewOutcomes?: boolean } = {},
+  options: {
+    refreshLabStatus?: boolean;
+    refreshReadiness?: boolean;
+    reviewOutcomes?: boolean;
+  } = {},
 ): Promise<KokibotCrewReport> {
   const state = options.reviewOutcomes ? await reviewedLearningState() : readLearningState();
   const auto = getAutoTrade();
@@ -3378,7 +3968,9 @@ async function getKokibotCrew(
   } else {
     labStatus = null;
   }
-  const workerState = forceWorkerChecks ? await runKokibotWorkerChecks(true, labStatus) : readWorkerState();
+  const workerState = forceWorkerChecks
+    ? await runKokibotWorkerChecks(true, labStatus)
+    : readWorkerState();
   const autoAppliedWorkerState = markControllerAutoApplyProposals(
     workerState,
     BUILD_CHANNEL,
@@ -3400,7 +3992,9 @@ async function getKokibotCrew(
   });
   const readiness =
     options.refreshReadiness && auto.resolvedStrategy && auto.resolvedStrategy !== 'passive'
-      ? (await latestReadinessForStrategy(auto.resolvedStrategy))?.realism.reports[auto.resolvedStrategy]?.status ?? null
+      ? ((await latestReadinessForStrategy(auto.resolvedStrategy))?.realism.reports[
+          auto.resolvedStrategy
+        ]?.status ?? null)
       : null;
   return buildKokibotCrewReport({
     buildChannel: BUILD_CHANNEL,
@@ -3433,8 +4027,10 @@ async function setKokibotAutonomy(enabled: boolean): Promise<KokibotCrewReport> 
   saveLearningState({
     ...state,
     autonomyEnabled: BUILD_CHANNEL === 'lab' && enabled,
-    autonomousWorkersEnabled: BUILD_CHANNEL === 'lab' && enabled ? state.autonomousWorkersEnabled : false,
-    controllerAutoApplyEnabled: BUILD_CHANNEL === 'lab' && enabled ? state.controllerAutoApplyEnabled : false,
+    autonomousWorkersEnabled:
+      BUILD_CHANNEL === 'lab' && enabled ? state.autonomousWorkersEnabled : false,
+    controllerAutoApplyEnabled:
+      BUILD_CHANNEL === 'lab' && enabled ? state.controllerAutoApplyEnabled : false,
   });
   return getKokibotCrew(false, { reviewOutcomes: false });
 }
@@ -3458,7 +4054,8 @@ async function setKokibotControllerAutoApply(enabled: boolean): Promise<KokibotC
 }
 
 function readResearchInboxState(): ResearchInboxState {
-  if (!db || BUILD_CHANNEL !== 'lab') return { ...DEFAULT_RESEARCH_INBOX_STATE, hypotheses: [], results: [] };
+  if (!db || BUILD_CHANNEL !== 'lab')
+    return { ...DEFAULT_RESEARCH_INBOX_STATE, hypotheses: [], results: [] };
   const raw = getSetting(RESEARCH_INBOX_KEY, db);
   if (!raw) return { ...DEFAULT_RESEARCH_INBOX_STATE, hypotheses: [], results: [] };
   try {
@@ -3469,7 +4066,8 @@ function readResearchInboxState(): ResearchInboxState {
 }
 
 function saveResearchInboxState(state: ResearchInboxState): void {
-  if (db && BUILD_CHANNEL === 'lab') setSetting(RESEARCH_INBOX_KEY, JSON.stringify(sanitizeResearchInboxState(state)), db);
+  if (db && BUILD_CHANNEL === 'lab')
+    setSetting(RESEARCH_INBOX_KEY, JSON.stringify(sanitizeResearchInboxState(state)), db);
 }
 
 function researchInboxView(state = readResearchInboxState()): ResearchInboxView {
@@ -3485,7 +4083,8 @@ function addResearchHypothesis(input: ResearchHypothesisInput): ResearchInboxVie
   if (BUILD_CHANNEL !== 'lab') return researchInboxView();
   const note = typeof input.note === 'string' ? input.note.trim() : '';
   if (!note) return researchInboxView();
-  const source = input.source === 'screenshot' || input.source === 'reddit_api' ? input.source : 'manual_note';
+  const source =
+    input.source === 'screenshot' || input.source === 'reddit_api' ? input.source : 'manual_note';
   const hypothesis = createResearchHypothesis({ source, note, link: input.link ?? null });
   const next = appendResearchHypothesis(readResearchInboxState(), hypothesis);
   saveResearchInboxState(next);
@@ -3505,13 +4104,42 @@ async function validateResearchHypothesis(hypothesisId: string): Promise<Researc
       hypothesisId: hypothesis.id,
       ranAt: now,
       testName: 'Vol Filter Validation',
-      tunedPeriod: { rawReturnPct: 0, filteredReturnPct: 0, edgePct: 0, rawMaxDrawdownPct: 0, filteredMaxDrawdownPct: 0, falseSignalReductionPct: 0 },
-      untouchedPeriod: { rawReturnPct: 0, filteredReturnPct: 0, edgePct: 0, rawMaxDrawdownPct: 0, filteredMaxDrawdownPct: 0, falseSignalReductionPct: 0 },
-      crossAsset: { rawReturnPct: 0, filteredReturnPct: 0, edgePct: 0, rawMaxDrawdownPct: 0, filteredMaxDrawdownPct: 0, falseSignalReductionPct: 0 },
-      costShock: { rawReturnPct: 0, filteredReturnPct: 0, edgePct: 0, rawMaxDrawdownPct: 0, filteredMaxDrawdownPct: 0, falseSignalReductionPct: 0 },
+      tunedPeriod: {
+        rawReturnPct: 0,
+        filteredReturnPct: 0,
+        edgePct: 0,
+        rawMaxDrawdownPct: 0,
+        filteredMaxDrawdownPct: 0,
+        falseSignalReductionPct: 0,
+      },
+      untouchedPeriod: {
+        rawReturnPct: 0,
+        filteredReturnPct: 0,
+        edgePct: 0,
+        rawMaxDrawdownPct: 0,
+        filteredMaxDrawdownPct: 0,
+        falseSignalReductionPct: 0,
+      },
+      crossAsset: {
+        rawReturnPct: 0,
+        filteredReturnPct: 0,
+        edgePct: 0,
+        rawMaxDrawdownPct: 0,
+        filteredMaxDrawdownPct: 0,
+        falseSignalReductionPct: 0,
+      },
+      costShock: {
+        rawReturnPct: 0,
+        filteredReturnPct: 0,
+        edgePct: 0,
+        rawMaxDrawdownPct: 0,
+        filteredMaxDrawdownPct: 0,
+        falseSignalReductionPct: 0,
+      },
       outOfSampleVerdict: 'unsupported',
       costSlippageVerdict: 'unsupported',
-      recommendation: 'This hypothesis is queued for research, but only Vol Filter Validation is implemented in this pass.',
+      recommendation:
+        'This hypothesis is queued for research, but only Vol Filter Validation is implemented in this pass.',
     });
     saveResearchInboxState(unsupported);
     return researchInboxView(unsupported);
@@ -3559,7 +4187,8 @@ async function runPaperAutoTrade(now: number): Promise<PaperAutoTradeRun | null>
     lessons: state.lessons,
     proposals: workerState.proposals,
   });
-  const strategy = controller.strategy === 'auto' ? baseStrategy : (controller.strategy as ResolvedAutoStrategy);
+  const strategy =
+    controller.strategy === 'auto' ? baseStrategy : (controller.strategy as ResolvedAutoStrategy);
   let policy = policyForStrategy(strategy, holdings);
   const overlay = await candidateOverlayForStrategy(strategy, holdings, policy, sizing);
   const planningHoldings = overlay ? [...holdings, ...overlay.candidateHoldings] : holdings;
@@ -3576,18 +4205,30 @@ async function runPaperAutoTrade(now: number): Promise<PaperAutoTradeRun | null>
   const profitability = applyProfitabilityGate(
     guarded.intents,
     profile,
-    expectedEdgePctForPaperTrade(strategy, bt),
+    historicalNetEdgeEstimatePctForPaperTrade(strategy, bt),
     (intent) => sellTaxDragUsd(intent, planningHoldings, now),
     { riskState, marketQuality },
   );
   const profitWarnings =
     profitability.skippedTrades.length > 0
-      ? [`${profitability.skippedTrades.length} paper move${profitability.skippedTrades.length === 1 ? '' : 's'} blocked by profitability/tax gate.`]
+      ? [
+          `${profitability.skippedTrades.length} paper move${profitability.skippedTrades.length === 1 ? '' : 's'} blocked by profitability/tax gate.`,
+        ]
       : [];
-  const result = simulateRebalance(planningHoldings, profitability.intents, now, () => randomUUID(), {
-    skippedTrades: [...guarded.skippedTrades, ...profitability.skippedTrades],
-    warnings: [...guarded.warnings, ...profitWarnings, ...controller.notes.filter((note) => controller.applied && note)],
-  });
+  const result = simulateRebalance(
+    planningHoldings,
+    profitability.intents,
+    now,
+    () => randomUUID(),
+    {
+      skippedTrades: [...guarded.skippedTrades, ...profitability.skippedTrades],
+      warnings: [
+        ...guarded.warnings,
+        ...profitWarnings,
+        ...controller.notes.filter((note) => controller.applied && note),
+      ],
+    },
+  );
   return { result, strategy, guardrails: controller.guardrails };
 }
 
@@ -3606,10 +4247,14 @@ async function setPaperMonitor(enabled: boolean): Promise<PaperMonitorView> {
   const prev = readPaperMonitor();
   const next: StoredPaperMonitor = {
     enabled,
-    baselineUsd: enabled && (prev.baselineUsd === null || prev.baselineUsd <= 0) ? wallet.totalUsd : prev.baselineUsd,
+    baselineUsd:
+      enabled && (prev.baselineUsd === null || prev.baselineUsd <= 0)
+        ? wallet.totalUsd
+        : prev.baselineUsd,
     baselineAt: enabled && prev.baselineAt === null ? Date.now() : prev.baselineAt,
     source: prev.source,
-    baselinePositions: enabled && prev.baselinePositions.length === 0 ? currentPositions : prev.baselinePositions,
+    baselinePositions:
+      enabled && prev.baselinePositions.length === 0 ? currentPositions : prev.baselinePositions,
   };
   savePaperMonitor(next);
   if (enabled && next.baselineUsd !== null && wallet.totalUsd > 0) {
@@ -3621,7 +4266,8 @@ async function setPaperMonitor(enabled: boolean): Promise<PaperMonitorView> {
 
 async function startPaperRun(): Promise<PaperActivityView> {
   const positions = listPaperPositions();
-  const source: StoredPaperMonitor['source'] = positions.length > 0 ? readPaperMonitor().source : 'manual';
+  const source: StoredPaperMonitor['source'] =
+    positions.length > 0 ? readPaperMonitor().source : 'manual';
   if (positions.length === 0) {
     appendPaperEvent({
       at: Date.now(),
@@ -3676,7 +4322,9 @@ async function endPaperRun(): Promise<PaperActivityView> {
   return getPaperActivity();
 }
 
-async function seedPaperWalletEvenBudget(input: PaperBudgetSeedInput): Promise<PaperBudgetSeedResult> {
+async function seedPaperWalletEvenBudget(
+  input: PaperBudgetSeedInput,
+): Promise<PaperBudgetSeedResult> {
   const budgetUsd = Number(input?.budgetUsd);
   const requestedSource = input?.source === 'tracked' ? input.source : undefined;
   const { source, assets } = await paperBudgetSeedAssets(requestedSource);
@@ -3734,7 +4382,9 @@ async function seedPaperWalletEvenBudget(input: PaperBudgetSeedInput): Promise<P
   };
 }
 
-async function autoAllocatePaperWallet(input: PaperAutoAllocateInput): Promise<PaperAutoAllocateResult> {
+async function autoAllocatePaperWallet(
+  input: PaperAutoAllocateInput,
+): Promise<PaperAutoAllocateResult> {
   const amountUsd = Number(input?.amountUsd);
   const { source, targets } = await paperAutoAllocationTargets();
   const emptyResult = async (): Promise<PaperAutoAllocateResult> => ({
@@ -3766,7 +4416,10 @@ async function autoAllocatePaperWallet(input: PaperAutoAllocateInput): Promise<P
       amountUsd: allocationUsd,
     };
   });
-  const storedAdds: StoredPaperPosition[] = additions.map(({ asset, quantity }) => ({ asset, quantity }));
+  const storedAdds: StoredPaperPosition[] = additions.map(({ asset, quantity }) => ({
+    asset,
+    quantity,
+  }));
   savePaperPositions(mergePaperPositionAdds(listPaperPositions(), storedAdds));
 
   const now = Date.now();
@@ -3822,7 +4475,13 @@ async function setPaperPosition(input: PaperPositionInput): Promise<PaperWalletV
     if (quantity > 0) rest.push({ asset, quantity });
     savePaperPositions(rest);
     const monitor = readPaperMonitor();
-    savePaperMonitor({ ...monitor, baselineUsd: null, baselineAt: null, source: 'manual', baselinePositions: [] });
+    savePaperMonitor({
+      ...monitor,
+      baselineUsd: null,
+      baselineAt: null,
+      source: 'manual',
+      baselinePositions: [],
+    });
     savePaperActivity({ trades: [], equity: [], events: [] });
   }
   return getPaperWallet();
@@ -3830,7 +4489,13 @@ async function setPaperPosition(input: PaperPositionInput): Promise<PaperWalletV
 
 async function clearPaperWallet(): Promise<PaperWalletView> {
   savePaperPositions([]);
-  savePaperMonitor({ enabled: false, baselineUsd: null, baselineAt: null, source: 'manual', baselinePositions: [] });
+  savePaperMonitor({
+    enabled: false,
+    baselineUsd: null,
+    baselineAt: null,
+    source: 'manual',
+    baselinePositions: [],
+  });
   savePaperActivity({ trades: [], equity: [], events: [] });
   return getPaperWallet();
 }
@@ -3891,7 +4556,8 @@ async function applyCandidateSleeve(
     return {
       wallet: await getPaperWallet(),
       applied: false,
-      reason: 'Your paper wallet is empty. Fund Paper first with manual coins, tracked-coin budget spread, or Auto allocator.',
+      reason:
+        'Your paper wallet is empty. Fund Paper first with manual coins, tracked-coin budget spread, or Auto allocator.',
     };
   }
   const prices = await priceAssets([...positions.map((p) => p.asset), asset]);
@@ -3909,7 +4575,8 @@ async function applyCandidateSleeve(
     return {
       wallet: await getPaperWallet(),
       applied: false,
-      reason: 'Could not rotate — the paper wallet is unpriced or the candidate price is unavailable.',
+      reason:
+        'Could not rotate — the paper wallet is unpriced or the candidate price is unavailable.',
     };
   }
   const assetById = new Map(positions.map((p) => [p.asset.id, p.asset]));
@@ -3931,10 +4598,16 @@ async function applyCandidateSleeve(
   return { wallet: await getPaperWallet(), applied: true };
 }
 
-async function applyRecommendationToPaper(input: ApplyRecommendationInput): Promise<ApplyRecommendationResult> {
+async function applyRecommendationToPaper(
+  input: ApplyRecommendationInput,
+): Promise<ApplyRecommendationResult> {
   const asset = input ? sanitizeAssetRef(input.asset) : null;
   if (!asset) return { wallet: await getPaperWallet(), applied: false, reason: 'Invalid asset.' };
-  return applyCandidateSleeve(asset, Number(input.priceUsd) || 0, 'Manual apply from Recommendations.');
+  return applyCandidateSleeve(
+    asset,
+    Number(input.priceUsd) || 0,
+    'Manual apply from Recommendations.',
+  );
 }
 
 /** When auto-apply is on + paper armed, rotate the top candidate in on a cooldown. */
@@ -3945,7 +4618,8 @@ async function maybeAutoApplyRecommendation(now: number): Promise<void> {
   const last = Number(getSetting(RECOMMEND_AUTO_LAST_KEY, db)) || 0;
   if (now - last < RECOMMEND_AUTO_COOLDOWN_MS) return;
   const top = (await scoredRecommendations()).find((c) => c.action === 'BUY');
-  if (top) await applyCandidateSleeve(top.asset, top.priceUsd, `Auto-applied (score ${top.score}/100).`);
+  if (top)
+    await applyCandidateSleeve(top.asset, top.priceUsd, `Auto-applied (score ${top.score}/100).`);
   setSetting(RECOMMEND_AUTO_LAST_KEY, String(now), db);
 }
 
@@ -3956,14 +4630,13 @@ async function runPaperBacktest(input: PaperBacktestInput): Promise<PaperBacktes
   const days = Math.max(2, Math.min(365, Math.floor(Number(input?.days) || 90)));
   const cadence = Math.max(1, Math.min(days, Math.floor(Number(input?.rebalanceEveryDays) || 7)));
 
-  // Fetch each asset's daily closes (cached; cold fetches spaced to dodge 429s),
-  // trimmed to the requested window.
-  const closesById: Record<string, number[]> = {};
+  // Fetch completed timestamped bars, then align by UTC interval key.
+  const barsById: Record<string, MarketBar[]> = {};
   for (let i = 0; i < stored.length; i++) {
     const coin = paperCoinMeta(stored[i]!.asset);
     if (i > 0) await sleep(LONG_TERM_FETCH_GAP_MS);
-    const closes = await getClosesCached(coin);
-    if (closes.length > 0) closesById[stored[i]!.asset.id] = closes.slice(-days);
+    const bars = await getBarsCached(coin);
+    if (bars.length > 0) barsById[stored[i]!.asset.id] = bars.slice(-days);
   }
 
   const positions: PaperWalletPosition[] = stored.map((p) => ({
@@ -3974,9 +4647,12 @@ async function runPaperBacktest(input: PaperBacktestInput): Promise<PaperBacktes
   const band = currentSettings().rebalanceBandPct;
   const stored2 = db ? getAllocationPolicy(db) : { targets: [], rebalanceBandPct: band };
   const targets = input?.useAllocationTargets ? stored2.targets : undefined;
-  return backtestPaperWallet(positions, closesById, {
+  const dataset = buildDecisionMarketDataset(
+    barsById,
+    positions.map((position) => position.assetId),
+  );
+  return backtestPaperWallet(positions, dataset, {
     rebalanceEveryDays: cadence,
-    now: Date.now(),
     ...(targets && targets.length > 0 ? { targets } : {}),
   });
 }
@@ -3986,18 +4662,62 @@ async function runPaperBacktest(input: PaperBacktestInput): Promise<PaperBacktes
 // ---------------------------------------------------------------------------
 
 const COINBASE_CREDENTIALS_MARKER = 'credentials.coinbase.v2';
+const COINBASE_STATUS_SETTING = 'credentials.coinbase.v3.status';
+const COINBASE_LAST_SYNC_AT_SETTING = 'coinbase.last_sync_at';
 const GEMINI_CREDENTIALS_MARKER = 'credentials.gemini.v2';
+
+function coinbaseIdentityFingerprint(kind: 'key' | 'portfolio', value: string): string {
+  return createHash('sha256').update(`kokincrypto:${kind}:`).update(value).digest('hex');
+}
+
+function coinbaseWalletIdentity(
+  keyName: string,
+  portfolioUuid: string | null,
+): WalletCoinbaseIdentity {
+  return {
+    keyFingerprint: coinbaseIdentityFingerprint('key', keyName),
+    portfolioFingerprint: portfolioUuid
+      ? coinbaseIdentityFingerprint('portfolio', portfolioUuid)
+      : null,
+  };
+}
+
+function duplicateCoinbaseWallet(identity: WalletCoinbaseIdentity): WalletProfileRecord | null {
+  const manifest = currentManifest();
+  if (!manifest || activeWalletId === null) return null;
+  return findWalletWithCoinbaseIdentity(manifest, identity, activeWalletId);
+}
+
+function saveActiveCoinbaseIdentity(identity: WalletCoinbaseIdentity | null): void {
+  const manifest = currentManifest();
+  if (!manifest || activeWalletId === null) return;
+  saveWalletManifestAtomic(
+    walletManifestPath(),
+    setWalletCoinbaseIdentity(manifest, activeWalletId, identity),
+  );
+}
+
+function duplicateCoinbaseError(wallet: WalletProfileRecord): string {
+  return `That Coinbase account is already connected to “${wallet.name}”. Switch to that wallet, or create a key for a different Coinbase portfolio.`;
+}
 
 function credentialConfigured(marker: string, database: Db | null = db): boolean {
   return database ? getSetting(marker, database) === '1' : false;
 }
 
-function setCredentialConfigured(marker: string, configured: boolean, database: Db | null = db): void {
+function setCredentialConfigured(
+  marker: string,
+  configured: boolean,
+  database: Db | null = db,
+): void {
   if (database) setSetting(marker, configured ? '1' : '0', database);
 }
 
 /** Read the single Coinbase credential record only for a user-triggered sync. */
-async function coinbaseCreds(): Promise<{ credentials: CoinbaseCredentials | null; error: string | null }> {
+async function coinbaseCreds(): Promise<{
+  credentials: CoinbaseCredentials | null;
+  error: string | null;
+}> {
   if (!credentialConfigured(COINBASE_CREDENTIALS_MARKER)) {
     return { credentials: null, error: 'Not connected' };
   }
@@ -4013,57 +4733,272 @@ async function coinbaseCreds(): Promise<{ credentials: CoinbaseCredentials | nul
 }
 
 async function getCoinbaseStatus(): Promise<CoinbaseStatus> {
-  return { connected: credentialConfigured(COINBASE_CREDENTIALS_MARKER) };
+  return coinbaseStatusFromMarkers(
+    credentialConfigured(COINBASE_CREDENTIALS_MARKER),
+    db ? getSetting(COINBASE_STATUS_SETTING, db) : null,
+  );
 }
 
-function coinbaseAccountHttp(credentials: CoinbaseCredentials): HttpClient {
+function saveCoinbaseStatus(state: PersistedCoinbaseStatus, database: Db | null = db): void {
+  if (database) setSetting(COINBASE_STATUS_SETTING, JSON.stringify(state), database);
+}
+
+function coinbaseDiagnostics(
+  algorithm: CoinbaseKeyAlgorithm | null,
+  keyFormat: CoinbaseKeyFormat | null,
+  keyNameValid: boolean,
+): CoinbaseAuthDiagnostics {
+  return {
+    algorithm,
+    keyFormat,
+    keyNameValid,
+    clockOffsetMs: coinbaseClockOffsetMs,
+    permissionHttpStatus: null,
+    accountsHttpStatus: null,
+    traceId: null,
+    appVersion: app.getVersion(),
+    appRevision: BUILD_REVISION,
+    buildChannel: BUILD_CHANNEL,
+  };
+}
+
+function coinbaseAccountHttp(
+  credentials: CoinbaseCredentials,
+  offsetMs: number = coinbaseClockOffsetMs ?? 0,
+): HttpClient {
   return createFullHttpClient({
-    fetch: createCoinbaseSignedFetch(credentials),
+    fetch: createCoinbaseSignedFetch(credentials, () => Date.now() + offsetMs),
     ...(rateRegistry ? { rateLimiter: rateRegistry.forDomain(COINBASE_API_HOST) } : {}),
   });
 }
 
-async function probeCoinbase(http: HttpClient): Promise<string | null> {
-  const probe = await http.getJson(`https://${COINBASE_API_HOST}/api/v3/brokerage/accounts?limit=1`);
-  if (probe.ok) return null;
-  const hint = probe.status === 401 ? 'invalid or non-read key?' : `HTTP ${probe.status}`;
-  return `Coinbase request failed (${hint})`;
+async function refreshCoinbaseClock(): Promise<number | null> {
+  if (!coinbaseHttp) return coinbaseClockOffsetMs;
+  const clock = await fetchCoinbaseClockOffset(coinbaseHttp);
+  if (clock.offsetMs !== null) coinbaseClockOffsetMs = clock.offsetMs;
+  return coinbaseClockOffsetMs;
 }
 
 async function importCoinbaseWithHttp(
   http: HttpClient,
   epoch: number,
   dbRef: Db | null,
+  diagnostics: CoinbaseAuthDiagnostics,
 ): Promise<CoinbaseSyncResult> {
-  if (!dbRef) return { imported: 0, error: 'No database', portfolio: await getPortfolioView() };
+  if (!dbRef) {
+    return {
+      imported: 0,
+      error: 'No database',
+      errorCode: 'sync',
+      diagnostics,
+      portfolio: await getPortfolioView(),
+    };
+  }
   try {
-    const { lots, disposals } = await importCoinbaseLedger({
+    const profileId = activeWalletId;
+    if (!profileId) throw new Error('No active wallet profile is available for this import.');
+    const imported = await importCoinbaseIntoDb(
       http,
-      method: currentSettings().costBasisMethod,
-    });
+      { profileId, database: dbRef },
+      currentSettings().costBasisMethod,
+      () => epoch === walletEpoch,
+    );
     if (epoch !== walletEpoch) {
       return {
         imported: 0,
         error: 'Wallet was switched during sync — cancelled.',
+        errorCode: 'sync',
+        diagnostics,
         portfolio: await getPortfolioView(),
       };
     }
-    const persist = dbRef.transaction(() => {
-      deleteLotsBySource('coinbase', dbRef);
-      deleteDisposalsBySource('coinbase', dbRef);
-      saveTaxLots(lots, dbRef);
-      insertDisposals(disposals, dbRef);
-    });
-    persist();
     void recordSnapshot();
-    return { imported: lots.length, error: null, portfolio: await getPortfolioView() };
+    return {
+      imported,
+      error: null,
+      errorCode: null,
+      diagnostics,
+      portfolio: await getPortfolioView(),
+    };
   } catch (error) {
     return {
       imported: 0,
       error: error instanceof Error ? error.message : String(error),
+      errorCode: 'sync',
+      diagnostics,
       portfolio: await getPortfolioView(),
     };
   }
+}
+
+async function importCoinbaseIntoDb(
+  http: HttpClient,
+  context: WalletOperationContext & { database: Db },
+  method: UserSettings['costBasisMethod'],
+  canPersist: () => boolean = () => true,
+): Promise<number> {
+  const { profileId, database: targetDb } = context;
+  const jobId = randomUUID();
+  const startedAt = Date.now();
+  let ledger: Awaited<ReturnType<typeof importCoinbaseLedger>>;
+  try {
+    ledger = await importCoinbaseLedger({ http, method });
+  } catch (error) {
+    const failureReason = error instanceof Error ? error.message : 'Coinbase import failed.';
+    stageCoinbaseImport(
+      {
+        id: jobId,
+        profileId,
+        status: 'failed',
+        costBasisMethod: method,
+        startedAt,
+        completedAt: Date.now(),
+        discrepancyCount: 0,
+        error: failureReason,
+        completionState: 'failed',
+        failureReason,
+      },
+      [],
+      [],
+      [],
+      targetDb,
+    );
+    appendRuntimeIncident(
+      {
+        id: `coinbase-import:${jobId}`,
+        profileId,
+        runId: jobId,
+        kind: 'provider_invalid',
+        severity: 'blocking',
+        source: 'coinbase_import',
+        detailJson: JSON.stringify({ message: failureReason }),
+        occurredAt: Date.now(),
+        resolvedAt: null,
+        resolution: null,
+      },
+      targetDb,
+    );
+    throw error;
+  }
+  const { lots, disposals, reconciliation, completion } = ledger;
+  if (!canPersist()) throw new Error('Wallet was switched during sync — cancelled.');
+  const now = Date.now();
+  const stage = targetDb.transaction(() => {
+    for (const lot of lots) {
+      upsertCanonicalAssetMapping(
+        {
+          id: lot.asset.id,
+          symbol: lot.asset.symbol,
+          name: lot.asset.name,
+          coinbaseCurrencyId: lot.asset.symbol.toUpperCase(),
+          coinbaseProductId: lot.asset.coinbaseProductId,
+          coingeckoId: lot.asset.coingeckoId,
+        },
+        'coinbase',
+        lot.asset.symbol.toUpperCase(),
+        'verified',
+        now,
+        targetDb,
+        { source: 'validated_coinbase_account_import', importJobId: jobId },
+      );
+    }
+    stageCoinbaseImport(
+      {
+        id: jobId,
+        profileId,
+        status: reconciliation.length > 0 ? 'needs_resolution' : 'staging',
+        costBasisMethod: method,
+        startedAt: now,
+        completedAt: null,
+        discrepancyCount: reconciliation.length,
+        error: null,
+        accountPageCount: completion.accountPages,
+        accountRowCount: completion.accountRows,
+        fillPageCount: completion.fillPages,
+        fillRowCount: completion.fillRows,
+        completionState: completion.status,
+        datasetHash: completion.datasetHash,
+        failureReason: null,
+      },
+      lots,
+      disposals,
+      reconciliation.map((item, index) => ({
+        id: `${jobId}:${index}`,
+        jobId,
+        currency: item.currency,
+        kind: item.kind,
+        quantity: String(item.quantity),
+        resolution: null,
+        resolvedAt: null,
+      })),
+      targetDb,
+    );
+  });
+  stage();
+  if (reconciliation.length > 0) {
+    throw new Error(
+      `Coinbase import was staged but not applied because ${reconciliation.length} balance reconciliation issue${reconciliation.length === 1 ? '' : 's'} require review. Existing portfolio data was left unchanged. Import job: ${jobId}.`,
+    );
+  }
+  const persist = targetDb.transaction(() => {
+    deleteLotsBySource('coinbase', targetDb);
+    deleteDisposalsBySource('coinbase', targetDb);
+    saveTaxLots(lots, targetDb);
+    insertDisposals(disposals, targetDb);
+    setSetting(COINBASE_LAST_SYNC_AT_SETTING, String(now), targetDb);
+    finalizeCoinbaseImportJob(jobId, 'promoted', now, null, targetDb);
+  });
+  persist();
+  return lots.length;
+}
+
+function getCoinbaseImportDiscrepancies(): CoinbaseImportDiscrepancyView[] {
+  if (!db) return [];
+  const profileId = activeWalletId ?? 'legacy';
+  return listCoinbaseImportDiscrepancies(profileId, db).map((item) => ({
+    id: item.id,
+    jobId: item.jobId,
+    currency: item.currency,
+    kind: item.kind,
+    quantity: item.quantity,
+  }));
+}
+
+async function resolveCoinbaseImport(
+  input: CoinbaseImportResolutionInput,
+): Promise<CoinbaseImportResolutionResult> {
+  const dbRef = db;
+  const jobId = typeof input?.jobId === 'string' ? input.jobId.trim() : '';
+  const action = input?.action;
+  if (!dbRef || !jobId || (action !== 'accept_adjustment' && action !== 'cancel')) {
+    return { ok: false, error: 'Invalid Coinbase import resolution.', portfolio: await getPortfolioView() };
+  }
+  const staged = loadStagedCoinbaseImport(jobId, dbRef);
+  const profileId = activeWalletId ?? 'legacy';
+  if (!staged || staged.job.profileId !== profileId || staged.job.status !== 'needs_resolution') {
+    return { ok: false, error: 'That staged Coinbase import is no longer available.', portfolio: await getPortfolioView() };
+  }
+  const now = Date.now();
+  if (action === 'cancel') {
+    const cancel = dbRef.transaction(() => {
+      resolveCoinbaseImportDiscrepancies(jobId, 'cancelled', now, dbRef);
+      finalizeCoinbaseImportJob(jobId, 'cancelled', now, null, dbRef);
+    });
+    cancel();
+    return { ok: true, error: null, portfolio: await getPortfolioView() };
+  }
+  const promote = dbRef.transaction(() => {
+    deleteLotsBySource('coinbase', dbRef);
+    deleteDisposalsBySource('coinbase', dbRef);
+    saveTaxLots(staged.lots, dbRef);
+    insertDisposals(staged.disposals, dbRef);
+    resolveCoinbaseImportDiscrepancies(jobId, 'accepted_adjustment', now, dbRef);
+    finalizeCoinbaseImportJob(jobId, 'promoted', now, null, dbRef);
+    setSetting(COINBASE_LAST_SYNC_AT_SETTING, String(now), dbRef);
+  });
+  promote();
+  void recordSnapshot();
+  return { ok: true, error: null, portfolio: await getPortfolioView() };
 }
 
 async function connectCoinbase(input: CoinbaseConnectInput): Promise<CoinbaseConnectResult> {
@@ -4074,16 +5009,56 @@ async function connectCoinbase(input: CoinbaseConnectInput): Promise<CoinbaseCon
   return connectAndSyncCoinbase(input, {
     status: getCoinbaseStatus,
     portfolio: getPortfolioView,
-    async validate(credentials) {
-      if (!storeRef || !dbRef) return 'Secure credential storage is unavailable.';
-      const http = coinbaseAccountHttp(credentials);
-      const error = await probeCoinbase(http);
-      if (error) return error;
-      if (epoch !== walletEpoch) return 'Wallet was switched during connection — cancelled.';
+    diagnostics: coinbaseDiagnostics,
+    async validate(credentials, metadata) {
+      let diagnostics = coinbaseDiagnostics(metadata.algorithm, metadata.keyFormat, true);
+      if (!storeRef || !dbRef) {
+        return {
+          ok: false,
+          error: 'Secure credential storage is unavailable.',
+          errorCode: 'keychain',
+          diagnostics,
+        };
+      }
+      const duplicateKey = duplicateCoinbaseWallet(
+        coinbaseWalletIdentity(credentials.keyName, null),
+      );
+      if (duplicateKey) {
+        return {
+          ok: false,
+          error: duplicateCoinbaseError(duplicateKey),
+          errorCode: 'duplicate_coinbase_connection',
+          diagnostics,
+        };
+      }
+      const measuredOffset = await refreshCoinbaseClock();
+      diagnostics = { ...diagnostics, clockOffsetMs: measuredOffset };
+      const http = coinbaseAccountHttp(credentials, measuredOffset ?? 0);
+      const probe = await authenticateCoinbase(http, diagnostics);
+      if (!probe.ok) return probe;
+      const duplicatePortfolio = duplicateCoinbaseWallet(
+        coinbaseWalletIdentity(credentials.keyName, probe.portfolioUuid),
+      );
+      if (duplicatePortfolio) {
+        return {
+          ok: false,
+          error: duplicateCoinbaseError(duplicatePortfolio),
+          errorCode: 'duplicate_coinbase_connection',
+          diagnostics: probe.diagnostics,
+        };
+      }
+      if (epoch !== walletEpoch) {
+        return {
+          ok: false,
+          error: 'Wallet was switched during connection — cancelled.',
+          errorCode: 'sync',
+          diagnostics: probe.diagnostics,
+        };
+      }
       validatedHttp = http;
-      return null;
+      return probe;
     },
-    async save(credentials) {
+    async save(credentials, diagnostics, portfolioUuid) {
       if (!storeRef || !dbRef || epoch !== walletEpoch) {
         throw new Error('Wallet was switched during connection — cancelled.');
       }
@@ -4092,22 +5067,800 @@ async function connectCoinbase(input: CoinbaseConnectInput): Promise<CoinbaseCon
         throw new Error('Wallet was switched during connection — cancelled.');
       }
       setCredentialConfigured(COINBASE_CREDENTIALS_MARKER, true, dbRef);
+      saveCoinbaseStatus(
+        {
+          state: 'verified',
+          verifiedAt: Date.now(),
+          lastAuthError: null,
+          algorithm: diagnostics.algorithm,
+          keyFormat: diagnostics.keyFormat,
+        },
+        dbRef,
+      );
+      saveActiveCoinbaseIdentity(coinbaseWalletIdentity(credentials.keyName, portfolioUuid));
     },
-    async sync(credentials) {
+    async sync(credentials, diagnostics) {
       const http = validatedHttp ?? coinbaseAccountHttp(credentials);
-      return importCoinbaseWithHttp(http, epoch, dbRef);
+      return importCoinbaseWithHttp(http, epoch, dbRef, diagnostics);
     },
   });
+}
+
+async function invalidCoinbaseKeyFile(error: string): Promise<CoinbaseConnectResult> {
+  return {
+    status: await getCoinbaseStatus(),
+    imported: 0,
+    error,
+    errorCode: 'invalid_key_file',
+    diagnostics: coinbaseDiagnostics(null, null, false),
+    portfolio: await getPortfolioView(),
+  };
+}
+
+async function connectCoinbaseFromJson(json: string): Promise<CoinbaseConnectResult> {
+  const parsed = parseCoinbaseKeyFileJson(typeof json === 'string' ? json : '');
+  if (!parsed.ok) return invalidCoinbaseKeyFile(parsed.error);
+  return connectCoinbase({
+    key: parsed.credentials.keyName,
+    secret: parsed.credentials.privateKey,
+  });
+}
+
+async function connectCoinbaseFromKeyFile(): Promise<CoinbaseConnectResult | null> {
+  const options: OpenDialogOptions = {
+    title: 'Choose Coinbase API key file',
+    properties: ['openFile'],
+    filters: [{ name: 'Coinbase API key JSON', extensions: ['json'] }],
+  };
+  const selected = mainWindow
+    ? await dialog.showOpenDialog(mainWindow, options)
+    : await dialog.showOpenDialog(options);
+  const path = selected.filePaths[0];
+  if (selected.canceled || !path) return null;
+
+  try {
+    if (statSync(path).size > MAX_COINBASE_KEY_FILE_BYTES) {
+      return invalidCoinbaseKeyFile('The Coinbase key file is too large.');
+    }
+    return connectCoinbaseFromJson(readFileSync(path, 'utf8'));
+  } catch {
+    return invalidCoinbaseKeyFile('Kokin could not read the selected Coinbase key file.');
+  }
 }
 
 async function disconnectCoinbase(): Promise<CoinbaseDisconnectResult> {
   if (secretStore) await secretStore.delete('coinbase-credentials');
   setCredentialConfigured(COINBASE_CREDENTIALS_MARKER, false);
+  if (db) setSetting(COINBASE_STATUS_SETTING, '', db);
+  saveActiveCoinbaseIdentity(null);
   if (db) {
     deleteLotsBySource('coinbase', db);
     deleteDisposalsBySource('coinbase', db);
   }
-  return { status: { connected: false }, portfolio: await getPortfolioView() };
+  return {
+    status: { connected: false, state: 'disconnected', verifiedAt: null, lastAuthError: null },
+    portfolio: await getPortfolioView(),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// App-wide CoinGecko research connection and evidence-only multi-cycle runs
+// ---------------------------------------------------------------------------
+
+const COINGECKO_EARLIEST_DAY_S = 1_367_107_200; // 2013-04-28 UTC
+const RESEARCH_HISTORY_OVERLAP_S = 2 * 86_400;
+let activeResearchRun: { id: string; cancelled: boolean } | null = null;
+
+function disconnectedCoinGeckoStatus(): CoinGeckoConnectionStatus {
+  return {
+    connected: false,
+    plan: null,
+    rateLimitPerMinute: null,
+    monthlyCredits: null,
+    remainingCredits: null,
+    currentMonthlyCalls: null,
+    maximumHistoryYears: null,
+    checkedAt: null,
+  };
+}
+
+/** Marker-only by design: this function must never read the app-wide Keychain secret. */
+function getCoinGeckoStatus(): CoinGeckoConnectionStatus {
+  if (!researchDb) return disconnectedCoinGeckoStatus();
+  const marker = getCoinGeckoConnection(researchDb);
+  return marker ?? disconnectedCoinGeckoStatus();
+}
+
+async function connectCoinGecko(apiKey: string): Promise<CoinGeckoConnectResult> {
+  const key = typeof apiKey === 'string' ? apiKey.trim() : '';
+  if (!key || !coingeckoResearchHttp || !appSecretStore || !researchDb) {
+    return {
+      status: getCoinGeckoStatus(),
+      error: key ? 'CoinGecko research storage is unavailable.' : 'Enter a CoinGecko Pro API key.',
+    };
+  }
+  try {
+    const usage = await fetchCoinGeckoUsage(coingeckoResearchHttp, key);
+    await appSecretStore.set('coingecko-api-key', key);
+    saveCoinGeckoConnection(usage, Date.now(), researchDb);
+    return { status: getCoinGeckoStatus(), error: null };
+  } catch (error) {
+    return {
+      status: getCoinGeckoStatus(),
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+async function disconnectCoinGecko(): Promise<CoinGeckoConnectionStatus> {
+  if (appSecretStore) await appSecretStore.delete('coingecko-api-key');
+  if (researchDb) clearCoinGeckoConnection(researchDb);
+  return disconnectedCoinGeckoStatus();
+}
+
+function researchAssetId(asset: AssetRef): string | null {
+  return enrichAssetRef(asset).coingeckoId?.trim() || null;
+}
+
+async function researchPortfolioTargets(): Promise<{ assetId: string; weight: number }[]> {
+  const holdings = (await pricedHoldings()).filter((holding) => !isStablecoin(holding.asset));
+  const weights = new Map<string, number>();
+  for (const holding of holdings) {
+    const assetId = researchAssetId(holding.asset);
+    if (!assetId) continue;
+    weights.set(assetId, (weights.get(assetId) ?? 0) + Math.max(0, holding.valueUsd ?? 0));
+  }
+  const ids = [...weights.keys()];
+  if (ids.length === 0) return [];
+  const total = [...weights.values()].reduce((sum, value) => sum + value, 0);
+  return ids.map((assetId) => ({
+    assetId,
+    weight: total > 0 ? weights.get(assetId)! / total : 1 / ids.length,
+  }));
+}
+
+function coinGeckoHistoryStart(status: CoinGeckoConnectionStatus, nowS: number): number {
+  if ((status.maximumHistoryYears ?? 0) >= 10) return COINGECKO_EARLIEST_DAY_S;
+  const years = Math.max(1, status.maximumHistoryYears ?? 1);
+  return nowS - Math.ceil(years * 365.25) * 86_400;
+}
+
+async function syncCoinGeckoResearch(): Promise<CoinGeckoResearchSyncResult> {
+  const status = getCoinGeckoStatus();
+  const empty = (error: string): CoinGeckoResearchSyncResult => ({
+    status,
+    assetsSynced: [],
+    pointsImported: 0,
+    globalPointsImported: 0,
+    error,
+  });
+  if (!status.connected || !researchDb || !coingeckoResearchHttp || !appSecretStore)
+    return empty('Connect a CoinGecko Pro API key first.');
+  const loaded = await readSecret(appSecretStore, 'coingecko-api-key');
+  if (!loaded.found) return empty(`CoinGecko credential unavailable: ${loaded.reason}`);
+
+  const portfolioTargets = await researchPortfolioTargets();
+  const assetIds = [
+    ...new Set(['bitcoin', 'ethereum', ...portfolioTargets.map((target) => target.assetId)]),
+  ];
+  const estimatedCredits = assetIds.length * 2 + 2;
+  if (status.remainingCredits !== null && status.remainingCredits < estimatedCredits) {
+    return empty(
+      `CoinGecko has ${status.remainingCredits} credits remaining; this sync needs about ${estimatedCredits}.`,
+    );
+  }
+
+  const nowS = Math.floor(Date.now() / 1000);
+  const assetsSynced: string[] = [];
+  let pointsImported = 0;
+  let globalPointsImported = 0;
+  try {
+    for (const assetId of assetIds) {
+      if (activeResearchRun?.cancelled) throw new Error('Research sync cancelled.');
+      const latest = latestMarketHistoryDay(assetId, researchDb);
+      const fromS =
+        latest === null
+          ? coinGeckoHistoryStart(status, nowS)
+          : Math.max(coinGeckoHistoryStart(status, nowS), latest - RESEARCH_HISTORY_OVERLAP_S);
+      const points = await fetchCoinGeckoMarketHistory(
+        coingeckoResearchHttp,
+        loaded.value,
+        assetId,
+        fromS,
+        nowS,
+      );
+      upsertMarketHistory(points, researchDb);
+      pointsImported += points.length;
+      assetsSynced.push(assetId);
+    }
+    const globalDays =
+      (status.maximumHistoryYears ?? 0) >= 10
+        ? 'max'
+        : Math.max(365, Math.ceil((status.maximumHistoryYears ?? 1) * 365.25));
+    const global = await fetchCoinGeckoGlobalHistory(
+      coingeckoResearchHttp,
+      loaded.value,
+      globalDays,
+    );
+    upsertGlobalMarketHistory(global, researchDb);
+    globalPointsImported = global.length;
+    const usage = await fetchCoinGeckoUsage(coingeckoResearchHttp, loaded.value);
+    saveCoinGeckoConnection(usage, Date.now(), researchDb);
+    return {
+      status: getCoinGeckoStatus(),
+      assetsSynced,
+      pointsImported,
+      globalPointsImported,
+      error: null,
+    };
+  } catch (error) {
+    return {
+      status: getCoinGeckoStatus(),
+      assetsSynced,
+      pointsImported,
+      globalPointsImported,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+function provisionalResearchManifest(
+  id: string,
+  createdAt: number,
+  config: ResearchMatrixConfig,
+  assets: string[],
+): ResearchDatasetManifest {
+  return {
+    id,
+    createdAt,
+    datasetCutoffDayS: 0,
+    cohort: config.cohort,
+    featureSets: ['baseline', 'liquidity', 'global_regime', 'ohlc_stress', 'combined'],
+    assets,
+    source: 'coingecko',
+    costProfile: resolveVenueCostProfile(currentSettings().venueCostProfile),
+    config,
+    appRevision: BUILD_REVISION,
+    datasetHashes: {},
+    strategyVersion: 'strategy-backtest-v2',
+    costModelVersion: 'coinbase-venue-v2',
+    registeredTrialCount: 0,
+  };
+}
+
+interface ActiveResearchJob {
+  worker: Worker;
+  cancel: Int32Array;
+  settled: boolean;
+  timeout: ReturnType<typeof setTimeout>;
+}
+
+const activeResearchJobs = new Map<string, ActiveResearchJob>();
+const researchJobWaiters = new Map<
+  string,
+  Array<{
+    resolve: (result: ResearchWorkerResult) => void;
+    reject: (error: Error) => void;
+  }>
+>();
+
+const queuedProgress = (message = 'Queued for a research worker.'): ResearchJobProgress => ({
+  completed: 0,
+  total: 1,
+  percent: 0,
+  phase: 'queued',
+  message,
+});
+
+function safeJson<T>(raw: string | null, fallback: T): T {
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function researchJobView(row: StoredResearchJob): ResearchJobView {
+  const request =
+    row.kind === 'matrix'
+      ? safeJson<ResearchJobRequest | null>(row.requestJson, null)
+      : null;
+  const stressConfig =
+    row.kind === 'stress'
+      ? safeJson<ResearchStressConfig | null>(row.requestJson, null)
+      : null;
+  return {
+    id: row.id,
+    kind: row.kind,
+    status: row.status,
+    createdAt: row.createdAt,
+    startedAt: row.startedAt,
+    completedAt: row.completedAt,
+    request,
+    stressConfig,
+    progress: safeJson(row.progressJson, queuedProgress()),
+    result: safeJson<ResearchWorkerResult | null>(row.resultJson, null),
+    error: row.error,
+  };
+}
+
+function listResearchJobViews(): ResearchJobView[] {
+  return researchDb ? listStoredResearchJobs(researchDb).map(researchJobView) : [];
+}
+
+function getResearchJobView(id: string): ResearchJobView | null {
+  if (!researchDb || typeof id !== 'string') return null;
+  const row = getStoredResearchJob(id, researchDb);
+  return row ? researchJobView(row) : null;
+}
+
+function notifyResearchJobWaiters(
+  id: string,
+  result: ResearchWorkerResult | null,
+  error: string | null,
+): void {
+  const waiters = researchJobWaiters.get(id) ?? [];
+  researchJobWaiters.delete(id);
+  for (const waiter of waiters) {
+    if (result) waiter.resolve(result);
+    else waiter.reject(new Error(error ?? 'Research job failed.'));
+  }
+}
+
+function waitForResearchJob(id: string): Promise<ResearchWorkerResult> {
+  const existing = getResearchJobView(id);
+  if (existing?.result) return Promise.resolve(existing.result);
+  if (existing?.status === 'failed' || existing?.status === 'cancelled') {
+    return Promise.reject(new Error(existing.error ?? `Research job ${existing.status}.`));
+  }
+  return new Promise((resolve, reject) => {
+    const waiters = researchJobWaiters.get(id) ?? [];
+    waiters.push({ resolve, reject });
+    researchJobWaiters.set(id, waiters);
+  });
+}
+
+function normalizedStressConfig(config: ResearchStressConfig): ResearchStressConfig {
+  const walletCounts = [...new Set(config.walletCounts)].filter(
+    (value): value is 1 | 3 | 10 => value === 1 || value === 3 || value === 10,
+  );
+  const monitorTickSeconds = [...new Set(config.monitorTickSeconds)].filter(
+    (value): value is 15 | 30 | 60 | 180 =>
+      value === 15 || value === 30 || value === 60 || value === 180,
+  );
+  const decisionCadenceDays = [...new Set(config.decisionCadenceDays)].filter(
+    (value): value is 1 | 3 | 7 | 14 | 30 =>
+      value === 1 || value === 3 || value === 7 || value === 14 || value === 30,
+  );
+  return {
+    seed: Number.isFinite(config.seed) ? Math.floor(config.seed) : 1,
+    repetitions: Math.max(1, Math.min(20, Math.floor(config.repetitions || 1))),
+    walletCounts: walletCounts.length > 0 ? walletCounts : [1, 3, 10],
+    monitorTickSeconds:
+      monitorTickSeconds.length > 0 ? monitorTickSeconds : [15, 30, 60, 180],
+    decisionCadenceDays:
+      decisionCadenceDays.length > 0 ? decisionCadenceDays : [1, 3, 7, 14, 30],
+    strategies:
+      Array.isArray(config.strategies) && config.strategies.length > 0
+        ? [...new Set(config.strategies)]
+        : ['passive', 'signal', 'momentum', 'voltarget', 'trendvol'],
+    historyDays: Math.max(240, Math.min(10_000, Math.floor(config.historyDays || 1_095))),
+    providerDelayMs: Math.max(0, Math.min(60_000, Math.floor(config.providerDelayMs || 0))),
+    simulateDatabaseContention: config.simulateDatabaseContention === true,
+    simulateWorkerCrash: config.simulateWorkerCrash === true,
+  };
+}
+
+async function startResearchJob(request: ResearchJobRequest): Promise<ResearchJobView> {
+  if (!researchDb) throw new Error('Research storage is unavailable.');
+  const id = randomUUID();
+  const createdAt = Date.now();
+  const portfolioTargets = await researchPortfolioTargets();
+  const assets = [
+    ...new Set(['bitcoin', 'ethereum', ...portfolioTargets.map((target) => target.assetId)]),
+  ];
+  const config = request.config;
+  const manifest = provisionalResearchManifest(id, createdAt, config, assets);
+  const snapshot = {
+    id,
+    createdAt,
+    appRevision: manifest.appRevision,
+    config,
+    costProfile: manifest.costProfile,
+    histories: Object.fromEntries(
+      assets.map((assetId) => [assetId, listMarketHistory(assetId, researchDb!)]),
+    ),
+    globalHistory: listGlobalMarketHistory(researchDb),
+    portfolioTargets,
+  };
+  saveResearchJob(
+    {
+      id,
+      kind: 'matrix',
+      status: 'queued',
+      createdAt,
+      startedAt: null,
+      completedAt: null,
+      requestJson: JSON.stringify({ ...request, config }),
+      snapshotJson: JSON.stringify(snapshot),
+      progressJson: JSON.stringify(queuedProgress()),
+      resultJson: null,
+      error: null,
+    },
+    researchDb,
+  );
+  appendResearchJobEvent(id, 'queued', null, createdAt, researchDb);
+  pumpResearchJobs();
+  return getResearchJobView(id)!;
+}
+
+function startResearchStress(config: ResearchStressConfig): ResearchJobView {
+  if (!researchDb) throw new Error('Research storage is unavailable.');
+  if (BUILD_CHANNEL !== 'lab') throw new Error('Synthetic stress mode is available in Lab only.');
+  const normalized = normalizedStressConfig(config);
+  const id = randomUUID();
+  const createdAt = Date.now();
+  saveResearchJob(
+    {
+      id,
+      kind: 'stress',
+      status: 'queued',
+      createdAt,
+      startedAt: null,
+      completedAt: null,
+      requestJson: JSON.stringify(normalized),
+      snapshotJson: JSON.stringify({ id, config: normalized }),
+      progressJson: JSON.stringify(queuedProgress('Queued synthetic-only stress run.')),
+      resultJson: null,
+      error: null,
+    },
+    researchDb,
+  );
+  appendResearchJobEvent(id, 'queued', JSON.stringify({ syntheticOnly: true }), createdAt, researchDb);
+  pumpResearchJobs();
+  return getResearchJobView(id)!;
+}
+
+function researchWorkerCapacity(queue: StoredResearchJob[]): number {
+  const reserved = Math.max(1, availableParallelism() - 1);
+  const normal = Math.max(1, Math.min(4, reserved));
+  const stressRequested =
+    BUILD_CHANNEL === 'lab' &&
+    queue.some((job) => {
+      if (job.kind === 'stress') return true;
+      return safeJson<ResearchJobRequest>(job.requestJson, {
+        config: {
+          cohort: 'both',
+          rebalanceEveryDays: 14,
+          warmupDays: 200,
+          holdoutFraction: 0.2,
+          seed: 1,
+        },
+      }).stressMode === true;
+    });
+  return stressRequested ? reserved : normal;
+}
+
+function persistResearchJob(
+  row: StoredResearchJob,
+  patch: Partial<StoredResearchJob>,
+): StoredResearchJob {
+  const updated = { ...row, ...patch };
+  if (researchDb) saveResearchJob(updated, researchDb);
+  return updated;
+}
+
+function finishResearchWorker(
+  row: StoredResearchJob,
+  result: ResearchWorkerResult | null,
+  error: string | null,
+): void {
+  const active = activeResearchJobs.get(row.id);
+  if (active?.settled) return;
+  if (active) active.settled = true;
+  if (active) clearTimeout(active.timeout);
+  const now = Date.now();
+  const cancelledResult =
+    (row.kind === 'matrix' && result && 'status' in result && result.status === 'cancelled') ||
+    (row.kind === 'stress' && result && 'cancelled' in result && result.cancelled);
+  const status: StoredResearchJob['status'] = error
+    ? 'failed'
+    : cancelledResult
+      ? 'cancelled'
+      : 'completed';
+  const errorCode = error
+    ? error.includes('deadline')
+      ? 'timeout'
+      : error.includes('integrity') || error.includes('malformed')
+        ? 'invalid_worker_result'
+        : 'worker_failed'
+    : null;
+  const retryable =
+    error !== null &&
+    (errorCode === 'timeout' || errorCode === 'worker_failed') &&
+    (row.attemptCount ?? 0) < 2 &&
+    row.snapshotJson !== null &&
+    row.snapshotHash !== null;
+  if (retryable) {
+    persistResearchJob(row, {
+      status: 'queued',
+      startedAt: null,
+      completedAt: null,
+      progressJson: JSON.stringify({
+        completed: 0,
+        total: 1,
+        percent: 0,
+        phase: 'queued',
+        message: 'Worker failed; one deterministic retry was queued from the same snapshot.',
+      } satisfies ResearchJobProgress),
+      resultJson: null,
+      error,
+      deadlineAt: null,
+      errorCode,
+    });
+    if (researchDb) {
+      appendResearchJobEvent(
+        row.id,
+        'retry_queued',
+        JSON.stringify({ errorCode, attemptCount: row.attemptCount ?? 0 }),
+        now,
+        researchDb,
+      );
+    }
+    activeResearchJobs.delete(row.id);
+    setImmediate(pumpResearchJobs);
+    return;
+  }
+  persistResearchJob(row, {
+    status,
+    completedAt: now,
+    progressJson: JSON.stringify({
+      completed: status === 'completed' ? 1 : 0,
+      total: 1,
+      percent: status === 'completed' ? 100 : 0,
+      phase: 'done',
+      message:
+        status === 'completed'
+          ? 'Research job completed.'
+          : status === 'cancelled'
+            ? 'Research job cancelled; cached datasets were preserved.'
+            : 'Research worker failed.',
+    } satisfies ResearchJobProgress),
+    resultJson: result ? JSON.stringify(result) : null,
+    error,
+    deadlineAt: null,
+    errorCode,
+  });
+  if (researchDb) {
+    appendResearchJobEvent(row.id, status, error ? JSON.stringify({ error }) : null, now, researchDb);
+    if (row.kind === 'matrix' && result && 'manifest' in result) {
+      saveResearchRun(
+        {
+          id: result.id,
+          status: result.status,
+          createdAt: result.manifest.createdAt,
+          completedAt: result.completedAt,
+          manifestJson: JSON.stringify(result.manifest),
+          resultJson: JSON.stringify(result),
+          error: null,
+        },
+        researchDb,
+      );
+    }
+  }
+  activeResearchJobs.delete(row.id);
+  notifyResearchJobWaiters(row.id, result, error);
+  setImmediate(pumpResearchJobs);
+}
+
+function launchResearchWorker(row: StoredResearchJob): void {
+  if (!researchDb || !row.snapshotJson) {
+    finishResearchWorker(row, null, 'Research snapshot is unavailable.');
+    return;
+  }
+  const snapshotHash = createHash('sha256').update(row.snapshotJson).digest('hex');
+  const deadlineAt = Date.now() + 30 * 60_000;
+  const started = persistResearchJob(row, {
+    status: 'running',
+    startedAt: Date.now(),
+    formatVersion: 2,
+    snapshotHash,
+    attemptCount: (row.attemptCount ?? 0) + 1,
+    deadlineAt,
+    errorCode: null,
+    progressJson: JSON.stringify({
+      completed: 0,
+      total: 1,
+      percent: 1,
+      phase: 'preparing',
+      message: 'Starting isolated research worker.',
+    } satisfies ResearchJobProgress),
+    error: null,
+  });
+  appendResearchJobEvent(row.id, 'started', null, started.startedAt!, researchDb);
+  const cancelBuffer = new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT);
+  const cancel = new Int32Array(cancelBuffer);
+  const worker = new Worker(join(__dirname, 'research-worker.cjs'), {
+    workerData: {
+      kind: row.kind,
+      snapshot: safeJson(row.snapshotJson, {}),
+      cancelBuffer,
+      protocolVersion: 2,
+      snapshotHash,
+    },
+    resourceLimits: {
+      maxOldGenerationSizeMb: 512,
+      maxYoungGenerationSizeMb: 64,
+      stackSizeMb: 8,
+    },
+  });
+  const timeout = setTimeout(
+    () => {
+      const latest = researchDb ? getStoredResearchJob(row.id, researchDb) : row;
+      Atomics.store(cancel, 0, 1);
+      if (latest) finishResearchWorker(latest, null, 'Research worker exceeded its 30 minute deadline.');
+      void worker.terminate();
+    },
+    30 * 60_000,
+  );
+  const active: ActiveResearchJob = { worker, cancel, settled: false, timeout };
+  activeResearchJobs.set(row.id, active);
+  worker.on('message', (message: unknown) => {
+    const latest = researchDb ? getStoredResearchJob(row.id, researchDb) : null;
+    if (!latest || active.settled) return;
+    let messageBytes: number;
+    try {
+      messageBytes = Buffer.byteLength(JSON.stringify(message) ?? '');
+    } catch {
+      finishResearchWorker(latest, null, 'Research worker returned a malformed result.');
+      void worker.terminate();
+      return;
+    }
+    const payload = messageBytes <= 10_000_000 ? parseResearchWorkerEnvelope(message) : null;
+    if (!payload || payload.snapshotHash !== snapshotHash) {
+      finishResearchWorker(latest, null, 'Research worker integrity validation failed.');
+      void worker.terminate();
+      return;
+    }
+    if (payload.type === 'progress') {
+      persistResearchJob(latest, { progressJson: JSON.stringify(payload.progress) });
+    } else if (payload.type === 'result') {
+      finishResearchWorker(latest, payload.result, null);
+    } else if (payload.type === 'error') {
+      finishResearchWorker(latest, null, payload.error);
+    }
+  });
+  worker.on('error', (error) => {
+    const latest = researchDb ? getStoredResearchJob(row.id, researchDb) : row;
+    if (latest) {
+      finishResearchWorker(
+        latest,
+        null,
+        error instanceof Error ? error.message : 'Research worker failed.',
+      );
+    }
+  });
+  worker.on('exit', (code) => {
+    if (active.settled) return;
+    const latest = researchDb ? getStoredResearchJob(row.id, researchDb) : row;
+    if (latest) {
+      finishResearchWorker(
+        latest,
+        null,
+        `Research worker exited unexpectedly (code ${code}). Its immutable snapshot remains available for a retry.`,
+      );
+    }
+  });
+}
+
+function pumpResearchJobs(): void {
+  if (!researchDb) return;
+  const queued = listStoredResearchJobs(researchDb, 500)
+    .filter((job) => job.status === 'queued')
+    .sort((a, b) => a.createdAt - b.createdAt);
+  const slots = Math.max(0, researchWorkerCapacity(queued) - activeResearchJobs.size);
+  for (const row of queued.slice(0, slots)) launchResearchWorker(row);
+}
+
+function cancelResearchJob(id: string): boolean {
+  if (!researchDb) return false;
+  const row = getStoredResearchJob(id, researchDb);
+  if (!row || (row.status !== 'queued' && row.status !== 'running')) return false;
+  if (row.status === 'queued') {
+    persistResearchJob(row, {
+      status: 'cancelled',
+      completedAt: Date.now(),
+      progressJson: JSON.stringify({
+        completed: 0,
+        total: 1,
+        percent: 0,
+        phase: 'done',
+        message: 'Cancelled before execution.',
+      } satisfies ResearchJobProgress),
+      error: null,
+    });
+    appendResearchJobEvent(id, 'cancelled', null, Date.now(), researchDb);
+    notifyResearchJobWaiters(id, null, 'Research job cancelled.');
+    return true;
+  }
+  const active = activeResearchJobs.get(id);
+  if (!active) return false;
+  Atomics.store(active.cancel, 0, 1);
+  persistResearchJob(row, {
+    progressJson: JSON.stringify({
+      ...safeJson<ResearchJobProgress>(row.progressJson, queuedProgress()),
+      message: 'Cancellation requested; finishing the current deterministic unit.',
+    }),
+  });
+  setTimeout(() => {
+    const stillActive = activeResearchJobs.get(id);
+    if (!stillActive || stillActive.settled || !researchDb) return;
+    stillActive.settled = true;
+    clearTimeout(stillActive.timeout);
+    const latest = getStoredResearchJob(id, researchDb);
+    if (latest) {
+      persistResearchJob(latest, {
+        status: 'cancelled',
+        completedAt: Date.now(),
+        deadlineAt: null,
+        errorCode: 'cancelled_after_grace',
+        progressJson: JSON.stringify({
+          completed: 0,
+          total: 1,
+          percent: 0,
+          phase: 'done',
+          message: 'Cancelled after the five-second worker grace period.',
+        } satisfies ResearchJobProgress),
+        error: null,
+      });
+      appendResearchJobEvent(id, 'cancelled_after_grace', null, Date.now(), researchDb);
+    }
+    activeResearchJobs.delete(id);
+    notifyResearchJobWaiters(id, null, 'Research job cancelled.');
+    void stillActive.worker.terminate();
+    setImmediate(pumpResearchJobs);
+  }, 5_000);
+  return true;
+}
+
+async function runResearchMatrix(config: ResearchMatrixConfig): Promise<ResearchMatrixResult> {
+  const job = await startResearchJob({ config });
+  activeResearchRun = { id: job.id, cancelled: false };
+  try {
+    const result = await waitForResearchJob(job.id);
+    if (!('manifest' in result)) throw new Error('Research worker returned an invalid result.');
+    return result;
+  } finally {
+    if (activeResearchRun?.id === job.id) activeResearchRun = null;
+  }
+}
+
+function cancelResearchMatrix(): boolean {
+  if (!activeResearchRun) return false;
+  activeResearchRun.cancelled = true;
+  return cancelResearchJob(activeResearchRun.id);
+}
+
+function getResearchRuns(): ResearchRunView[] {
+  if (!researchDb) return [];
+  return listResearchRuns(researchDb).flatMap((run) => {
+    try {
+      return [
+        {
+          id: run.id,
+          status: run.status,
+          createdAt: run.createdAt,
+          completedAt: run.completedAt,
+          manifest: JSON.parse(run.manifestJson) as ResearchDatasetManifest,
+          result: run.resultJson ? JSON.parse(run.resultJson) : null,
+          error: run.error,
+        } satisfies ResearchRunView,
+      ];
+    } catch {
+      return [];
+    }
+  });
 }
 
 /**
@@ -4120,17 +5873,95 @@ async function syncCoinbase(): Promise<CoinbaseSyncResult> {
   const dbRef = db;
   const loaded = await coinbaseCreds();
   if (!loaded.credentials) {
-    return { imported: 0, error: loaded.error, portfolio: await getPortfolioView() };
+    return {
+      imported: 0,
+      error: loaded.error,
+      errorCode: 'keychain',
+      diagnostics: coinbaseDiagnostics(null, null, true),
+      portfolio: await getPortfolioView(),
+    };
   }
   try {
-    const http = coinbaseAccountHttp(loaded.credentials);
-    const probeError = await probeCoinbase(http);
-    if (probeError) return { imported: 0, error: probeError, portfolio: await getPortfolioView() };
-    return importCoinbaseWithHttp(http, epoch, dbRef);
+    const parsed = validateCoinbaseCredentials(loaded.credentials);
+    if (!parsed.ok) {
+      return {
+        imported: 0,
+        error: 'Stored Coinbase credentials are invalid. Reconnect Coinbase.',
+        errorCode: parsed.code,
+        diagnostics: coinbaseDiagnostics(null, null, parsed.code !== 'invalid_key_name'),
+        portfolio: await getPortfolioView(),
+      };
+    }
+    const duplicateKey = duplicateCoinbaseWallet(
+      coinbaseWalletIdentity(parsed.credentials.keyName, null),
+    );
+    if (duplicateKey) {
+      return {
+        imported: 0,
+        error: duplicateCoinbaseError(duplicateKey),
+        errorCode: 'duplicate_coinbase_connection',
+        diagnostics: coinbaseDiagnostics(parsed.algorithm, parsed.keyFormat, true),
+        portfolio: await getPortfolioView(),
+      };
+    }
+    const measuredOffset = await refreshCoinbaseClock();
+    const base = {
+      ...coinbaseDiagnostics(parsed.algorithm, parsed.keyFormat, true),
+      clockOffsetMs: measuredOffset,
+    };
+    const http = coinbaseAccountHttp(parsed.credentials, measuredOffset ?? 0);
+    const probe = await authenticateCoinbase(http, base);
+    if (!probe.ok) {
+      if (dbRef) {
+        const prior = await getCoinbaseStatus();
+        const attention = attentionStatusAfterFailure(
+          prior,
+          probe.errorCode,
+          parsed.algorithm,
+          parsed.keyFormat,
+        );
+        if (attention) saveCoinbaseStatus(attention, dbRef);
+      }
+      return {
+        imported: 0,
+        error: probe.error,
+        errorCode: probe.errorCode,
+        diagnostics: probe.diagnostics,
+        portfolio: await getPortfolioView(),
+      };
+    }
+    const duplicatePortfolio = duplicateCoinbaseWallet(
+      coinbaseWalletIdentity(parsed.credentials.keyName, probe.portfolioUuid),
+    );
+    if (duplicatePortfolio) {
+      return {
+        imported: 0,
+        error: duplicateCoinbaseError(duplicatePortfolio),
+        errorCode: 'duplicate_coinbase_connection',
+        diagnostics: probe.diagnostics,
+        portfolio: await getPortfolioView(),
+      };
+    }
+    saveActiveCoinbaseIdentity(
+      coinbaseWalletIdentity(parsed.credentials.keyName, probe.portfolioUuid),
+    );
+    saveCoinbaseStatus(
+      {
+        state: 'verified',
+        verifiedAt: Date.now(),
+        lastAuthError: null,
+        algorithm: parsed.algorithm,
+        keyFormat: parsed.keyFormat,
+      },
+      dbRef,
+    );
+    return importCoinbaseWithHttp(http, epoch, dbRef, probe.diagnostics);
   } catch (error) {
     return {
       imported: 0,
       error: error instanceof Error ? error.message : String(error),
+      errorCode: 'http',
+      diagnostics: coinbaseDiagnostics(null, null, true),
       portfolio: await getPortfolioView(),
     };
   }
@@ -4226,9 +6057,27 @@ const WATCHLIST_KEY = 'watchlist';
 
 /** Native asset per chain, for pricing a watched wallet's balance. */
 const CHAIN_ASSET: Record<WalletChain, AssetRef> = {
-  bitcoin: { id: 'BTC', symbol: 'BTC', name: 'Bitcoin', coinbaseProductId: 'BTC-USD', coingeckoId: 'bitcoin' },
-  ethereum: { id: 'ETH', symbol: 'ETH', name: 'Ethereum', coinbaseProductId: 'ETH-USD', coingeckoId: 'ethereum' },
-  solana: { id: 'SOL', symbol: 'SOL', name: 'Solana', coinbaseProductId: 'SOL-USD', coingeckoId: 'solana' },
+  bitcoin: {
+    id: 'BTC',
+    symbol: 'BTC',
+    name: 'Bitcoin',
+    coinbaseProductId: 'BTC-USD',
+    coingeckoId: 'bitcoin',
+  },
+  ethereum: {
+    id: 'ETH',
+    symbol: 'ETH',
+    name: 'Ethereum',
+    coinbaseProductId: 'ETH-USD',
+    coingeckoId: 'ethereum',
+  },
+  solana: {
+    id: 'SOL',
+    symbol: 'SOL',
+    name: 'Solana',
+    coinbaseProductId: 'SOL-USD',
+    coingeckoId: 'solana',
+  },
 };
 
 function listUserWatchEntries(): WatchEntry[] {
@@ -4251,7 +6100,9 @@ function listUserWatchEntries(): WatchEntry[] {
 /** Seed entries first, then the user's own. Seeds aren't removable or duplicated. */
 function listWatchEntries(): WatchEntry[] {
   const seedAddrs = new Set(SEED_WATCHLIST.map((e) => `${e.chain}:${e.address.toLowerCase()}`));
-  const user = listUserWatchEntries().filter((e) => !seedAddrs.has(`${e.chain}:${e.address.toLowerCase()}`));
+  const user = listUserWatchEntries().filter(
+    (e) => !seedAddrs.has(`${e.chain}:${e.address.toLowerCase()}`),
+  );
   return [...SEED_WATCHLIST, ...user];
 }
 
@@ -4284,7 +6135,11 @@ async function addWatchEntry(input: WatchEntryInput): Promise<WatchlistView> {
 
 async function removeWatchEntry(id: string): Promise<WatchlistView> {
   if (db && typeof id === 'string') {
-    setSetting(WATCHLIST_KEY, JSON.stringify(listUserWatchEntries().filter((e) => e.id !== id)), db);
+    setSetting(
+      WATCHLIST_KEY,
+      JSON.stringify(listUserWatchEntries().filter((e) => e.id !== id)),
+      db,
+    );
   }
   return getWatchlist();
 }
@@ -4334,7 +6189,8 @@ async function disconnectAdvisor(): Promise<AdvisorStatus> {
   return getAdvisorStatus();
 }
 async function setAdvisorModelSetting(model: string): Promise<AdvisorStatus> {
-  if (db && typeof model === 'string' && model.trim()) setSetting(ADVISOR_MODEL_KEY, model.trim(), db);
+  if (db && typeof model === 'string' && model.trim())
+    setSetting(ADVISOR_MODEL_KEY, model.trim(), db);
   return getAdvisorStatus();
 }
 function markAdvisorWelcomeSeen(): void {
@@ -4346,7 +6202,9 @@ function containsProfanity(text: string): boolean {
 }
 
 function wantsTechnicalAdvisorResponse(text: string): boolean {
-  return /\b(technical|technically|deep dive|detailed|details|under the hood|internals?|math|formula|algorithm|implementation|explain exactly|why exactly|advanced)\b/i.test(text);
+  return /\b(technical|technically|deep dive|detailed|details|under the hood|internals?|math|formula|algorithm|implementation|explain exactly|why exactly|advanced)\b/i.test(
+    text,
+  );
 }
 
 /** Synthesize Iznob's voice via Gemini TTS; null → renderer uses the system voice. */
@@ -4413,7 +6271,10 @@ async function buildBotContext(): Promise<string> {
         `- evidence: scoreboard verdict "${lastBacktestMeta.verdict}" over ${lastBacktestMeta.days} tradeable days (LIVE trading stays hard-disabled until the evidence gate is fully met).`,
       );
     }
-    const recent = bot.events.slice(0, 3).map((e) => `${e.title}`).join(' | ');
+    const recent = bot.events
+      .slice(0, 3)
+      .map((e) => `${e.title}`)
+      .join(' | ');
     if (recent) lines.push(`- recent activity: ${recent}`);
     lines.push(
       'Rules for you: you can EXPLAIN the bot and its reasoning in plain words, but you do not control it and must never claim to have changed, traded, or configured anything. Trading decisions come only from the tested strategy engine; everything is paper money.',
@@ -4437,12 +6298,20 @@ async function buildMarketContext(): Promise<string> {
     lines.push("Long-term signals (the app's own read on majors):");
     for (const s of signals.slice(0, 12)) {
       const bits = [
-        s.priceUsd != null ? `$${s.priceUsd.toLocaleString('en-US', { maximumFractionDigits: 2 })}` : null,
-        s.change24hPct != null ? `${s.change24hPct >= 0 ? '+' : ''}${s.change24hPct.toFixed(1)}% 24h` : null,
+        s.priceUsd != null
+          ? `$${s.priceUsd.toLocaleString('en-US', { maximumFractionDigits: 2 })}`
+          : null,
+        s.change24hPct != null
+          ? `${s.change24hPct >= 0 ? '+' : ''}${s.change24hPct.toFixed(1)}% 24h`
+          : null,
         s.rsi != null ? `RSI ${Math.round(s.rsi)}` : null,
-        s.pctFromTrend != null ? `${s.pctFromTrend >= 0 ? '+' : ''}${s.pctFromTrend.toFixed(0)}% vs 200d` : null,
+        s.pctFromTrend != null
+          ? `${s.pctFromTrend >= 0 ? '+' : ''}${s.pctFromTrend.toFixed(0)}% vs 200d`
+          : null,
       ].filter(Boolean);
-      lines.push(`- ${s.symbol}: ${s.action.toUpperCase()} — ${s.rationale}${bits.length ? ` (${bits.join(', ')})` : ''}`);
+      lines.push(
+        `- ${s.symbol}: ${s.action.toUpperCase()} — ${s.rationale}${bits.length ? ` (${bits.join(', ')})` : ''}`,
+      );
     }
   }
 
@@ -4455,7 +6324,11 @@ async function buildMarketContext(): Promise<string> {
   if (movers.length > 0) {
     lines.push(
       'Biggest 24h movers: ' +
-        movers.map((m) => `${m.symbol} ${m.change24hPct! >= 0 ? '+' : ''}${m.change24hPct!.toFixed(1)}%`).join(', ') +
+        movers
+          .map(
+            (m) => `${m.symbol} ${m.change24hPct! >= 0 ? '+' : ''}${m.change24hPct!.toFixed(1)}%`,
+          )
+          .join(', ') +
         '.',
     );
   }
@@ -4464,12 +6337,22 @@ async function buildMarketContext(): Promise<string> {
   const news = await getNewsView().catch(() => null);
   if (news && news.headlines.length > 0) {
     lines.push(
-      'Latest crypto headlines: ' + news.headlines.slice(0, 5).map((n) => `"${n.title}" (${n.source})`).join('; ') + '.',
+      'Latest crypto headlines: ' +
+        news.headlines
+          .slice(0, 5)
+          .map((n) => `"${n.title}" (${n.source})`)
+          .join('; ') +
+        '.',
     );
   }
   if (news && news.policy.length > 0) {
     lines.push(
-      'Recent official policy items: ' + news.policy.slice(0, 3).map((p) => `"${p.title}" (${p.source})`).join('; ') + '.',
+      'Recent official policy items: ' +
+        news.policy
+          .slice(0, 3)
+          .map((p) => `"${p.title}" (${p.source})`)
+          .join('; ') +
+        '.',
     );
   }
 
@@ -4499,9 +6382,10 @@ async function askAdvisor(input: AdvisorAskInput): Promise<string | null> {
   const depth = wantsTechnicalAdvisorResponse(question)
     ? 'Response depth: the user asked for technical detail. You may explain internals or math, but keep it organized and connect each technical point to the practical meaning.'
     : 'Response depth: default to simple mode. Keep this answer brief and plain-English; avoid technical detail unless it is necessary to answer the question.';
-  const language = input.language === 'es'
-    ? 'Language: answer in Spanish by default. If the user clearly asks in English, follow that message.'
-    : 'Language: answer in English by default. If the user clearly asks in Spanish, follow that message.';
+  const language =
+    input.language === 'es'
+      ? 'Language: answer in Spanish by default. If the user clearly asks in English, follow that message.'
+      : 'Language: answer in English by default. If the user clearly asks in Spanish, follow that message.';
   const extra = [
     name ? `The user's name is ${name}; address them by it occasionally and warmly.` : '',
     tone,
@@ -4580,9 +6464,12 @@ async function getSocialConsensus(): Promise<SocialView> {
   const out: SocialView['consensus'] = [];
   for (const s of picked) {
     const signal: SocialSignal | null = marketHttp
-      ? await fetchCoinGeckoSocialSignal(marketHttp, s.id, s.symbol, trendingRank.get(s.id) ?? null).catch(
-          () => null,
-        )
+      ? await fetchCoinGeckoSocialSignal(
+          marketHttp,
+          s.id,
+          s.symbol,
+          trendingRank.get(s.id) ?? null,
+        ).catch(() => null)
       : null;
     let judgment: SocialJudgment | null = null;
     if (geminiK && geminiHttp) {
@@ -4690,7 +6577,32 @@ async function getClosesCached(coin: CoinMeta): Promise<number[]> {
       maxDays: DEEP_HISTORY_MAX_DAYS,
       ...(latest !== null ? { sinceTimeS: latest - DEEP_HISTORY_OVERLAP_S } : {}),
     }).catch(() => []);
-    if (fresh.length > 0) upsertDailyCloses(coin.id, fresh, db);
+    if (fresh.length > 0) {
+      const retrievedAtMs = Date.now();
+      upsertDailyCloses(coin.id, fresh, db);
+      upsertMarketBarsV2(
+        fresh.map((row) => {
+          const startTimeMs = row.timeS * 1000;
+          return {
+            source: 'coinbase' as const,
+            assetId: coin.id,
+            providerAssetId: coinbaseProduct(coin) ?? coin.symbol.toUpperCase(),
+            interval: '1d' as const,
+            startTimeMs,
+            endTimeMs: startTimeMs + 86_400_000,
+            open: String(row.open),
+            high: String(row.high),
+            low: String(row.low),
+            close: String(row.close),
+            volume: row.volume === undefined ? null : String(row.volume),
+            isComplete: startTimeMs + 86_400_000 + 5 * 60_000 <= retrievedAtMs,
+            quality: 'reported_ohlc' as const,
+            retrievedAtMs,
+          };
+        }),
+        db,
+      );
+    }
     const stored = listDailyCloses(coin.id, db);
     if (stored.length > 0) {
       const closes = stored.map((r) => r.close);
@@ -4708,6 +6620,64 @@ async function getClosesCached(coin: CoinMeta): Promise<number[]> {
   }
   if (closes.length > 0) closesCache.set(coin.id, { closes, at: Date.now() });
   return closesCache.get(coin.id)?.closes ?? [];
+}
+
+/**
+ * Canonical timestamp-preserving history for research. The legacy close cache
+ * remains available to display-only signal paths, but backtests only consume
+ * rows whose UTC interval identity and completion state are known.
+ */
+async function getBarsCached(coin: CoinMeta): Promise<MarketBar[]> {
+  await getClosesCached(coin);
+  if (!db) return [];
+  const storedBars = listMarketBarsV2(coin.id, db);
+  if (storedBars.length > 0) {
+    return storedBars.flatMap((row): MarketBar[] => {
+      const open = Number(row.open);
+      const high = Number(row.high);
+      const low = Number(row.low);
+      const close = Number(row.close);
+      const volume = row.volume === null ? null : Number(row.volume);
+      if (
+        !Number.isFinite(open) ||
+        !Number.isFinite(high) ||
+        !Number.isFinite(low) ||
+        !Number.isFinite(close) ||
+        (volume !== null && !Number.isFinite(volume))
+      ) {
+        return [];
+      }
+      return [
+        {
+          assetId: coin.symbol.toUpperCase(),
+          source: row.source,
+          interval: row.interval,
+          startTimeMs: row.startTimeMs,
+          endTimeMs: row.endTimeMs,
+          open,
+          high,
+          low,
+          close,
+          volume,
+          isComplete: row.isComplete,
+          retrievedAtMs: row.retrievedAtMs,
+          quality: row.quality,
+        },
+      ];
+    });
+  }
+  const rows = listDailyCloses(coin.id, db);
+  return dailyCloseRowsToMarketBars(coin.symbol.toUpperCase(), rows, {
+    source: 'coinbase',
+    completenessDelayMs: 5 * 60_000,
+  });
+}
+
+async function getCompletedClosesCached(coin: CoinMeta, nowMs = Date.now()): Promise<number[]> {
+  const assetId = coin.symbol.toUpperCase();
+  const bars = await getBarsCached(coin);
+  const dataset = buildDecisionMarketDataset({ [assetId]: bars }, [assetId], { nowMs });
+  return dataset.closesById[assetId] ?? [];
 }
 
 let longTermCache: { signals: LongTermSignal[]; at: number; complete: boolean } | null = null;
@@ -4735,7 +6705,7 @@ async function getLongTermSignals(): Promise<LongTermSignal[]> {
     const cached = closesCache.get(coin.id);
     const fresh = cached !== undefined && Date.now() - cached.at < LONG_TERM_TTL_MS;
     if (i > 0 && !fresh) await sleep(LONG_TERM_FETCH_GAP_MS);
-    const closes = await getClosesCached(coin);
+    const closes = await getCompletedClosesCached(coin, now);
     if (closes.length === 0) continue;
     const a = evaluateLongTerm(closes, DEFAULT_LONG_TERM_PARAMS, {
       fearGreed: fearGreed?.value ?? null,
@@ -4777,7 +6747,7 @@ async function getLongTermSignals(): Promise<LongTermSignal[]> {
 async function runLongTermSim(coinId: string, windowDays: number): Promise<LongTermSim> {
   const eligible = longTermCoins();
   const coin = eligible.find((c) => c.id === coinId) ?? eligible[0] ?? MAJOR_COINS[0]!;
-  const closes = await getClosesCached(coin);
+  const closes = await getCompletedClosesCached(coin);
   return {
     id: coin.id,
     symbol: coin.symbol,
@@ -4829,14 +6799,18 @@ function formatUsd(n: number): string {
 }
 
 function startBackgroundMonitorBlocker(): void {
-  if (backgroundMonitorBlockerId !== null && powerSaveBlocker.isStarted(backgroundMonitorBlockerId)) return;
+  if (backgroundMonitorBlockerId !== null && powerSaveBlocker.isStarted(backgroundMonitorBlockerId))
+    return;
   // Keep alert/paper-monitor timers eligible to run while allowing the display to sleep.
   // Do not use `prevent-display-sleep`; screen sleep should still work to avoid burn-in.
   backgroundMonitorBlockerId = powerSaveBlocker.start('prevent-app-suspension');
 }
 
 function stopBackgroundMonitorBlocker(): void {
-  if (backgroundMonitorBlockerId !== null && powerSaveBlocker.isStarted(backgroundMonitorBlockerId)) {
+  if (
+    backgroundMonitorBlockerId !== null &&
+    powerSaveBlocker.isStarted(backgroundMonitorBlockerId)
+  ) {
     powerSaveBlocker.stop(backgroundMonitorBlockerId);
   }
   backgroundMonitorBlockerId = null;
@@ -4854,7 +6828,10 @@ function readJsonSetting<T>(key: string, fallback: T): T {
 }
 
 function alertRules(): AlertRulesConfig {
-  return { ...DEFAULT_ALERT_RULES, ...readJsonSetting<Partial<AlertRulesConfig>>(ALERTS_CONFIG_KEY, {}) };
+  return {
+    ...DEFAULT_ALERT_RULES,
+    ...readJsonSetting<Partial<AlertRulesConfig>>(ALERTS_CONFIG_KEY, {}),
+  };
 }
 
 function alertLog(): Alert[] {
@@ -4862,7 +6839,9 @@ function alertLog(): Alert[] {
 }
 
 function isPaperAlert(alert: Alert): boolean {
-  return alert.kind === 'paper_trade' || alert.kind === 'paper_profit' || alert.kind === 'algo_alpha';
+  return (
+    alert.kind === 'paper_trade' || alert.kind === 'paper_profit' || alert.kind === 'algo_alpha'
+  );
 }
 
 function priceTargets(): PriceTarget[] {
@@ -4899,8 +6878,19 @@ interface PaperAlertBatch {
   applyAutoResult: boolean;
 }
 
-async function paperAlertCandidates(config: AlertRulesConfig, now: number): Promise<PaperAlertBatch> {
-  const empty: PaperAlertBatch = { alerts: [], wallet: null, monitor: null, autoResult: null, strategy: null, guardrails: null, applyAutoResult: false };
+async function paperAlertCandidates(
+  config: AlertRulesConfig,
+  now: number,
+): Promise<PaperAlertBatch> {
+  const empty: PaperAlertBatch = {
+    alerts: [],
+    wallet: null,
+    monitor: null,
+    autoResult: null,
+    strategy: null,
+    guardrails: null,
+    applyAutoResult: false,
+  };
   if (!db || !config.paperEnabled) return empty;
   const alerts: Alert[] = [];
   let monitor = readPaperMonitor();
@@ -4920,7 +6910,8 @@ async function paperAlertCandidates(config: AlertRulesConfig, now: number): Prom
           ...monitor,
           baselineUsd: wallet.totalUsd,
           baselineAt: now,
-          baselinePositions: monitor.baselinePositions.length > 0 ? monitor.baselinePositions : listPaperPositions(),
+          baselinePositions:
+            monitor.baselinePositions.length > 0 ? monitor.baselinePositions : listPaperPositions(),
         };
         savePaperMonitor(monitor);
       } else if (config.paperProfitEnabled) {
@@ -4965,7 +6956,13 @@ async function paperAlertCandidates(config: AlertRulesConfig, now: number): Prom
     }
   }
 
-  if (config.paperTradeEnabled && paperArmed && monitor.enabled && paperAutoApplyDue(now)) {
+  if (
+    config.paperTradeEnabled &&
+    paperArmed &&
+    monitor.enabled &&
+    paperAutoApplyDue(now) &&
+    !multiWalletSchedulerAvailable()
+  ) {
     const run = await runPaperAutoTrade(now);
     const result = run?.result ?? null;
     autoResult = result;
@@ -4974,7 +6971,10 @@ async function paperAlertCandidates(config: AlertRulesConfig, now: number): Prom
     const ran = run?.strategy ?? (await resolveStrategyChoice());
     if (result && result.trades.length > 0) {
       applyAutoResult = true;
-      const symbols = result.trades.map((t) => `${t.side}:${t.symbol}`).sort().join(',');
+      const symbols = result.trades
+        .map((t) => `${t.side}:${t.symbol}`)
+        .sort()
+        .join(',');
       alerts.push({
         key: `paper:trade:${ran}:${symbols}`,
         kind: 'paper_trade',
@@ -5011,10 +7011,19 @@ async function paperAlertCandidates(config: AlertRulesConfig, now: number): Prom
   return { alerts, wallet, monitor, autoResult, strategy, guardrails, applyAutoResult };
 }
 
-async function recordPaperActivityFromFresh(batch: PaperAlertBatch, fresh: Alert[], now: number): Promise<void> {
+async function recordPaperActivityFromFresh(
+  batch: PaperAlertBatch,
+  fresh: Alert[],
+  now: number,
+): Promise<void> {
   let wallet = batch.wallet;
 
-  if (batch.applyAutoResult && batch.autoResult && batch.strategy && batch.autoResult.trades.length > 0) {
+  if (
+    batch.applyAutoResult &&
+    batch.autoResult &&
+    batch.strategy &&
+    batch.autoResult.trades.length > 0
+  ) {
     appendPaperTrades(batch.strategy, batch.autoResult);
     applyPaperResultToWallet(batch.autoResult);
     markPaperAutoApplied(batch.strategy, batch.autoResult, now);
@@ -5022,14 +7031,21 @@ async function recordPaperActivityFromFresh(batch: PaperAlertBatch, fresh: Alert
   }
 
   if (batch.autoResult && batch.strategy && batch.guardrails) {
-    await recordLearningSnapshots(batch.strategy, batch.autoResult, batch.guardrails, now).catch(() => undefined);
+    await recordLearningSnapshots(batch.strategy, batch.autoResult, batch.guardrails, now).catch(
+      () => undefined,
+    );
   }
 
   if (BUILD_CHANNEL === 'lab') {
     await runKokibotWorkerChecks(false).catch(() => undefined);
   }
 
-  if (batch.monitor?.enabled && wallet && batch.monitor.baselineUsd !== null && batch.monitor.baselineUsd > 0) {
+  if (
+    batch.monitor?.enabled &&
+    wallet &&
+    batch.monitor.baselineUsd !== null &&
+    batch.monitor.baselineUsd > 0
+  ) {
     const point = await buildPaperEquityPoint(wallet, batch.monitor, now);
     if (point) appendPaperEquityPoint(point);
   }
@@ -5038,7 +7054,9 @@ async function recordPaperActivityFromFresh(batch: PaperAlertBatch, fresh: Alert
     batch.autoResult &&
     batch.strategy &&
     batch.autoResult.trades.length === 0 &&
-    (batch.autoResult.skippedTrades.length > 0 || batch.autoResult.warnings.length > 0 || fresh.some((a) => a.key.startsWith('paper:trade:hold')))
+    (batch.autoResult.skippedTrades.length > 0 ||
+      batch.autoResult.warnings.length > 0 ||
+      fresh.some((a) => a.key.startsWith('paper:trade:hold')))
   ) {
     markPaperAutoApplied(batch.strategy, batch.autoResult, now);
   }
@@ -5047,13 +7065,17 @@ async function recordPaperActivityFromFresh(batch: PaperAlertBatch, fresh: Alert
   if (paperFresh.length === 0) return;
 
   for (const alert of paperFresh) {
-    const body = /no real order/i.test(alert.body) ? alert.body : `${alert.body} No real order placed.`;
+    const body = /no real order/i.test(alert.body)
+      ? alert.body
+      : `${alert.body} No real order placed.`;
     const kind: PaperActivityEvent['kind'] = alert.key.startsWith('paper:trade:guarded')
       ? 'paper_guardrail'
       : alert.kind === 'paper_profit'
         ? 'paper_profit'
         : 'paper_trade';
-    const skipped = alert.key.startsWith('paper:trade:guarded') ? batch.autoResult?.skippedTrades[0] : undefined;
+    const skipped = alert.key.startsWith('paper:trade:guarded')
+      ? batch.autoResult?.skippedTrades[0]
+      : undefined;
     const action = alert.key.startsWith('paper:trade:hold') || skipped ? 'HOLD' : undefined;
     const reasonCode = skipped
       ? reasonCodeForSkippedTrade(skipped.reason)
@@ -5075,7 +7097,13 @@ async function recordPaperActivityFromFresh(batch: PaperAlertBatch, fresh: Alert
       ...(explanation ? { explanation } : {}),
       ...(skipped ? { assetId: skipped.assetId, symbol: skipped.symbol } : {}),
       ...(batch.strategy && (action || reasonCode) ? { strategy: batch.strategy } : {}),
-      ...(action ? { riskCheckResult: kind === 'paper_guardrail' ? 'blocked by guardrail' : 'no trade submitted', notice: actionNotice(action) } : {}),
+      ...(action
+        ? {
+            riskCheckResult:
+              kind === 'paper_guardrail' ? 'blocked by guardrail' : 'no trade submitted',
+            notice: actionNotice(action),
+          }
+        : {}),
     });
   }
 }
@@ -5125,7 +7153,11 @@ function evidenceAlertCandidates(now: number): Alert[] {
     dsr: r.dsr,
     psr: r.psr,
     sigVerdict: r.sigVerdict as 'significant' | 'inconclusive' | 'no_edge' | 'insufficient_data',
-    wfVerdict: r.wfVerdict as 'adds_value' | 'matches_passive' | 'lags_passive' | 'insufficient_data',
+    wfVerdict: r.wfVerdict as
+      | 'adds_value'
+      | 'matches_passive'
+      | 'lags_passive'
+      | 'insufficient_data',
     leaderSortino: r.leaderSortino,
     holdSortino: r.holdSortino,
     passiveSortino: r.passiveSortino,
@@ -5140,7 +7172,9 @@ function evidenceAlertCandidates(now: number): Alert[] {
         key: `evidence:check:${item.id}:${cur.dayMs}`,
         kind: 'evidence_change',
         severity: 'info',
-        title: item.met ? `Evidence check now MET: ${item.label}` : `Evidence check slipped: ${item.label}`,
+        title: item.met
+          ? `Evidence check now MET: ${item.label}`
+          : `Evidence check slipped: ${item.label}`,
         body: `${item.detail} ${curGate.items.filter((i) => i.met).length}/${curGate.items.length} checks met toward the live gate. Paper evidence only — nothing changes automatically.`,
         at: now,
       });
@@ -5155,9 +7189,10 @@ function evidenceAlertCandidates(now: number): Alert[] {
         kind: 'evidence_change',
         severity: 'info',
         title: `DSR crossed ${Math.round(mark * 100)}% (now ${Math.round(is * 100)}%)`,
-        body: mark === 0.95
-          ? 'The leading strategy cleared the deflated-Sharpe bar — the statistical check of the live gate. Evidence, not a switch: live stays disabled.'
-          : 'The leading strategy is closing in on the 95% deflated-Sharpe bar.',
+        body:
+          mark === 0.95
+            ? 'The leading strategy cleared the deflated-Sharpe bar — the statistical check of the live gate. Evidence, not a switch: live stays disabled.'
+            : 'The leading strategy is closing in on the 95% deflated-Sharpe bar.',
         at: now,
       });
     }
@@ -5182,7 +7217,11 @@ async function alertsTick(): Promise<void> {
         (s): s is typeof s & { targetWeight: number; driftPct: number } =>
           s.targetWeight !== null && s.targetWeight > 0 && s.driftPct !== null,
       )
-      .map((s) => ({ symbol: s.asset.symbol, driftPct: s.driftPct, bandPct: alloc.policy.rebalanceBandPct }));
+      .map((s) => ({
+        symbol: s.asset.symbol,
+        driftPct: s.driftPct,
+        bandPct: alloc.policy.rebalanceBandPct,
+      }));
 
     // Price targets: fetch live spot only for the armed ones (any Coinbase coin).
     const targets = priceTargets();
@@ -5247,7 +7286,10 @@ async function alertsTick(): Promise<void> {
     if (globalFresh.length === 0) return;
 
     // Prepend fresh alerts to the capped log (newest-first).
-    const log = [...globalFresh].reverse().concat(alertLog().filter((alert) => !isPaperAlert(alert))).slice(0, ALERTS_LOG_CAP);
+    const log = [...globalFresh]
+      .reverse()
+      .concat(alertLog().filter((alert) => !isPaperAlert(alert)))
+      .slice(0, ALERTS_LOG_CAP);
     setSetting(ALERTS_LOG_KEY, JSON.stringify(log), db);
 
     // Fire native notifications (one per fresh alert; OS coalesces if many).
@@ -5278,15 +7320,20 @@ function setAlertRules(patch: Partial<AlertRulesConfig>): AlertsView {
     if (typeof patch?.driftEnabled === 'boolean') next.driftEnabled = patch.driftEnabled;
     if (typeof patch?.regimeEnabled === 'boolean') next.regimeEnabled = patch.regimeEnabled;
     if (typeof patch?.bigMoveEnabled === 'boolean') next.bigMoveEnabled = patch.bigMoveEnabled;
-    if (typeof patch?.priceTargetEnabled === 'boolean') next.priceTargetEnabled = patch.priceTargetEnabled;
+    if (typeof patch?.priceTargetEnabled === 'boolean')
+      next.priceTargetEnabled = patch.priceTargetEnabled;
     if (typeof patch?.paperEnabled === 'boolean') next.paperEnabled = patch.paperEnabled;
-    if (typeof patch?.paperTradeEnabled === 'boolean') next.paperTradeEnabled = patch.paperTradeEnabled;
-    if (typeof patch?.paperProfitEnabled === 'boolean') next.paperProfitEnabled = patch.paperProfitEnabled;
-    if (typeof patch?.algoAlphaEnabled === 'boolean') next.algoAlphaEnabled = patch.algoAlphaEnabled;
+    if (typeof patch?.paperTradeEnabled === 'boolean')
+      next.paperTradeEnabled = patch.paperTradeEnabled;
+    if (typeof patch?.paperProfitEnabled === 'boolean')
+      next.paperProfitEnabled = patch.paperProfitEnabled;
+    if (typeof patch?.algoAlphaEnabled === 'boolean')
+      next.algoAlphaEnabled = patch.algoAlphaEnabled;
     if (typeof patch?.algoAlphaPct === 'number' && patch.algoAlphaPct > 0)
       next.algoAlphaPct = Math.min(50, patch.algoAlphaPct);
     if (typeof patch?.soundEnabled === 'boolean') next.soundEnabled = patch.soundEnabled;
-    if (typeof patch?.quietHoursEnabled === 'boolean') next.quietHoursEnabled = patch.quietHoursEnabled;
+    if (typeof patch?.quietHoursEnabled === 'boolean')
+      next.quietHoursEnabled = patch.quietHoursEnabled;
     if (typeof patch?.paperProfitStepPct === 'number' && patch.paperProfitStepPct > 0)
       next.paperProfitStepPct = Math.min(50, Math.max(1, patch.paperProfitStepPct));
     if (typeof patch?.bigMovePct === 'number' && patch.bigMovePct > 0)
@@ -5321,7 +7368,8 @@ function addPriceTarget(input: PriceTargetInput): AlertsView {
       asset,
       direction: input.direction === 'below' ? 'below' : 'above',
       price: input.price,
-      note: typeof input.note === 'string' && input.note.trim() ? input.note.trim().slice(0, 80) : null,
+      note:
+        typeof input.note === 'string' && input.note.trim() ? input.note.trim().slice(0, 80) : null,
       enabled: true,
       createdAt: Date.now(),
       triggeredAt: null,
@@ -5363,11 +7411,11 @@ function createWindow(): void {
       preload: join(__dirname, '../preload/index.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
     },
   });
 
-  if (process.env['ELECTRON_RENDERER_URL']) {
+  if (!app.isPackaged && process.env['ELECTRON_RENDERER_URL']) {
     void mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL']);
     if (process.env['KOKINCRYPTO_OPEN_DEVTOOLS'] === '1') {
       mainWindow.webContents.openDevTools({ mode: 'detach' });
@@ -5380,6 +7428,16 @@ function createWindow(): void {
     openHttpUrl(url);
     return { action: 'deny' };
   });
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    const current = mainWindow?.webContents.getURL() ?? '';
+    if (url !== current) {
+      event.preventDefault();
+      openHttpUrl(url);
+    }
+  });
+  mainWindow.webContents.session.setPermissionRequestHandler((_webContents, _permission, callback) =>
+    callback(false),
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -5461,7 +7519,8 @@ async function initCore(): Promise<void> {
       manifest = buildDefaultManifest(legacyDbFilename);
       saveWalletManifestAtomic(manifestPath, manifest);
     }
-    const record = manifest.wallets.find((w) => w.id === manifest.activeWalletId) ?? manifest.wallets[0]!;
+    const record =
+      manifest.wallets.find((w) => w.id === manifest.activeWalletId) ?? manifest.wallets[0]!;
     activeWalletId = record.id;
     activeDbPath = join(walletsDir, record.dbFilename);
   } else {
@@ -5469,12 +7528,23 @@ async function initCore(): Promise<void> {
     activeDbPath = config.databasePath;
   }
   db = openDatabase(activeDbPath);
+  const researchDbPath = join(
+    activeWalletId === null && activeDbPath ? dirname(activeDbPath) : resolveWalletsDir(),
+    BUILD_CHANNEL === 'lab' ? 'kokincrypto-research-lab.db' : 'kokincrypto-research.db',
+  );
+  researchDb = openDatabase(researchDbPath);
+  finalizeInterruptedResearchRuns(Date.now(), researchDb);
+  recoverInterruptedResearchJobs(Date.now(), researchDb);
   secretStore = createKeytarStore(() => activeWalletId);
+  appSecretStore = createKeytarStore(() => null);
   loadTrackedCoins();
   userSettings = loadUserSettings(config);
 
   rateRegistry = createRateLimiterRegistry();
   marketHttp = createFullHttpClient({ rateLimiter: rateRegistry.forDomain(COINGECKO_HOST) });
+  coingeckoResearchHttp = createFullHttpClient({
+    rateLimiter: rateRegistry.forDomain('pro-api.coingecko.com'),
+  });
   coinbaseHttp = createFullHttpClient({ rateLimiter: rateRegistry.forDomain(COINBASE_HOST) });
   assetCatalog = createCoinbaseAssetCatalog(coinbaseHttp);
   fngHttp = createFullHttpClient({ rateLimiter: rateRegistry.forDomain(FNG_HOST) });
@@ -5482,6 +7552,7 @@ async function initCore(): Promise<void> {
   yieldsHttp = createFullHttpClient({ rateLimiter: rateRegistry.forDomain(YIELDS_HOST) });
   walletHttp = createFullHttpClient();
   geminiHttp = createFullHttpClient();
+  setImmediate(pumpResearchJobs);
 }
 
 // ---------------------------------------------------------------------------
@@ -5491,8 +7562,12 @@ async function initCore(): Promise<void> {
 // ---------------------------------------------------------------------------
 
 const PROFILE_SECRET_KEYS: SecretKey[] = ['coinbase-credentials', 'gemini-api-key'];
+const DUPLICABLE_PROFILE_SECRET_KEYS: SecretKey[] = ['gemini-api-key'];
 
-function walletProfileView(record: WalletProfileRecord, activeId: string | null): WalletProfileView {
+function walletProfileView(
+  record: WalletProfileRecord,
+  activeId: string | null,
+): WalletProfileView {
   return {
     id: record.id,
     name: record.name,
@@ -5527,6 +7602,11 @@ function createWalletProfileHandler(input: WalletProfileCreateInput): WalletProf
   const manifest = currentManifest();
   if (!manifest) return null;
   const { manifest: updated, record } = createWalletRecord(manifest, input);
+  // Materialize and migrate the isolated database before publishing the
+  // manifest record, so family-dashboard and scheduler reads never observe a
+  // profile that points at a missing database.
+  const walletDb = openDatabase(join(resolveWalletsDir(), record.dbFilename));
+  walletDb.close();
   saveWalletManifestAtomic(walletManifestPath(), updated);
   return walletProfileView(record, updated.activeWalletId);
 }
@@ -5588,7 +7668,7 @@ async function duplicateWalletProfileHandler(
   if (input.copyCredentials) {
     const sourceSecrets = createKeytarStore(() => source.id);
     const destSecrets = createKeytarStore(() => record.id);
-    for (const key of PROFILE_SECRET_KEYS) {
+    for (const key of DUPLICABLE_PROFILE_SECRET_KEYS) {
       const value = await sourceSecrets.get(key);
       if (value) {
         await destSecrets.set(key, value);
@@ -5617,7 +7697,9 @@ async function duplicateWalletProfileHandler(
   return walletProfileView(record, withNew.activeWalletId);
 }
 
-async function previewWalletProfileDeleteHandler(id: string): Promise<WalletProfileDeletePreview | null> {
+async function previewWalletProfileDeleteHandler(
+  id: string,
+): Promise<WalletProfileDeletePreview | null> {
   const manifest = currentManifest();
   const record = manifest?.wallets.find((w) => w.id === id);
   if (!manifest || !record) return null;
@@ -5716,17 +7798,18 @@ async function deleteWalletProfileHandler(id: string): Promise<DataOperationResu
 }
 
 /** Paper-wallet value for one wallet's raw stored `paper_wallet` setting, live-priced. */
-async function paperWalletValueUsd(raw: string | null): Promise<number> {
-  if (!raw) return 0;
+async function paperWalletValueUsd(raw: string | null, database: Db): Promise<number> {
+  const cashUsd = paperCashForDb(database);
+  if (!raw) return cashUsd;
   let positions: StoredPaperPosition[];
   try {
     positions = sanitizePaperPositions(JSON.parse(raw) as unknown);
   } catch {
-    return 0;
+    return cashUsd;
   }
-  if (positions.length === 0) return 0;
+  if (positions.length === 0) return cashUsd;
   const prices = await priceAssets(positions.map((p) => p.asset));
-  return positions.reduce((sum, p) => {
+  return cashUsd + positions.reduce((sum, p) => {
     const price = prices[p.asset.id];
     return price !== undefined ? sum + price * p.quantity : sum;
   }, 0);
@@ -5734,14 +7817,17 @@ async function paperWalletValueUsd(raw: string | null): Promise<number> {
 
 /** Read-only compare summary for one wallet, given an already-open db handle (the caller
  * decides whether that's the live singleton `db` or a short-lived extra connection). */
-async function walletCompareSummaryFor(record: WalletProfileRecord, wdb: Db): Promise<WalletCompareSummary> {
+async function walletCompareSummaryFor(
+  record: WalletProfileRecord,
+  wdb: Db,
+): Promise<WalletCompareSummary> {
   const openLots = listTaxLots(wdb, true);
   const disposalsCount = listDisposals(wdb).length;
   const assets = [...new Map(openLots.map((l) => [l.asset.id, l.asset])).values()];
   const prices = await priceAssets(assets);
   const holdings = holdingsFromLots(openLots, prices);
   const portfolio = summarizePortfolio(holdings, Date.now());
-  const paperValueUsd = await paperWalletValueUsd(getSetting(PAPER_WALLET_KEY, wdb));
+  const paperValueUsd = await paperWalletValueUsd(getSetting(PAPER_WALLET_KEY, wdb), wdb);
   return {
     id: record.id,
     name: record.name,
@@ -5759,7 +7845,8 @@ async function walletCompareSummaryFor(record: WalletProfileRecord, wdb: Db): Pr
 async function compareWalletProfilesHandler(ids?: string[]): Promise<WalletCompareSummary[]> {
   const manifest = currentManifest();
   if (!manifest) return [];
-  const targets = ids && ids.length > 0 ? manifest.wallets.filter((w) => ids.includes(w.id)) : manifest.wallets;
+  const targets =
+    ids && ids.length > 0 ? manifest.wallets.filter((w) => ids.includes(w.id)) : manifest.wallets;
   const walletsDir = resolveWalletsDir();
   const results: WalletCompareSummary[] = [];
   for (const record of targets) {
@@ -5791,6 +7878,1701 @@ async function compareWalletProfilesHandler(ids?: string[]): Promise<WalletCompa
     }
   }
   return results;
+}
+
+const WALLET_FRESHNESS_MS = 15 * 60_000;
+
+interface WalletDashboardSnapshot {
+  record: WalletProfileRecord;
+  openLots: TaxLot[];
+  paperPositions: StoredPaperPosition[];
+  paperCashUsd: number;
+  coinbase: CoinbaseStatus;
+  lastSyncAt: number | null;
+  bot: WalletDashboardSummary['bot'];
+  riskState: WalletDashboardSummary['riskState'];
+  safetyStop: WalletDashboardSummary['safetyStop'];
+  warnings: string[];
+  error: string | null;
+}
+
+function parseDbJson<T>(database: Db, key: string, fallback: T): T {
+  const raw = getSetting(key, database);
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function walletSettingsForDb(database: Db): UserSettings {
+  const defaults = defaultUserSettings(appConfig ?? defaultConfig);
+  const parsed = parseDbJson<Partial<UserSettings>>(database, USER_SETTINGS_KEY, {});
+  return {
+    ...defaults,
+    ...parsed,
+    venueCostProfile: resolveVenueCostProfile(
+      parsed.venueCostProfile ?? defaults.venueCostProfile,
+    ),
+  };
+}
+
+function walletDashboardSnapshot(
+  record: WalletProfileRecord,
+  database: Db,
+): WalletDashboardSnapshot {
+  const configured = credentialConfigured(COINBASE_CREDENTIALS_MARKER, database);
+  const coinbase = coinbaseStatusFromMarkers(
+    configured,
+    getSetting(COINBASE_STATUS_SETTING, database),
+  );
+  const lastSyncRaw = Number(getSetting(COINBASE_LAST_SYNC_AT_SETTING, database));
+  const lastSyncAt = Number.isFinite(lastSyncRaw) && lastSyncRaw > 0 ? lastSyncRaw : null;
+  const paperPositions = sanitizePaperPositions(
+    parseDbJson<unknown>(database, PAPER_WALLET_KEY, []),
+  );
+  const monitor = parseDbJson<Partial<StoredPaperMonitor>>(database, PAPER_MONITOR_KEY, {});
+  const activity = parseDbJson<Partial<StoredPaperActivity>>(database, PAPER_ACTIVITY_KEY, {});
+  const equityValues = Array.isArray(activity.equity)
+    ? activity.equity
+        .flatMap((point) => {
+          const normalized = normalizePaperEquityPoint(point);
+          return normalized && normalized.totalUsd > 0 ? [normalized.totalUsd] : [];
+        })
+    : [];
+  const killed = getSetting(KILL_SWITCH_KEY, database) === '1';
+  const mode: AutoTradeMode =
+    getSetting(AUTO_TRADE_MODE_KEY, database) === 'paper' ? 'paper' : 'off';
+  const safetyStop = getWalletSafetyStop(record.id, database);
+  const unresolvedIncidents = listRuntimeIncidents(record.id, true, 10, database);
+  const hasLegacyOnlyPaperState =
+    (paperPositions.length > 0 || paperCashForDb(database) > 0) &&
+    listPaperBalancesV3(record.id, database).length === 0;
+  return {
+    record,
+    openLots: listTaxLots(database, true),
+    paperPositions,
+    paperCashUsd: paperCashForDb(database),
+    coinbase,
+    lastSyncAt,
+    bot: {
+      mode,
+      killed,
+      armed: mode === 'paper' && !killed,
+      monitorEnabled: monitor.enabled === true,
+    },
+    riskState: resolveRiskControlState({
+      equityValues,
+      latestVolatilityPct: null,
+      forecastVolatilityPct: DEFAULT_RISK_CONTROL_PROFILE.targetVolatilityPct,
+      marketDataAgeMs: lastSyncAt === null ? null : Math.max(0, Date.now() - lastSyncAt),
+    }).stage,
+    safetyStop: safetyStop
+      ? {
+          active: safetyStop.active,
+          kind: safetyStop.kind,
+          reason: safetyStop.reason,
+          triggeredAt: safetyStop.triggeredAt,
+          acknowledgedAt: safetyStop.acknowledgedAt,
+          acknowledgementReason: safetyStop.acknowledgementReason,
+        }
+      : null,
+    warnings: [
+      ...(hasLegacyOnlyPaperState
+        ? ['Paper balances are provisional until the v3 ledger bootstrap completes.']
+        : []),
+      ...unresolvedIncidents.map((incident) => {
+        const detail = safeJson<{ message?: string; reason?: string }>(incident.detailJson, {});
+        return detail.message ?? detail.reason ?? incident.kind.replaceAll('_', ' ');
+      }),
+    ],
+    error: null,
+  };
+}
+
+function emptyWalletDashboardSnapshot(
+  record: WalletProfileRecord,
+  error: string,
+): WalletDashboardSnapshot {
+  return {
+    record,
+    openLots: [],
+    paperPositions: [],
+    paperCashUsd: 0,
+    coinbase: {
+      connected: false,
+      state: 'disconnected',
+      verifiedAt: null,
+      lastAuthError: null,
+    },
+    lastSyncAt: null,
+    bot: { mode: 'off', killed: false, armed: false, monitorEnabled: false },
+    riskState: 'normal',
+    safetyStop: null,
+    warnings: [],
+    error,
+  };
+}
+
+function walletFreshness(
+  connected: boolean,
+  lastSyncAt: number | null,
+  error: string | null,
+  now: number,
+): WalletDashboardSummary['freshness'] {
+  if (error) return { state: 'error', asOf: lastSyncAt, ageMs: null };
+  if (!connected || lastSyncAt === null) return { state: 'never', asOf: lastSyncAt, ageMs: null };
+  const ageMs = Math.max(0, now - lastSyncAt);
+  return {
+    state: ageMs <= WALLET_FRESHNESS_MS ? 'fresh' : 'stale',
+    asOf: lastSyncAt,
+    ageMs,
+  };
+}
+
+/**
+ * Family overview assembled from cached wallet databases. All asset prices are
+ * requested once, then each wallet is valued independently. No Keychain read or
+ * Coinbase account request occurs on this status path.
+ */
+async function getMultiWalletDashboardHandler(): Promise<MultiWalletDashboardView> {
+  const manifest = currentManifest();
+  const now = Date.now();
+  if (!manifest) return { trackedTotalUsd: 0, paperTotalUsd: 0, wallets: [], asOf: now };
+
+  const snapshots: WalletDashboardSnapshot[] = [];
+  for (const record of manifest.wallets) {
+    if (record.id === activeWalletId && db) {
+      try {
+        snapshots.push(walletDashboardSnapshot(record, db));
+      } catch (error) {
+        snapshots.push(
+          emptyWalletDashboardSnapshot(
+            record,
+            error instanceof Error ? error.message : 'Wallet data could not be read.',
+          ),
+        );
+      }
+      continue;
+    }
+    const path = join(resolveWalletsDir(), record.dbFilename);
+    if (!existsSync(path)) {
+      snapshots.push(emptyWalletDashboardSnapshot(record, 'Wallet database is missing.'));
+      continue;
+    }
+    const walletDb = openDatabase(path);
+    try {
+      snapshots.push(walletDashboardSnapshot(record, walletDb));
+    } catch (error) {
+      snapshots.push(
+        emptyWalletDashboardSnapshot(
+          record,
+          error instanceof Error ? error.message : 'Wallet data could not be read.',
+        ),
+      );
+    } finally {
+      walletDb.close();
+    }
+  }
+
+  const assets = new Map<string, AssetRef>();
+  for (const snapshot of snapshots) {
+    for (const lot of snapshot.openLots) assets.set(lot.asset.id, lot.asset);
+    for (const position of snapshot.paperPositions) {
+      assets.set(position.asset.id, position.asset);
+    }
+  }
+  let prices: Record<string, number | undefined> = {};
+  try {
+    prices = await priceAssets([...assets.values()]);
+  } catch {
+    // Cached balances remain visible as unpriced rather than blocking every card.
+  }
+
+  const wallets = snapshots.map((snapshot): WalletDashboardSummary => {
+    const holdings = holdingsFromLots(snapshot.openLots, prices);
+    const portfolio = summarizePortfolio(holdings, now);
+    const paperAssetValueUsd = snapshot.paperPositions.reduce((sum, position) => {
+      const price = prices[position.asset.id];
+      return price === undefined ? sum : sum + price * position.quantity;
+    }, 0);
+    const paperValueUsd = snapshot.paperCashUsd + paperAssetValueUsd;
+    return {
+      id: snapshot.record.id,
+      name: snapshot.record.name,
+      color: snapshot.record.color,
+      icon: snapshot.record.icon,
+      isActive: snapshot.record.id === manifest.activeWalletId,
+      trackedValueUsd: portfolio.totalValueUsd,
+      unrealizedPnlUsd: portfolio.totalUnrealizedPnlUsd,
+      paperValueUsd,
+      paperCashUsd: snapshot.paperCashUsd,
+      coinbase: snapshot.coinbase,
+      lastSyncAt: snapshot.lastSyncAt,
+      freshness: walletFreshness(
+        snapshot.coinbase.connected,
+        snapshot.lastSyncAt,
+        snapshot.error,
+        now,
+      ),
+      unpriced: portfolio.unpriced,
+      bot: snapshot.bot,
+      riskState: snapshot.riskState,
+      safetyStop: snapshot.safetyStop,
+      warnings: snapshot.warnings,
+      error: snapshot.error,
+    };
+  });
+  return {
+    trackedTotalUsd: wallets.reduce((sum, wallet) => sum + wallet.trackedValueUsd, 0),
+    paperTotalUsd: wallets.reduce((sum, wallet) => sum + wallet.paperValueUsd, 0),
+    wallets,
+    asOf: now,
+  };
+}
+
+async function refreshCoinbaseWallet(
+  record: WalletProfileRecord,
+  measuredOffset: number | null,
+): Promise<WalletRefreshResult> {
+  const path = join(resolveWalletsDir(), record.dbFilename);
+  if (!existsSync(path)) {
+    return {
+      walletId: record.id,
+      walletName: record.name,
+      status: 'failed',
+      imported: 0,
+      error: 'Wallet database is missing.',
+      errorCode: 'sync',
+    };
+  }
+  const isActive = record.id === activeWalletId && db !== null;
+  const walletDb = isActive ? db! : openDatabase(path);
+  try {
+    if (!credentialConfigured(COINBASE_CREDENTIALS_MARKER, walletDb)) {
+      return {
+        walletId: record.id,
+        walletName: record.name,
+        status: 'skipped',
+        imported: 0,
+        error: null,
+        errorCode: null,
+      };
+    }
+    const store = createKeytarStore(() => record.id);
+    const stored = await readSecret(store, 'coinbase-credentials');
+    if (!stored.found) {
+      return {
+        walletId: record.id,
+        walletName: record.name,
+        status: 'failed',
+        imported: 0,
+        error: `Could not access Coinbase credentials: ${stored.reason}`,
+        errorCode: 'keychain',
+      };
+    }
+    const saved = parseCoinbaseCredentials(stored.value);
+    if (!saved) {
+      return {
+        walletId: record.id,
+        walletName: record.name,
+        status: 'failed',
+        imported: 0,
+        error: 'Stored Coinbase credentials are invalid. Reconnect this wallet.',
+        errorCode: 'invalid_private_key',
+      };
+    }
+    const validated = validateCoinbaseCredentials(saved);
+    if (!validated.ok) {
+      return {
+        walletId: record.id,
+        walletName: record.name,
+        status: 'failed',
+        imported: 0,
+        error: validated.error,
+        errorCode: validated.code,
+      };
+    }
+    const diagnostics = {
+      ...coinbaseDiagnostics(validated.algorithm, validated.keyFormat, true),
+      clockOffsetMs: measuredOffset,
+    };
+    const http = coinbaseAccountHttp(validated.credentials, measuredOffset ?? 0);
+    const auth = await authenticateCoinbase(http, diagnostics);
+    if (!auth.ok) {
+      const prior = coinbaseStatusFromMarkers(
+        true,
+        getSetting(COINBASE_STATUS_SETTING, walletDb),
+      );
+      const attention = attentionStatusAfterFailure(
+        prior,
+        auth.errorCode,
+        validated.algorithm,
+        validated.keyFormat,
+      );
+      if (attention) saveCoinbaseStatus(attention, walletDb);
+      return {
+        walletId: record.id,
+        walletName: record.name,
+        status: 'failed',
+        imported: 0,
+        error: auth.error,
+        errorCode: auth.errorCode,
+      };
+    }
+    const identity = coinbaseWalletIdentity(validated.credentials.keyName, auth.portfolioUuid);
+    const manifest = currentManifest();
+    const duplicate = manifest
+      ? findWalletWithCoinbaseIdentity(manifest, identity, record.id)
+      : null;
+    if (duplicate) {
+      return {
+        walletId: record.id,
+        walletName: record.name,
+        status: 'failed',
+        imported: 0,
+        error: duplicateCoinbaseError(duplicate),
+        errorCode: 'duplicate_coinbase_connection',
+      };
+    }
+    const imported = await importCoinbaseIntoDb(
+      http,
+      { profileId: record.id, database: walletDb },
+      walletSettingsForDb(walletDb).costBasisMethod,
+    );
+    saveCoinbaseStatus(
+      {
+        state: 'verified',
+        verifiedAt: Date.now(),
+        lastAuthError: null,
+        algorithm: validated.algorithm,
+        keyFormat: validated.keyFormat,
+      },
+      walletDb,
+    );
+    if (manifest) {
+      saveWalletManifestAtomic(
+        walletManifestPath(),
+        setWalletCoinbaseIdentity(manifest, record.id, identity),
+      );
+    }
+    return {
+      walletId: record.id,
+      walletName: record.name,
+      status: 'refreshed',
+      imported,
+      error: null,
+      errorCode: null,
+    };
+  } catch (error) {
+    return {
+      walletId: record.id,
+      walletName: record.name,
+      status: 'failed',
+      imported: 0,
+      error: error instanceof Error ? error.message : 'Coinbase refresh failed.',
+      errorCode: 'sync',
+    };
+  } finally {
+    if (!isActive) walletDb.close();
+  }
+}
+
+/** Explicit, serialized refresh. Signed requests remain inside the shared rate limiter. */
+async function refreshAllCoinbaseWalletsHandler(): Promise<MultiWalletRefreshResult> {
+  const manifest = currentManifest();
+  if (!manifest) return { results: [], dashboard: await getMultiWalletDashboardHandler() };
+  const measuredOffset = await refreshCoinbaseClock();
+  const results: WalletRefreshResult[] = [];
+  for (const record of manifest.wallets) {
+    results.push(await refreshCoinbaseWallet(record, measuredOffset));
+  }
+  return { results, dashboard: await getMultiWalletDashboardHandler() };
+}
+
+// ---------------------------------------------------------------------------
+// Isolated multi-wallet paper scheduler
+// ---------------------------------------------------------------------------
+
+const WALLET_SCHEDULER_MONITOR_MS = 3 * 60_000;
+const WALLET_SCHEDULER_POLL_MS = 15_000;
+const WALLET_SCHEDULER_LEASE_MS = 10 * 60_000;
+const WALLET_SCHEDULER_MAX_CONCURRENCY = 2;
+const WALLET_SCHEDULER_SESSION = randomUUID();
+const publicMarketQuality = new CoinbasePublicMarketQualityService();
+let walletSchedulerTimer: ReturnType<typeof setInterval> | null = null;
+let walletSchedulerTicking = false;
+const runningWalletSchedules = new Set<string>();
+
+function schedulerStableId(prefix: string, ...parts: Array<string | number>): string {
+  const digest = createHash('sha256').update(parts.join('\u001f')).digest('hex').slice(0, 32);
+  return `${prefix}:${digest}`;
+}
+
+function multiWalletSchedulerAvailable(): boolean {
+  return currentManifest() !== null;
+}
+
+function paperPositionsForDb(database: Db): StoredPaperPosition[] {
+  return sanitizePaperPositions(parseDbJson<unknown>(database, PAPER_WALLET_KEY, []));
+}
+
+function paperActivityForDb(database: Db): StoredPaperActivity {
+  const raw = parseDbJson<Partial<StoredPaperActivity>>(database, PAPER_ACTIVITY_KEY, {});
+  return {
+    trades: Array.isArray(raw.trades)
+      ? raw.trades.flatMap((trade) => {
+          const normalized = normalizePaperTradeJournalEntry(trade);
+          return normalized ? [normalized] : [];
+        })
+      : [],
+    equity: Array.isArray(raw.equity)
+      ? raw.equity.flatMap((point) => {
+          const normalized = normalizePaperEquityPoint(point);
+          return normalized ? [normalized] : [];
+        })
+      : [],
+    events: Array.isArray(raw.events) ? raw.events.slice(0, PAPER_ACTIVITY_CAP) : [],
+  };
+}
+
+function savePaperActivityForDb(activity: StoredPaperActivity, database: Db): void {
+  setSetting(
+    PAPER_ACTIVITY_KEY,
+    JSON.stringify({
+      trades: activity.trades.slice(0, PAPER_ACTIVITY_CAP),
+      equity: activity.equity.slice(0, PAPER_EQUITY_CAP),
+      events: activity.events.slice(0, PAPER_ACTIVITY_CAP),
+    }),
+    database,
+  );
+}
+
+function scheduleRuntimeContext(
+  record: WalletProfileRecord,
+  database: Db,
+): WalletRuntimeContext {
+  const mode: AutoTradeMode =
+    getSetting(AUTO_TRADE_MODE_KEY, database) === 'paper' ? 'paper' : 'off';
+  return {
+    profileId: record.id,
+    profileName: record.name,
+    mode,
+    killed: getSetting(KILL_SWITCH_KEY, database) === '1',
+    monitorEnabled:
+      parseDbJson<Partial<StoredPaperMonitor>>(database, PAPER_MONITOR_KEY, {}).enabled === true,
+    paperPositionCount: paperPositionsForDb(database).length,
+    walletScope: record.id,
+  };
+}
+
+function paperValueFromSnapshot(
+  positions: StoredPaperPosition[],
+  prices: Record<string, number | undefined>,
+  cashUsd = 0,
+): { totalUsd: number; unpriced: number } {
+  let totalUsd = Math.max(0, cashUsd);
+  let unpriced = 0;
+  for (const position of positions) {
+    const price = prices[position.asset.id];
+    if (price === undefined || !Number.isFinite(price) || price <= 0) unpriced++;
+    else totalUsd += price * position.quantity;
+  }
+  return { totalUsd, unpriced };
+}
+
+function walletStrategyFromDb(database: Db): ResolvedAutoStrategy | null {
+  const configured = getSetting(AUTO_STRATEGY_KEY, database);
+  if (
+    configured === 'passive' ||
+    configured === 'signal' ||
+    configured === 'momentum' ||
+    configured === 'voltarget' ||
+    configured === 'trendvol'
+  ) {
+    return configured;
+  }
+  return strategyPickCache?.pick.strategy ?? null;
+}
+
+function completedClosesForWallet(
+  assetId: string,
+  database: Db,
+  now: number,
+): number[] | null {
+  const bars = dailyCloseRowsToMarketBars(assetId, listDailyCloses(assetId, database), {
+    nowMs: now,
+  });
+  const dataset = buildDecisionMarketDataset({ [assetId]: bars }, [assetId], { nowMs: now });
+  const closes = dataset.closesById[assetId] ?? [];
+  return closes.length > 0 ? closes : null;
+}
+
+function walletStrategyPolicy(
+  database: Db,
+  holdings: Holding[],
+  base: AllocationPolicy,
+  strategy: ResolvedAutoStrategy,
+  sharedSignals: LongTermSignal[],
+  now: number,
+): { policy: AllocationPolicy; ready: boolean; reason: string | null } {
+  if (strategy === 'passive') return { policy: base, ready: true, reason: null };
+  if (strategy === 'signal') {
+    const byCanonicalId = new Map(
+      sharedSignals.map((signal) => [signal.symbol.toUpperCase(), signal]),
+    );
+    const signals = holdings.flatMap((holding): AssetSignal[] => {
+      const signal = byCanonicalId.get(holding.asset.id.toUpperCase());
+      return signal
+        ? [
+            {
+              assetId: holding.asset.id,
+              action: signal.action,
+              rsi: signal.rsi,
+              regime: signal.regime,
+            },
+          ]
+        : [];
+    });
+    if (signals.length === 0) {
+      return { policy: base, ready: false, reason: 'Shared daily signals are unavailable.' };
+    }
+    const config = resolveTiltConfig(
+      parseDbJson<Partial<TiltConfig>>(database, STRATEGY_CONFIG_KEY, {}),
+    );
+    const tilted = tiltTargets(base.targets, signals, config);
+    return {
+      policy: { targets: tilted.targets, rebalanceBandPct: base.rebalanceBandPct },
+      ready: true,
+      reason: null,
+    };
+  }
+
+  const closesById: Record<string, number[]> = {};
+  for (const target of base.targets) {
+    const closes = completedClosesForWallet(target.assetId, database, now);
+    if (!closes || closes.length < 2) {
+      return {
+        policy: base,
+        ready: false,
+        reason: `Completed timestamped history is unavailable for ${target.assetId}.`,
+      };
+    }
+    closesById[target.assetId] = closes;
+  }
+  if (strategy === 'momentum') {
+    const momentum = momentumTargets(base.targets, closesById, DEFAULT_MOMENTUM_CONFIG);
+    return momentum.targets.length > 0
+      ? {
+          policy: { targets: momentum.targets, rebalanceBandPct: base.rebalanceBandPct },
+          ready: true,
+          reason: null,
+        }
+      : { policy: base, ready: false, reason: 'Momentum history is insufficient.' };
+  }
+  const length = Math.min(...base.targets.map((target) => closesById[target.assetId]!.length));
+  if (length < 2) return { policy: base, ready: false, reason: 'Volatility history is insufficient.' };
+  const weightSum =
+    base.targets.reduce((sum, target) => sum + Math.max(0, target.weight), 0) || 1;
+  const mixIndex = Array.from({ length }, (_, index) =>
+    base.targets.reduce((value, target) => {
+      const closes = closesById[target.assetId]!.slice(-length);
+      const first = closes[0]!;
+      return first > 0
+        ? value + (Math.max(0, target.weight) / weightSum) * (closes[index]! / first)
+        : value;
+    }, 0),
+  );
+  const volatility = volTargetTargets(base.targets, mixIndex, DEFAULT_VOL_TARGET_CONFIG);
+  if (volatility.targets.length === 0) {
+    return { policy: base, ready: false, reason: 'Volatility target could not be resolved.' };
+  }
+  if (strategy === 'voltarget') {
+    return {
+      policy: { targets: volatility.targets, rebalanceBandPct: base.rebalanceBandPct },
+      ready: true,
+      reason: null,
+    };
+  }
+  const momentum = momentumTargets(base.targets, closesById, DEFAULT_MOMENTUM_CONFIG);
+  if (momentum.targets.length === 0) {
+    return { policy: base, ready: false, reason: 'Trend history is insufficient.' };
+  }
+  const exposure = volatility.targets.reduce(
+    (sum, target) => sum + Math.max(0, target.weight),
+    0,
+  );
+  return {
+    policy: {
+      targets: momentum.targets.map((target) => ({
+        assetId: target.assetId,
+        weight: target.weight * exposure,
+      })),
+      rebalanceBandPct: base.rebalanceBandPct,
+    },
+    ready: true,
+    reason: null,
+  };
+}
+
+function walletRiskProfile(
+  profileId: string,
+  now: number,
+  database: Db,
+): RiskControlProfile {
+  const stored = getWalletRiskProfile(profileId, database);
+  const parsed = stored ? safeJson<Partial<RiskControlProfile>>(stored.profileJson, {}) : {};
+  const profile = resolveRiskControlProfile(parsed);
+  if (!stored) {
+    saveWalletRiskProfile(
+      {
+        profileId,
+        version: 'wallet-risk-v1',
+        profileJson: JSON.stringify(profile),
+        updatedAt: now,
+      },
+      database,
+    );
+  }
+  return profile;
+}
+
+function schedulerRiskState(
+  profileId: string,
+  activity: StoredPaperActivity,
+  totalUsd: number,
+  marketDataAgeMs: number,
+  now: number,
+  database: Db,
+): RiskControlState {
+  const ordered = [...activity.equity]
+    .filter((point) => point.totalUsd > 0)
+    .sort((a, b) => a.at - b.at);
+  if (totalUsd > 0) ordered.push({ at: now, totalUsd, baselineUsd: null, returnPct: null, holdValueUsd: null, holdReturnPct: null });
+  const profile = walletRiskProfile(profileId, now, database);
+  const state = resolveRiskControlState({
+    equityValues: ordered.map((point) => point.totalUsd),
+    marketDataAgeMs,
+    profile,
+  });
+  const todayStart = new Date(now);
+  todayStart.setUTCHours(0, 0, 0, 0);
+  const dailyValues = ordered
+    .filter((point) => point.at >= todayStart.getTime())
+    .map((point) => point.totalUsd);
+  const rollingValues = ordered
+    .filter((point) => point.at >= now - 30 * DAY_MS)
+    .map((point) => point.totalUsd);
+  const dailyPeakUsd = dailyValues.length > 0 ? Math.max(...dailyValues) : totalUsd || null;
+  const rollingPeakUsd =
+    rollingValues.length > 0 ? Math.max(...rollingValues) : totalUsd || null;
+  const lifetimePeakUsd =
+    ordered.length > 0 ? Math.max(...ordered.map((point) => point.totalUsd)) : totalUsd || null;
+  const drawdown = (peak: number | null): number =>
+    peak && peak > 0 && totalUsd > 0 ? (totalUsd / peak - 1) * 100 : 0;
+  const dailyBreach = drawdown(dailyPeakUsd) <= -profile.maxDailyDrawdownPct;
+  const rollingBreach =
+    drawdown(rollingPeakUsd) <= -profile.maxRollingDrawdownPct;
+  const durableStop = getWalletSafetyStop(profileId, database);
+  const hardStopped =
+    durableStop?.active === true ||
+    state.stage === 'hard_stop' ||
+    dailyBreach ||
+    rollingBreach;
+  const hardStopReason = durableStop?.active
+    ? durableStop.reason
+    : dailyBreach
+      ? 'Daily drawdown limit breached.'
+      : rollingBreach
+        ? 'Rolling drawdown limit breached.'
+        : state.blockReason;
+  if (hardStopped) {
+    setSetting(KILL_SWITCH_KEY, '1', database);
+    if (!durableStop?.active) {
+      activateWalletSafetyStop(
+        {
+          eventId: `risk-stop:${profileId}:${now}`,
+          profileId,
+          kind: 'risk_stop',
+          reason: hardStopReason ?? 'Paper automation entered a hard-stop state.',
+          at: now,
+        },
+        database,
+      );
+      appendRuntimeIncident(
+        {
+          id: `risk-stop:${profileId}:${now}`,
+          profileId,
+          runId: null,
+          kind: 'risk_stop',
+          severity: 'critical',
+          source: 'wallet_risk',
+          detailJson: JSON.stringify({
+            reason: hardStopReason ?? 'Paper automation entered a hard-stop state.',
+          }),
+          occurredAt: now,
+          resolvedAt: null,
+          resolution: null,
+        },
+        database,
+      );
+    }
+  }
+  saveWalletRiskState(
+    {
+      profileId,
+      stage: hardStopped ? 'hard_stop' : state.stage,
+      dailyPeakUsd,
+      rollingPeakUsd,
+      lifetimePeakUsd,
+      hardStopped,
+      reason: hardStopped ? hardStopReason : null,
+      updatedAt: now,
+    },
+    database,
+  );
+  return hardStopped ? { ...state, stage: 'hard_stop', exposureScale: 0 } : state;
+}
+
+function appendSchedulerAudit(
+  profileId: string,
+  runId: string,
+  kind: string,
+  status: string,
+  detail: Record<string, string | number | boolean | null>,
+  at: number,
+  database: Db,
+): void {
+  appendWalletRunAudit(
+    {
+      id: randomUUID(),
+      profileId,
+      runId,
+      at,
+      kind,
+      status,
+      detailJson: JSON.stringify(detail),
+    },
+    database,
+  );
+}
+
+async function paperProductRulesFor(
+  assets: AssetRef[],
+  now: number,
+): Promise<Map<string, ProductRuleSnapshot>> {
+  const marketByProductId = new Map(
+    (await getMarkets()).flatMap((market) =>
+      market.productId ? [[market.productId, market] as const] : [],
+    ),
+  );
+  const rules = new Map<string, ProductRuleSnapshot>();
+  for (const asset of assets) {
+    const productId = asset.coinbaseProductId;
+    const market = productId ? marketByProductId.get(productId) : null;
+    if (
+      !productId ||
+      !market ||
+      !market.baseIncrement ||
+      !market.quoteIncrement ||
+      !market.priceIncrement ||
+      !market.baseMinSize ||
+      !market.quoteMinSize ||
+      !market.productType ||
+      !market.productStatus
+    ) {
+      throw new Error(
+        `Current verified Coinbase product rules are unavailable for ${asset.symbol}; the paper decision was blocked.`,
+      );
+    }
+    const payload = {
+      productId,
+      productType: market.productType,
+      status: market.productStatus,
+      tradingDisabled: market.tradingDisabled === true,
+      cancelOnly: market.cancelOnly === true,
+      limitOnly: market.limitOnly === true,
+      postOnly: market.postOnly === true,
+      viewOnly: market.viewOnly === true,
+      baseIncrement: market.baseIncrement,
+      quoteIncrement: market.quoteIncrement,
+      priceIncrement: market.priceIncrement,
+      baseMinSize: market.baseMinSize,
+      baseMaxSize: market.baseMaxSize ?? null,
+      quoteMinSize: market.quoteMinSize,
+      quoteMaxSize: market.quoteMaxSize ?? null,
+      source: 'coinbase' as const,
+      retrievedAt: now,
+    };
+    const responseHash = createHash('sha256').update(JSON.stringify(payload)).digest('hex');
+    rules.set(asset.id, {
+      id: `coinbase-rule:${responseHash}`,
+      ...payload,
+      responseHash,
+    });
+  }
+  return rules;
+}
+
+async function runWalletSchedule(
+  record: WalletProfileRecord,
+  prices: Record<string, number | undefined>,
+  pricesObservedAtMs: number,
+  sharedSignals: LongTermSignal[],
+  now: number,
+): Promise<void> {
+  const path = join(resolveWalletsDir(), record.dbFilename);
+  if (!existsSync(path) || runningWalletSchedules.has(record.id)) return;
+  runningWalletSchedules.add(record.id);
+  const database = openDatabase(path);
+  let runId = schedulerStableId('run', record.id, now, 'wallet-scheduler-v1');
+  let acquired = false;
+  try {
+    const schedule = ensureWalletSchedule(record.id, now, database);
+    runId = schedulerStableId(
+      'run',
+      record.id,
+      schedule.nextRunAt,
+      'wallet-scheduler-v1',
+    );
+    const lease = acquireWalletScheduleLease(
+      record.id,
+      WALLET_SCHEDULER_SESSION,
+      now,
+      WALLET_SCHEDULER_LEASE_MS,
+      database,
+    );
+    if (!lease) return;
+    acquired = true;
+    const recovery = recoverInterruptedPaperOrdersV3(record.id, now, database);
+    if (recovery.blocked > 0) {
+      const reason = `${recovery.blocked} interrupted paper order${recovery.blocked === 1 ? '' : 's'} require reconciliation before another decision.`;
+      activateWalletSafetyStop(
+        {
+          eventId: `paper-order-recovery:${record.id}:${now}`,
+          profileId: record.id,
+          kind: 'reconciliation',
+          reason,
+          at: now,
+          runId,
+        },
+        database,
+      );
+      appendRuntimeIncident(
+        {
+          id: `paper-order-recovery:${record.id}:${now}`,
+          profileId: record.id,
+          runId,
+          kind: 'reconciliation',
+          severity: 'critical',
+          source: 'paper_order_recovery',
+          detailJson: JSON.stringify({ message: reason }),
+          occurredAt: now,
+          resolvedAt: null,
+          resolution: null,
+        },
+        database,
+      );
+      setSetting(KILL_SWITCH_KEY, '1', database);
+    }
+    const runtime = scheduleRuntimeContext(record, database);
+    const positions = paperPositionsForDb(database);
+    if (
+      runtime.mode !== 'paper' ||
+      runtime.killed ||
+      !runtime.monitorEnabled ||
+      positions.length === 0
+    ) {
+      appendSchedulerAudit(
+        record.id,
+        runId,
+        'monitor',
+        'skipped',
+        {
+          paperOnly: true,
+          mode: runtime.mode,
+          killed: runtime.killed,
+          monitorEnabled: runtime.monitorEnabled,
+          positions: positions.length,
+        },
+        now,
+        database,
+      );
+      releaseWalletScheduleLease(
+        record.id,
+        WALLET_SCHEDULER_SESSION,
+        now + WALLET_SCHEDULER_MONITOR_MS,
+        'stopped',
+        null,
+        now,
+        database,
+      );
+      acquired = false;
+      return;
+    }
+
+    const initialCashUsd = paperCashForDb(database);
+    const value = paperValueFromSnapshot(positions, prices, initialCashUsd);
+    if (value.unpriced > 0 || value.totalUsd <= 0) {
+      throw new Error(
+        `${value.unpriced || positions.length} paper asset${value.unpriced === 1 ? '' : 's'} could not be priced; wallet run was left unchanged.`,
+      );
+    }
+    const monitor = parseDbJson<Partial<StoredPaperMonitor>>(database, PAPER_MONITOR_KEY, {});
+    const activity = paperActivityForDb(database);
+    const baselineUsd =
+      typeof monitor.baselineUsd === 'number' && monitor.baselineUsd > 0
+        ? monitor.baselineUsd
+        : value.totalUsd;
+    const equityPoint: PaperEquityPoint = {
+      at: now,
+      totalUsd: value.totalUsd,
+      baselineUsd,
+      returnPct: (value.totalUsd / baselineUsd - 1) * 100,
+      holdValueUsd: null,
+      holdReturnPct: null,
+    };
+    const risk = schedulerRiskState(
+      record.id,
+      activity,
+      value.totalUsd,
+      Math.max(0, now - pricesObservedAtMs),
+      now,
+      database,
+    );
+    const nextActivity: StoredPaperActivity = {
+      ...activity,
+      equity: [equityPoint, ...activity.equity],
+    };
+    savePaperActivityForDb(nextActivity, database);
+    if (risk.stage === 'hard_stop') {
+      appendSchedulerAudit(
+        record.id,
+        runId,
+        'risk',
+        'hard_stop',
+        { paperOnly: true, valueUsd: value.totalUsd, drawdownPct: risk.drawdownPct },
+        now,
+        database,
+      );
+      releaseWalletScheduleLease(
+        record.id,
+        WALLET_SCHEDULER_SESSION,
+        now + WALLET_SCHEDULER_MONITOR_MS,
+        'stopped',
+        risk.blockReason ?? 'Persistent risk hard stop active.',
+        now,
+        database,
+      );
+      acquired = false;
+      return;
+    }
+
+    const lastApplied = safeJson<Partial<StoredPaperAutoApplied>>(
+      getSetting(PAPER_AUTO_LAST_APPLIED_KEY, database),
+      {},
+    );
+    const due =
+      typeof lastApplied.at !== 'number' || now - lastApplied.at >= TACTICAL_CADENCE_MS;
+    let tradeCount = 0;
+    let turnoverUsd = 0;
+    if (due) {
+      const holdings: Holding[] = positions.map((position) => {
+        const priceUsd = prices[position.asset.id]!;
+        const valueUsd = priceUsd * position.quantity;
+        return {
+          asset: position.asset,
+          quantity: position.quantity,
+          avgCostUsd: priceUsd,
+          priceUsd,
+          valueUsd,
+          unrealizedPnlUsd: 0,
+          unrealizedPnlPct: 0,
+        };
+      });
+      const savedPolicy = getAllocationPolicy(database);
+      const usableTargets = savedPolicy.targets.filter((target) =>
+        holdings.some((holding) => holding.asset.id === target.assetId),
+      );
+      const targets =
+        usableTargets.length > 0
+          ? usableTargets
+          : holdings.map((holding) => ({
+              assetId: holding.asset.id,
+              weight: 1 / holdings.length,
+            }));
+      const basePolicy: AllocationPolicy = {
+        targets,
+        rebalanceBandPct:
+          savedPolicy.rebalanceBandPct || walletSettingsForDb(database).rebalanceBandPct,
+      };
+      const strategy = walletStrategyFromDb(database);
+      if (!strategy) {
+        throw new Error('The automatic strategy has no completed shared research result yet.');
+      }
+      const selected = walletStrategyPolicy(
+        database,
+        holdings,
+        basePolicy,
+        strategy,
+        sharedSignals,
+        now,
+      );
+      if (!selected.ready) {
+        throw new Error(selected.reason ?? 'The selected strategy dataset is not ready.');
+      }
+      const sizing = resolvePortfolioSizingPolicy({
+        portfolioValueUsd: value.totalUsd,
+        drawdownPct: risk.drawdownPct,
+        riskState: risk,
+      });
+      const guarded = applyAutoTradeGuardrails(
+        planAutoRebalance(holdings, selected.policy, now),
+        holdings,
+        guardrailsForPortfolioSizing(sizing),
+      );
+      const productRules = await paperProductRulesFor(
+        guarded.intents.map((intent) => intent.asset),
+        now,
+      );
+      let projectedCash = new Decimal(initialCashUsd);
+      const projectedQuantities = new Map(
+        positions.map((position) => [position.asset.id, new Decimal(position.quantity)]),
+      );
+      const normalizedIntents = [...guarded.intents]
+        .sort((left, right) => (left.side === right.side ? 0 : left.side === 'sell' ? -1 : 1))
+        .flatMap((intent) => {
+        const priceUsd = prices[intent.asset.id] ?? intent.referencePriceUsd ?? 0;
+        const rules = productRules.get(intent.asset.id)!;
+        const normalized = normalizePaperOrderDecimal(
+          String(intent.amountUsd),
+          String(priceUsd),
+          rules,
+          intent.side === 'buy' ? projectedCash.toFixed() : String(intent.amountUsd),
+        );
+        if (!normalized.accepted) return [];
+        const quantity = new Decimal(normalized.quantity);
+        if (intent.side === 'sell') {
+          const available = projectedQuantities.get(intent.asset.id) ?? new Decimal(0);
+          if (quantity.gt(available)) return [];
+          projectedQuantities.set(intent.asset.id, available.sub(quantity));
+          projectedCash = projectedCash.add(normalized.notionalUsd);
+        } else {
+          projectedCash = projectedCash.sub(normalized.notionalUsd);
+          projectedQuantities.set(
+            intent.asset.id,
+            (projectedQuantities.get(intent.asset.id) ?? new Decimal(0)).add(quantity),
+          );
+        }
+        return [{ ...intent, amountUsd: Number(normalized.notionalUsd) }];
+      });
+      const degradedQuality = normalizedIntents.flatMap((intent) => {
+        const rules = productRules.get(intent.asset.id)!;
+        const quality = publicMarketQuality.snapshot(rules.productId, now);
+        return quality.synchronized &&
+          quality.sequenceHealthy &&
+          quality.heartbeatHealthy &&
+          !quality.stale &&
+          quality.spreadBps !== null &&
+          quality.depthUsd !== null
+          ? []
+          : [
+              {
+                productId: rules.productId,
+                reasons: quality.degradedReasons.join('; '),
+              },
+            ];
+      });
+      if (degradedQuality.length > 0) {
+        appendSchedulerAudit(
+          record.id,
+          runId,
+          'market_quality',
+          'deferred',
+          {
+            paperOnly: true,
+            degradedProducts: degradedQuality.length,
+            reason: degradedQuality
+              .map((quality) => `${quality.productId}: ${quality.reasons}`)
+              .join(' | '),
+          },
+          now,
+          database,
+        );
+        releaseWalletScheduleLease(
+          record.id,
+          WALLET_SCHEDULER_SESSION,
+          now + WALLET_SCHEDULER_MONITOR_MS,
+          'idle',
+          'Paper decision deferred until the public Coinbase order book is synchronized.',
+          now,
+          database,
+        );
+        acquired = false;
+        return;
+      }
+      const tradeCosts = tradeCostConfigFromVenue(
+        resolveVenueCostProfile(walletSettingsForDb(database).venueCostProfile),
+      );
+      let paperTradeIndex = 0;
+      const result = simulateRebalance(
+        holdings,
+        normalizedIntents,
+        now,
+        () => schedulerStableId('trade', runId, paperTradeIndex++),
+        {
+          skippedTrades: guarded.skippedTrades,
+          warnings: guarded.warnings,
+          initialCashUsd,
+          enforceCash: true,
+          tradeCosts,
+        },
+      );
+      const assetById = new Map(positions.map((position) => [position.asset.id, position.asset]));
+      const trades: PaperTradeJournalEntry[] = result.trades.map((trade, tradeIndex) => ({
+        id: trade.id,
+        at: trade.at,
+        strategy,
+        assetId: trade.assetId,
+        symbol: trade.symbol,
+        side: trade.side,
+        action: trade.action,
+        reasonCode: trade.reasonCode,
+        amountUsd: trade.amountUsd,
+        quantity: trade.quantity,
+        reason: trade.reason,
+        explanation: trade.explanation,
+        notice: trade.notice,
+        estimatedCostUsd: result.costEstimate.trades[tradeIndex]?.totalCostUsd ?? 0,
+        riskCheckResult: trade.riskCheckResult,
+        realTrade: false,
+        note: 'PAPER SIM ONLY - no real order placed',
+      }));
+      const decisionSnapshotJson = JSON.stringify({
+        paperOnly: true,
+        profileId: record.id,
+        scheduledFor: schedule.nextRunAt,
+        decidedAt: now,
+        pricesObservedAtMs,
+        strategy,
+        strategyVersion: `wallet-${strategy}-v1`,
+        risk: {
+          stage: risk.stage,
+          drawdownPct: risk.drawdownPct,
+          profile: risk.profile,
+        },
+        sourcePositions: positions.map((position) => ({
+          assetId: position.asset.id,
+          quantity: position.quantity,
+          priceUsd: prices[position.asset.id] ?? null,
+        })),
+        intents: normalizedIntents.map((intent) => ({
+          assetId: intent.asset.id,
+          side: intent.side,
+          amountUsd: intent.amountUsd,
+          reason: intent.reason ?? null,
+        })),
+        result: {
+          cashUsd: result.cashUsd,
+          positions: result.positions.map((position) => ({
+            assetId: position.assetId,
+            quantity: position.quantity,
+          })),
+          turnoverUsd: result.turnoverUsd,
+          totalCostUsd: result.costEstimate.totalCostUsd,
+        },
+        costModelVersion: tradeCosts.modelVersion ?? 'unknown',
+      });
+      const decisionSnapshotHash = createHash('sha256')
+        .update(decisionSnapshotJson)
+        .digest('hex');
+      saveWalletDecisionRun(
+        {
+          id: runId,
+          profileId: record.id,
+          scheduledFor: schedule.nextRunAt,
+          strategyVersion: `wallet-${strategy}-v1`,
+          snapshotHash: decisionSnapshotHash,
+          snapshotJson: decisionSnapshotJson,
+          status: 'prepared',
+          createdAt: now,
+          updatedAt: now,
+          error: null,
+        },
+        database,
+      );
+      const openingBalances = [
+        ...positions.map((position) => ({
+          assetId: position.asset.id,
+          quantity: new Decimal(position.quantity).toFixed(),
+        })),
+        { assetId: 'USD', quantity: new Decimal(initialCashUsd).toFixed() },
+      ];
+      if (listPaperBalancesV3(record.id, database).length === 0) {
+        const priorBalances = listPaperBalances(record.id, database);
+        if (priorBalances.length > 0) {
+          const expected = new Map(openingBalances.map((balance) => [balance.assetId, balance.quantity]));
+          const actual = new Map(priorBalances.map((balance) => [balance.assetId, balance.quantity]));
+          const assetsToCompare = new Set([...expected.keys(), ...actual.keys()]);
+          const mismatch = [...assetsToCompare].some(
+            (assetId) =>
+              !new Decimal(expected.get(assetId) ?? '0').eq(actual.get(assetId) ?? '0'),
+          );
+          if (mismatch) {
+            activateWalletSafetyStop(
+              {
+                eventId: `paper-reconciliation:${record.id}:${now}`,
+                profileId: record.id,
+                kind: 'reconciliation',
+                reason:
+                  'Legacy and v20 paper balances disagree. Paper automation is stopped until the discrepancy is reviewed.',
+                at: now,
+                runId,
+              },
+              database,
+            );
+            appendRuntimeIncident(
+              {
+                id: `paper-reconciliation:${record.id}:${now}`,
+                profileId: record.id,
+                runId,
+                kind: 'reconciliation',
+                severity: 'critical',
+                source: 'paper_ledger_bootstrap',
+                detailJson: JSON.stringify({
+                  message: 'Legacy and v20 paper balances disagree.',
+                }),
+                occurredAt: now,
+                resolvedAt: null,
+                resolution: null,
+              },
+              database,
+            );
+            setSetting(KILL_SWITCH_KEY, '1', database);
+            throw new Error('Paper balance reconciliation is required before automation can continue.');
+          }
+        }
+        bootstrapPaperBalancesV3(record.id, openingBalances, runId, now, database);
+      }
+
+      const workingBalances = new Map(
+        listPaperBalancesV3(record.id, database).map((balance) => [
+          balance.assetId,
+          new Decimal(balance.quantity),
+        ]),
+      );
+      const paperExecutions = result.trades.flatMap((trade, tradeIndex) => {
+        const rules = productRules.get(trade.assetId);
+        const referencePrice = prices[trade.assetId];
+        const cost = result.costEstimate.trades[tradeIndex];
+        if (!rules || !referencePrice || !cost) return [];
+        const availableUsd =
+          trade.side === 'buy'
+            ? (workingBalances.get('USD') ?? new Decimal(0)).toFixed()
+            : String(trade.amountUsd);
+        const normalized = normalizePaperOrderDecimal(
+          String(trade.amountUsd),
+          String(referencePrice),
+          rules,
+          availableUsd,
+        );
+        if (!normalized.accepted) return [];
+        const availableAsset = workingBalances.get(trade.assetId) ?? new Decimal(0);
+        if (trade.side === 'sell' && new Decimal(normalized.quantity).gt(availableAsset)) return [];
+
+        const executionPrice = paperExecutionPrice({
+          side: trade.side,
+          referencePrice: String(referencePrice),
+          quantity: normalized.quantity,
+          spreadCost: String(cost.spreadUsd),
+          slippageCost: String(cost.slippageUsd),
+          impactCost: String(cost.impactUsd),
+        });
+        const executionNotional = new Decimal(normalized.quantity)
+          .mul(executionPrice)
+          .toFixed();
+        const ledger = paperFillLedgerEntriesV3({
+          assetId: trade.assetId,
+          side: trade.side,
+          quantity: normalized.quantity,
+          executionPrice,
+          venueFee: String(cost.feeUsd),
+        });
+        const cashDelta = new Decimal(
+          ledger.find((entry) => entry.account === 'cash')?.amountUsd ?? '0',
+        );
+        const nextCash = (workingBalances.get('USD') ?? new Decimal(0)).add(cashDelta);
+        if (nextCash.isNegative()) return [];
+        const assetDelta = new Decimal(
+          ledger.find((entry) => entry.account === 'asset')?.quantity ?? '0',
+        );
+        const nextAsset = availableAsset.add(assetDelta);
+        if (nextAsset.isNegative()) return [];
+        workingBalances.set('USD', nextCash);
+        workingBalances.set(trade.assetId, nextAsset);
+
+        const orderId = schedulerStableId('order', runId, tradeIndex, trade.assetId, trade.side);
+        const fillId = schedulerStableId('fill', orderId, 0);
+        return [
+          {
+            tradeIndex,
+            rules,
+            ledger,
+            order: {
+              id: orderId,
+              profileId: record.id,
+              runId,
+              productId: rules.productId,
+              canonicalAssetId: trade.assetId,
+              side: trade.side,
+              requestedQuantity: normalized.quantity,
+              requestedNotional: normalized.notionalUsd,
+              state: 'proposed' as PaperOrderStateV3,
+              productRuleSnapshotId: rules.id,
+              decisionSnapshotHash,
+              reason: trade.reason,
+              createdAt: now,
+              updatedAt: now,
+            },
+            fill: {
+              id: fillId,
+              orderId,
+              profileId: record.id,
+              quantity: normalized.quantity,
+              executionPrice,
+              notional: executionNotional,
+              venueFee: String(cost.feeUsd),
+              spreadCost: String(cost.spreadUsd),
+              slippageCost: String(cost.slippageUsd),
+              impactCost: String(cost.impactUsd),
+              filledAt: now,
+              marketSnapshotHash: createHash('sha256')
+                .update(
+                  JSON.stringify({
+                    productId: rules.productId,
+                    observedAt: pricesObservedAtMs,
+                    referencePrice,
+                  }),
+                )
+                .digest('hex'),
+            },
+          },
+        ];
+      });
+
+      for (const rules of productRules.values()) saveProductRuleSnapshotV3(rules, database);
+      for (const execution of paperExecutions) {
+        savePaperOrderV3(execution.order, database);
+        appendPaperOrderEventV3(
+          {
+            id: `${execution.order.id}:0`,
+            orderId: execution.order.id,
+            profileId: record.id,
+            sequence: 0,
+            state: 'proposed',
+            at: now,
+            detailJson: JSON.stringify({ paperOnly: true }),
+          },
+          database,
+        );
+        const transitions: PaperOrderStateV3[] = [
+          'risk_approved',
+          'submission_pending',
+          'submitted',
+        ];
+        for (const [index, state] of transitions.entries()) {
+          savePaperOrderV3({ ...execution.order, state, updatedAt: now }, database);
+          appendPaperOrderEventV3(
+            {
+              id: `${execution.order.id}:${index + 1}`,
+              orderId: execution.order.id,
+              profileId: record.id,
+              sequence: index + 1,
+              state,
+              at: now,
+              detailJson: JSON.stringify({ paperOnly: true }),
+            },
+            database,
+          );
+        }
+        commitPaperFillV3(execution.fill, runId, execution.ledger, database);
+        savePaperOrderV3({ ...execution.order, state: 'filled', updatedAt: now }, database);
+        appendPaperOrderEventV3(
+          {
+            id: `${execution.order.id}:4`,
+            orderId: execution.order.id,
+            profileId: record.id,
+            sequence: 4,
+            state: 'filled',
+            at: now,
+            detailJson: JSON.stringify({ paperOnly: true, fillId: execution.fill.id }),
+          },
+          database,
+        );
+      }
+
+      const persistedBalances = listPaperBalancesV3(record.id, database);
+      const persistedCash = Number(
+        persistedBalances.find((balance) => balance.assetId === 'USD')?.quantity ?? '0',
+      );
+      const nextPositionsFromLedger = persistedBalances.flatMap((balance) => {
+        if (balance.assetId === 'USD' || new Decimal(balance.quantity).lte(0)) return [];
+        const asset = assetById.get(balance.assetId);
+        return asset ? [{ asset, quantity: Number(balance.quantity) }] : [];
+      });
+      const actualTrades = trades.flatMap((trade, tradeIndex) => {
+        const execution = paperExecutions.find((candidate) => candidate.tradeIndex === tradeIndex);
+        return execution
+          ? [
+              {
+                ...trade,
+                amountUsd: Number(execution.fill.notional),
+                quantity: Number(execution.fill.quantity),
+                estimatedCostUsd: new Decimal(execution.fill.venueFee)
+                  .add(execution.fill.spreadCost)
+                  .add(execution.fill.slippageCost)
+                  .add(execution.fill.impactCost)
+                  .toNumber(),
+              },
+            ]
+          : [];
+      });
+      database.transaction(() => {
+        setSetting(PAPER_WALLET_KEY, JSON.stringify(nextPositionsFromLedger), database);
+        setSetting(PAPER_CASH_KEY, String(persistedCash), database);
+        setSetting(
+          PAPER_AUTO_LAST_APPLIED_KEY,
+          JSON.stringify({ at: now, signature: paperResultSignature(strategy, result) }),
+          database,
+        );
+        savePaperActivityForDb(
+          {
+            ...nextActivity,
+            trades: [...actualTrades, ...nextActivity.trades],
+          },
+          database,
+        );
+        saveWalletDecisionRun(
+          {
+            id: runId,
+            profileId: record.id,
+            scheduledFor: schedule.nextRunAt,
+            strategyVersion: `wallet-${strategy}-v1`,
+            snapshotHash: decisionSnapshotHash,
+            snapshotJson: decisionSnapshotJson,
+            status: 'completed',
+            createdAt: now,
+            updatedAt: now,
+            error: null,
+          },
+          database,
+        );
+      })();
+      tradeCount = actualTrades.length;
+      turnoverUsd = actualTrades.reduce((sum, trade) => sum + trade.amountUsd, 0);
+    }
+    appendSchedulerAudit(
+      record.id,
+      runId,
+      due ? 'decision' : 'monitor',
+      'completed',
+      {
+        paperOnly: true,
+        valueUsd: value.totalUsd,
+        tradeCount,
+        turnoverUsd,
+        cadenceDue: due,
+        riskStage: risk.stage,
+        strategy: walletStrategyFromDb(database) ?? 'unresolved',
+      },
+      now,
+      database,
+    );
+    releaseWalletScheduleLease(
+      record.id,
+      WALLET_SCHEDULER_SESSION,
+      now + WALLET_SCHEDULER_MONITOR_MS,
+      'idle',
+      null,
+      now,
+      database,
+    );
+    acquired = false;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Wallet scheduler failed.';
+    appendSchedulerAudit(
+      record.id,
+      runId,
+      'run',
+      'failed',
+      { paperOnly: true, error: message },
+      now,
+      database,
+    );
+    appendRuntimeIncident(
+      {
+        id: `scheduler-failure:${record.id}:${runId}`,
+        profileId: record.id,
+        runId,
+        kind: 'scheduler_failure',
+        severity: 'blocking',
+        source: 'wallet_scheduler',
+        detailJson: JSON.stringify({ message }),
+        occurredAt: now,
+        resolvedAt: null,
+        resolution: null,
+      },
+      database,
+    );
+    if (acquired) {
+      releaseWalletScheduleLease(
+        record.id,
+        WALLET_SCHEDULER_SESSION,
+        now + WALLET_SCHEDULER_MONITOR_MS,
+        'error',
+        message,
+        now,
+        database,
+      );
+    }
+  } finally {
+    database.close();
+    runningWalletSchedules.delete(record.id);
+  }
+}
+
+async function walletSchedulerTick(): Promise<void> {
+  if (walletSchedulerTicking) return;
+  walletSchedulerTicking = true;
+  try {
+    const manifest = currentManifest();
+    if (!manifest) return;
+    const now = Date.now();
+    if (!longTermCache) await getLongTermSignals().catch(() => []);
+    if (!strategyPickCache) await refreshStrategyPick().catch(() => null);
+    const due: Array<{
+      record: WalletProfileRecord;
+      positions: StoredPaperPosition[];
+      nextRunAt: number;
+    }> = [];
+    for (const [index, record] of manifest.wallets.entries()) {
+      if (runningWalletSchedules.has(record.id)) continue;
+      const path = join(resolveWalletsDir(), record.dbFilename);
+      if (!existsSync(path)) continue;
+      const database = openDatabase(path);
+      try {
+        const schedule = ensureWalletSchedule(
+          record.id,
+          now + index * Math.floor(WALLET_SCHEDULER_MONITOR_MS / Math.max(1, manifest.wallets.length)),
+          database,
+        );
+        if (schedule.nextRunAt <= now) {
+          due.push({
+            record,
+            positions: paperPositionsForDb(database),
+            nextRunAt: schedule.nextRunAt,
+          });
+        }
+      } finally {
+        database.close();
+      }
+    }
+    const slots = Math.max(0, WALLET_SCHEDULER_MAX_CONCURRENCY - runningWalletSchedules.size);
+    const selected = due
+      .sort(
+        (left, right) =>
+          left.nextRunAt - right.nextRunAt || left.record.id.localeCompare(right.record.id),
+      )
+      .slice(0, slots);
+    const assets = new Map<string, AssetRef>();
+    for (const candidate of selected) {
+      for (const position of candidate.positions) assets.set(position.asset.id, position.asset);
+    }
+    const prices = await priceAssets([...assets.values()]);
+    const pricesObservedAtMs = Date.now();
+    publicMarketQuality.setProducts(
+      [...assets.values()].map(
+        (asset) => asset.coinbaseProductId ?? `${asset.symbol.toUpperCase()}-USD`,
+      ),
+    );
+    const sharedSignals = [...(longTermCache?.signals ?? [])];
+    await Promise.all(
+      selected.map((candidate) =>
+        runWalletSchedule(
+          candidate.record,
+          prices,
+          pricesObservedAtMs,
+          sharedSignals,
+          pricesObservedAtMs,
+        ),
+      ),
+    );
+  } finally {
+    walletSchedulerTicking = false;
+  }
+}
+
+function startWalletScheduler(): void {
+  if (!multiWalletSchedulerAvailable() || walletSchedulerTimer) return;
+  void walletSchedulerTick();
+  walletSchedulerTimer = setInterval(() => void walletSchedulerTick(), WALLET_SCHEDULER_POLL_MS);
+}
+
+function stopWalletScheduler(): void {
+  if (walletSchedulerTimer) clearInterval(walletSchedulerTimer);
+  walletSchedulerTimer = null;
+  publicMarketQuality.stop();
+}
+
+function walletRunAuditView(raw: ReturnType<typeof listWalletRunAudits>[number]): WalletRunAudit {
+  return {
+    id: raw.id,
+    profileId: raw.profileId,
+    runId: raw.runId,
+    at: raw.at,
+    kind: raw.kind,
+    status: raw.status,
+    detail: safeJson(raw.detailJson, {}),
+  };
+}
+
+function getAllWalletAutomationStatus(): WalletAutomationStatus[] {
+  const manifest = currentManifest();
+  if (!manifest) return [];
+  const now = Date.now();
+  return manifest.wallets.flatMap((record, index) => {
+    const path = join(resolveWalletsDir(), record.dbFilename);
+    if (!existsSync(path)) return [];
+    const database = openDatabase(path);
+    try {
+      const schedule = ensureWalletSchedule(
+        record.id,
+        now + index * Math.floor(WALLET_SCHEDULER_MONITOR_MS / Math.max(1, manifest.wallets.length)),
+        database,
+      );
+      const risk = getWalletRiskState(record.id, database);
+      const audit = listWalletRunAudits(record.id, 1, database)[0] ?? null;
+      return [
+        {
+          wallet: scheduleRuntimeContext(record, database),
+          schedule: {
+            profileId: record.id,
+            nextRunAt: schedule.nextRunAt,
+            lastRunAt: schedule.lastRunAt,
+            state: schedule.state,
+            leased: schedule.leasedUntil !== null && schedule.leasedUntil > now,
+            error: schedule.error,
+          },
+          riskState: (risk?.stage ?? 'normal') as RiskControlState['stage'],
+          hardStopped: risk?.hardStopped ?? false,
+          lastAudit: audit ? walletRunAuditView(audit) : null,
+        },
+      ];
+    } finally {
+      database.close();
+    }
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -5833,11 +9615,48 @@ function registerIpc(): void {
   ipcMain.handle(IPC.COINBASE_CONNECT, (_event, input: CoinbaseConnectInput) =>
     connectCoinbase(input),
   );
+  ipcMain.handle(IPC.COINBASE_CONNECT_JSON, (_event, json: string) =>
+    connectCoinbaseFromJson(json),
+  );
+  ipcMain.handle(IPC.COINBASE_CONNECT_FILE, () => connectCoinbaseFromKeyFile());
   ipcMain.handle(IPC.COINBASE_SYNC, () => syncCoinbase());
+  ipcMain.handle(IPC.COINBASE_IMPORT_DISCREPANCIES, () =>
+    getCoinbaseImportDiscrepancies(),
+  );
+  ipcMain.handle(
+    IPC.COINBASE_IMPORT_RESOLVE,
+    (_event, input: CoinbaseImportResolutionInput) => resolveCoinbaseImport(input),
+  );
   ipcMain.handle(IPC.COINBASE_DISCONNECT, () => disconnectCoinbase());
+  ipcMain.handle(IPC.COINGECKO_STATUS, (): CoinGeckoConnectionStatus => getCoinGeckoStatus());
+  ipcMain.handle(IPC.COINGECKO_CONNECT, (_event, apiKey: string) => connectCoinGecko(apiKey));
+  ipcMain.handle(IPC.COINGECKO_DISCONNECT, () => disconnectCoinGecko());
+  ipcMain.handle(IPC.COINGECKO_RESEARCH_SYNC, () => syncCoinGeckoResearch());
+  ipcMain.handle(IPC.RESEARCH_MATRIX_RUN, (_event, config: ResearchMatrixConfig) =>
+    runResearchMatrix(config),
+  );
+  ipcMain.handle(IPC.RESEARCH_MATRIX_CANCEL, (): boolean => cancelResearchMatrix());
+  ipcMain.handle(IPC.RESEARCH_RUNS, (): ResearchRunView[] => getResearchRuns());
+  ipcMain.handle(IPC.RESEARCH_JOB_START, (_event, request: ResearchJobRequest) =>
+    startResearchJob(request),
+  );
+  ipcMain.handle(IPC.RESEARCH_JOB_LIST, (): ResearchJobView[] => listResearchJobViews());
+  ipcMain.handle(IPC.RESEARCH_JOB_GET, (_event, id: string): ResearchJobView | null =>
+    getResearchJobView(id),
+  );
+  ipcMain.handle(IPC.RESEARCH_JOB_CANCEL, (_event, id: string): boolean =>
+    cancelResearchJob(id),
+  );
+  ipcMain.handle(IPC.RESEARCH_STRESS_START, (_event, config: ResearchStressConfig) =>
+    startResearchStress(config),
+  );
   ipcMain.handle(IPC.AUTOTRADE_GET, (): AutoTradeState => getAutoTrade());
   ipcMain.handle(IPC.AUTOTRADE_SET_MODE, (_event, mode: AutoTradeMode) => setAutoTradeMode(mode));
   ipcMain.handle(IPC.AUTOTRADE_KILL, (_event, on: boolean) => setKillSwitch(on));
+  ipcMain.handle(
+    IPC.AUTOTRADE_STOP_ACKNOWLEDGE,
+    (_event, input: SafetyStopAcknowledgementInput) => acknowledgeCurrentSafetyStop(input),
+  );
   ipcMain.handle(IPC.AUTOTRADE_RUN, () => runAutoTrade());
   ipcMain.handle(IPC.AUTOTRADE_SET_STRATEGY, (_event, strategy: AutoStrategy) =>
     setAutoStrategy(strategy),
@@ -5850,8 +9669,10 @@ function registerIpc(): void {
   );
   ipcMain.handle(IPC.EVIDENCE_TRACKER, () => getEvidenceTracker());
   ipcMain.handle(IPC.EVIDENCE_EXPORT, () => exportEvidenceReport());
-  ipcMain.handle(IPC.TAX_PREVIEW, (_event, assetId: string, quantity: number, proceedsUsd: number) =>
-    getSaleTaxPreview(assetId, quantity, proceedsUsd),
+  ipcMain.handle(
+    IPC.TAX_PREVIEW,
+    (_event, assetId: string, quantity: number, proceedsUsd: number) =>
+      getSaleTaxPreview(assetId, quantity, proceedsUsd),
   );
   ipcMain.handle(IPC.BOT_VIEW, () => getBotView());
   ipcMain.handle(IPC.NEWS_VIEW, () => getNewsView());
@@ -5865,23 +9686,38 @@ function registerIpc(): void {
   );
   ipcMain.handle(IPC.SIMULATION_LAB, () => getSimulationLab());
   ipcMain.handle(IPC.KOKIBOT_CREW, () => getKokibotCrew(false, { reviewOutcomes: false }));
-  ipcMain.handle(IPC.KOKIBOT_WORKERS_RUN, () => getKokibotCrew(true, { refreshLabStatus: true, refreshReadiness: true, reviewOutcomes: true }));
+  ipcMain.handle(IPC.KOKIBOT_WORKERS_RUN, () =>
+    getKokibotCrew(true, { refreshLabStatus: true, refreshReadiness: true, reviewOutcomes: true }),
+  );
   ipcMain.handle(IPC.KOKIBOT_PROPOSALS_APPLY, () => applyKokibotSafeProposals());
-  ipcMain.handle(IPC.KOKIBOT_AUTONOMY_SET, (_event, enabled: boolean) => setKokibotAutonomy(!!enabled));
-  ipcMain.handle(IPC.KOKIBOT_WORKERS_SET, (_event, enabled: boolean) => setKokibotWorkersEnabled(!!enabled));
-  ipcMain.handle(IPC.KOKIBOT_CONTROLLER_AUTO_APPLY_SET, (_event, enabled: boolean) => setKokibotControllerAutoApply(!!enabled));
+  ipcMain.handle(IPC.KOKIBOT_AUTONOMY_SET, (_event, enabled: boolean) =>
+    setKokibotAutonomy(!!enabled),
+  );
+  ipcMain.handle(IPC.KOKIBOT_WORKERS_SET, (_event, enabled: boolean) =>
+    setKokibotWorkersEnabled(!!enabled),
+  );
+  ipcMain.handle(IPC.KOKIBOT_CONTROLLER_AUTO_APPLY_SET, (_event, enabled: boolean) =>
+    setKokibotControllerAutoApply(!!enabled),
+  );
   ipcMain.handle(IPC.RESEARCH_INBOX, () => researchInboxView());
-  ipcMain.handle(IPC.RESEARCH_ADD_HYPOTHESIS, (_event, input: ResearchHypothesisInput) => addResearchHypothesis(input));
-  ipcMain.handle(IPC.RESEARCH_VALIDATE_HYPOTHESIS, (_event, hypothesisId: string) => validateResearchHypothesis(hypothesisId));
+  ipcMain.handle(IPC.RESEARCH_ADD_HYPOTHESIS, (_event, input: ResearchHypothesisInput) =>
+    addResearchHypothesis(input),
+  );
+  ipcMain.handle(IPC.RESEARCH_VALIDATE_HYPOTHESIS, (_event, hypothesisId: string) =>
+    validateResearchHypothesis(hypothesisId),
+  );
   ipcMain.handle(IPC.STRATEGY_CONFIG_GET, (): TiltConfig => readStrategyConfig());
-  ipcMain.handle(IPC.STRATEGY_CONFIG_SET, (_event, patch: StrategyConfigPatch): TiltConfig =>
-    setStrategyConfig(patch),
+  ipcMain.handle(
+    IPC.STRATEGY_CONFIG_SET,
+    (_event, patch: StrategyConfigPatch): TiltConfig => setStrategyConfig(patch),
   );
   ipcMain.handle(IPC.PLAYBACK_DATA, (_event, coinId?: string, dcaEveryDays?: number) =>
     getPlaybackData(coinId, dcaEveryDays),
   );
   ipcMain.handle(IPC.PAPER_WALLET_GET, () => getPaperWallet());
-  ipcMain.handle(IPC.PAPER_WALLET_SET, (_event, input: PaperPositionInput) => setPaperPosition(input));
+  ipcMain.handle(IPC.PAPER_WALLET_SET, (_event, input: PaperPositionInput) =>
+    setPaperPosition(input),
+  );
   ipcMain.handle(IPC.PAPER_WALLET_CLEAR, () => clearPaperWallet());
   ipcMain.handle(IPC.PAPER_WALLET_SEED_BUDGET, (_event, input: PaperBudgetSeedInput) =>
     seedPaperWalletEvenBudget(input),
@@ -5895,12 +9731,16 @@ function registerIpc(): void {
   ipcMain.handle(IPC.PAPER_RUN_END, () => endPaperRun());
   ipcMain.handle(IPC.PAPER_ACTIVITY_GET, () => getPaperActivity());
   ipcMain.handle(IPC.PAPER_ACTIVITY_CLEAR, () => clearPaperActivity());
-  ipcMain.handle(IPC.PAPER_WALLET_BACKTEST, (_event, input: PaperBacktestInput) => runPaperBacktest(input));
+  ipcMain.handle(IPC.PAPER_WALLET_BACKTEST, (_event, input: PaperBacktestInput) =>
+    runPaperBacktest(input),
+  );
   ipcMain.handle(IPC.RECOMMENDATIONS_GET, (): Promise<RecommendationsView> => getRecommendations());
   ipcMain.handle(IPC.RECOMMENDATION_APPLY, (_event, input: ApplyRecommendationInput) =>
     applyRecommendationToPaper(input),
   );
-  ipcMain.handle(IPC.RECOMMEND_AUTO_APPLY_SET, (_event, on: boolean): boolean => setRecommendAutoApply(!!on));
+  ipcMain.handle(IPC.RECOMMEND_AUTO_APPLY_SET, (_event, on: boolean): boolean =>
+    setRecommendAutoApply(!!on),
+  );
   ipcMain.handle(IPC.WALLET_LIST, (): TrackedWallet[] => listWallets());
   ipcMain.handle(IPC.WALLET_ADD, (_event, input: WalletAddInput) => addWallet(input));
   ipcMain.handle(IPC.WALLET_REMOVE, (_event, id: string) => removeWallet(id));
@@ -5937,16 +9777,21 @@ function registerIpc(): void {
   );
   ipcMain.handle(IPC.PERFORMANCE_VIEW, (): PerformanceSummary => getPerformanceView());
   ipcMain.handle(IPC.ALERTS_GET, (): AlertsView => getAlerts());
-  ipcMain.handle(IPC.ALERTS_CONFIG_SET, (_event, patch: Partial<AlertRulesConfig>): AlertsView =>
-    setAlertRules(patch),
+  ipcMain.handle(
+    IPC.ALERTS_CONFIG_SET,
+    (_event, patch: Partial<AlertRulesConfig>): AlertsView => setAlertRules(patch),
   );
   ipcMain.handle(IPC.ALERTS_MARK_READ, (): AlertsView => markAlertsRead());
   ipcMain.handle(IPC.ALERTS_CLEAR, (): AlertsView => clearAlerts());
   ipcMain.handle(IPC.ALERTS_TEST_NOTIFICATION, (): DataOperationResult => testNotification());
-  ipcMain.handle(IPC.PRICE_TARGET_ADD, (_event, input: PriceTargetInput): AlertsView =>
-    addPriceTarget(input),
+  ipcMain.handle(
+    IPC.PRICE_TARGET_ADD,
+    (_event, input: PriceTargetInput): AlertsView => addPriceTarget(input),
   );
-  ipcMain.handle(IPC.PRICE_TARGET_REMOVE, (_event, id: string): AlertsView => removePriceTarget(id));
+  ipcMain.handle(
+    IPC.PRICE_TARGET_REMOVE,
+    (_event, id: string): AlertsView => removePriceTarget(id),
+  );
   ipcMain.handle(
     IPC.PRICE_TARGET_SET_ENABLED,
     (_event, id: string, enabled: boolean): AlertsView => setPriceTargetEnabled(id, enabled),
@@ -5959,21 +9804,29 @@ function registerIpc(): void {
   ipcMain.handle(IPC.OPEN_EXTERNAL, (_event, url: string) => openExternalUrl(url));
   ipcMain.handle(IPC.CSV_IMPORT, () => importPortfolioCsv());
   ipcMain.handle(IPC.TAX_PACKET_EXPORT, () => exportTaxPacket());
-  ipcMain.handle(IPC.LAUNCH_AT_LOGIN_SET, (_event, enabled: boolean): AppInfoView =>
-    setLaunchAtLogin(!!enabled),
+  ipcMain.handle(
+    IPC.LAUNCH_AT_LOGIN_SET,
+    (_event, enabled: boolean): AppInfoView => setLaunchAtLogin(!!enabled),
   );
   ipcMain.handle(IPC.SETTINGS_GET, (): UserSettings => currentSettings());
-  ipcMain.handle(IPC.SETTINGS_SET, (_event, patch: Partial<UserSettings>): UserSettings =>
-    saveUserSettings(patch),
+  ipcMain.handle(
+    IPC.SETTINGS_SET,
+    (_event, patch: Partial<UserSettings>): UserSettings => saveUserSettings(patch),
   );
 
   ipcMain.handle(IPC.PROFILE_LIST, (): WalletProfileView[] => listWalletProfilesHandler());
-  ipcMain.handle(IPC.PROFILE_GET_ACTIVE, (): WalletProfileView | null => getActiveWalletProfileHandler());
-  ipcMain.handle(IPC.PROFILE_CREATE, (_event, input: WalletProfileCreateInput): WalletProfileView | null =>
-    createWalletProfileHandler(input),
+  ipcMain.handle(IPC.PROFILE_GET_ACTIVE, (): WalletProfileView | null =>
+    getActiveWalletProfileHandler(),
   );
-  ipcMain.handle(IPC.PROFILE_UPDATE, (_event, input: WalletProfileUpdateInput): WalletProfileView | null =>
-    updateWalletProfileHandler(input),
+  ipcMain.handle(
+    IPC.PROFILE_CREATE,
+    (_event, input: WalletProfileCreateInput): WalletProfileView | null =>
+      createWalletProfileHandler(input),
+  );
+  ipcMain.handle(
+    IPC.PROFILE_UPDATE,
+    (_event, input: WalletProfileUpdateInput): WalletProfileView | null =>
+      updateWalletProfileHandler(input),
   );
   ipcMain.handle(IPC.PROFILE_REORDER, (_event, orderedIds: string[]): WalletProfileView[] =>
     reorderWalletProfilesHandler(orderedIds),
@@ -5982,11 +9835,22 @@ function registerIpc(): void {
   ipcMain.handle(IPC.PROFILE_DUPLICATE, (_event, input: WalletProfileDuplicateInput) =>
     duplicateWalletProfileHandler(input),
   );
-  ipcMain.handle(IPC.PROFILE_DELETE_PREVIEW, (_event, id: string) => previewWalletProfileDeleteHandler(id));
-  ipcMain.handle(IPC.PROFILE_DELETE, (_event, id: string): Promise<DataOperationResult> =>
-    deleteWalletProfileHandler(id),
+  ipcMain.handle(IPC.PROFILE_DELETE_PREVIEW, (_event, id: string) =>
+    previewWalletProfileDeleteHandler(id),
   );
-  ipcMain.handle(IPC.PROFILE_COMPARE, (_event, ids?: string[]) => compareWalletProfilesHandler(ids));
+  ipcMain.handle(
+    IPC.PROFILE_DELETE,
+    (_event, id: string): Promise<DataOperationResult> => deleteWalletProfileHandler(id),
+  );
+  ipcMain.handle(IPC.PROFILE_COMPARE, (_event, ids?: string[]) =>
+    compareWalletProfilesHandler(ids),
+  );
+  ipcMain.handle(IPC.PROFILE_DASHBOARD, () => getMultiWalletDashboardHandler());
+  ipcMain.handle(IPC.PROFILE_REFRESH_ALL, () => refreshAllCoinbaseWalletsHandler());
+  ipcMain.handle(
+    IPC.PROFILE_AUTOMATION_STATUS,
+    (): WalletAutomationStatus[] => getAllWalletAutomationStatus(),
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -5996,12 +9860,18 @@ function registerIpc(): void {
 // Opt-in remote debugging for the CDP verify loop (scripts/cdp.mjs). Inert
 // unless KOKINCRYPTO_DEBUG_PORT is set; lets us screenshot the renderer without
 // macOS Screen Recording permission. Must be set before the app is ready.
-const debugPort = process.env['KOKINCRYPTO_DEBUG_PORT'];
+const debugPort =
+  !app.isPackaged &&
+  BUILD_CHANNEL === 'lab' &&
+  process.env['KOKINCRYPTO_ENABLE_CDP_SMOKE'] === '1'
+    ? process.env['KOKINCRYPTO_DEBUG_PORT']
+    : undefined;
 if (debugPort) app.commandLine.appendSwitch('remote-debugging-port', debugPort);
 
 void app.whenReady().then(async () => {
   await initCore();
   startBackgroundMonitorBlocker();
+  startWalletScheduler();
   registerIpc();
   createWindow();
 
@@ -6026,6 +9896,14 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', () => {
   if (alertTimer) clearInterval(alertTimer);
+  stopWalletScheduler();
   stopBackgroundMonitorBlocker();
+  for (const active of activeResearchJobs.values()) {
+    active.settled = true;
+    clearTimeout(active.timeout);
+    Atomics.store(active.cancel, 0, 1);
+    void active.worker.terminate();
+  }
   db?.close();
+  researchDb?.close();
 });

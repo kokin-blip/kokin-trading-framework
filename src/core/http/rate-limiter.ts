@@ -70,6 +70,7 @@ const DEFAULT_LIMITS: Record<string, RateLimiterOptions> = {
   // CoinGecko free tier is the tight one (~30 req/min); Coinbase public REST allows
   // ~10 req/s per IP — kept conservative to stay well under the ban threshold.
   'api.coingecko.com': { requests: 30, windowMs: 60_000 },
+  'pro-api.coingecko.com': { requests: 120, windowMs: 60_000 },
   'api.exchange.coinbase.com': { requests: 8, windowMs: 1_000 },
   'api.coinbase.com': { requests: 8, windowMs: 1_000 },
 };

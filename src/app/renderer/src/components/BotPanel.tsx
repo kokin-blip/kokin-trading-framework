@@ -269,6 +269,14 @@ export function BotPanel() {
               <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>Forward paper days</div>
               <div style={{ fontSize: '0.95rem', fontWeight: 750 }}>{view.realReadiness?.forwardPaperDays ?? 0}</div>
             </div>
+            <div style={{ flex: '1 1 140px' }}>
+              <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>Eligible decisions</div>
+              <div style={{ fontSize: '0.95rem', fontWeight: 750 }}>{view.realReadiness?.forwardPaperDecisions ?? 0}</div>
+            </div>
+            <div style={{ flex: '1 1 140px' }}>
+              <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>Paper fills</div>
+              <div style={{ fontSize: '0.95rem', fontWeight: 750 }}>{view.realReadiness?.forwardPaperFills ?? 0}</div>
+            </div>
             <div style={{ flex: '1 1 170px' }}>
               <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>Trades blocked by edge &lt; costs</div>
               <div style={{ fontSize: '0.95rem', fontWeight: 750 }}>{view.plan?.blockedByProfitability ?? 0}</div>
@@ -283,7 +291,7 @@ export function BotPanel() {
             </div>
           </div>
           <p style={{ margin: '0.55rem 0 0', fontSize: '0.62rem', color: 'var(--text-dim)', lineHeight: 1.5 }}>
-            Readiness can improve only from forward paper results recorded after this gate starts; retuned historical backtests can only move it to watching.
+            Readiness requires forward paper days, eligible decisions, and actual paper fills recorded after this gate starts; retuned historical backtests can only move it to watching.
           </p>
           {view.realReadiness?.summary && (
             <p style={{ margin: '0.35rem 0 0', fontSize: '0.68rem', color: 'var(--text-muted)', lineHeight: 1.45 }}>

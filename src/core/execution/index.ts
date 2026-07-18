@@ -1,5 +1,10 @@
 export {
   canExecute,
+  liveTradingUnlocked,
+  LIVE_TRADING_COMPILED,
+  LIVE_TRADING_ENVIRONMENT_ENABLED,
+  LIVE_TRADING_USER_ENABLED,
+  LIVE_TRADING_EVIDENCE_APPROVED,
   planAutoRebalance,
   applyAutoTradeGuardrails,
   DEFAULT_AUTO_TRADE_GUARDRAILS,
@@ -61,6 +66,26 @@ export {
   type PaperResult,
 } from './paper-account';
 export {
+  canTransitionPaperOrder,
+  canTransitionPaperOrderV3,
+  normalizePaperOrder,
+  normalizePaperOrderDecimal,
+  paperExecutionPrice,
+  paperFillLedgerEntries,
+  paperFillLedgerEntriesV3,
+  type DecimalNormalizedPaperOrder,
+  type NormalizedPaperOrder,
+  type PaperFillV3,
+  type PaperLedgerEntry,
+  type PaperLedgerEntryV3,
+  type PaperOrderEventV3,
+  type PaperOrderState,
+  type PaperOrderStateV3,
+  type PaperOrderV3,
+  type PaperProductRules,
+  type ProductRuleSnapshot,
+} from './paper-orders';
+export {
   estimateTradeCost,
   estimatePlanCosts,
   estimateTurnoverCostUsd,
@@ -73,6 +98,8 @@ export {
 export {
   DEFAULT_VENUE_COST_PROFILE,
   MIN_FORWARD_PAPER_DAYS,
+  MIN_FORWARD_PAPER_DECISIONS,
+  MIN_FORWARD_PAPER_FILLS,
   resolveVenueCostProfile,
   tradeCostConfigFromVenue,
   buildNetProfitabilityReports,
@@ -84,6 +111,7 @@ export {
   type VenueCostProfile,
   type StrategyReadinessStatus,
   type NetProfitabilityReport,
+  type ForwardPaperEvidence,
   type TradeProfitabilityCheck,
   type ProfitabilityGateResult,
 } from './realism';
@@ -109,7 +137,23 @@ export {
   type VolatilityForecastReport,
 } from './risk-controls';
 export {
+  alignMarketBars,
+  buildDecisionMarketDataset,
+  dailyCloseRowsToMarketBars,
+  utcDayKey,
+  type AlignedMarketBars,
+  type DecisionMarketDataset,
+  type AlignmentPolicy,
+  type AlignmentReport,
+  type MarketBar,
+  type MarketBarIssue,
+  type MarketBarQuality,
+  type MarketBarSource,
+} from './market-bars';
+export {
+  backtestDecisionDataset,
   backtestStrategies,
+  type DecisionStrategyBacktestResult,
   type EquityPoint,
   type StrategyMetrics,
   type StrategyCostSummary,
@@ -147,6 +191,22 @@ export {
   type SimulationLabStrategy,
   type SimulationLabFrothCutReport,
 } from './simulation-lab';
+export {
+  runResearchMatrix,
+  neutralResearchSignal,
+  type ResearchCohort,
+  type ResearchFeatureSet,
+  type ResearchRunStatus,
+  type ResearchMatrixConfig,
+  type ResearchDatasetManifest,
+  type ResearchCoverage,
+  type ResearchMetricSummary,
+  type ResearchRegimeResult,
+  type ResearchExperimentResult,
+  type ResearchCohortResult,
+  type ResearchMatrixResult,
+  type ResearchMatrixInput,
+} from './multi-cycle-research';
 export {
   DEFAULT_LEARNING_STATE,
   DEFAULT_WORKER_STATE,

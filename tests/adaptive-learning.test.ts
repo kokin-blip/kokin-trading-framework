@@ -24,6 +24,7 @@ function paperResult(over: Partial<PaperResult> = {}): PaperResult {
     costEstimate: { turnoverUsd: 0, totalCostUsd: 0, costPctOfTurnover: 0, warnings: [], trades: [] },
     skippedTrades: [],
     warnings: [],
+    cashUsd: 0,
     at: 1_700_000_000_000,
     ...over,
   };

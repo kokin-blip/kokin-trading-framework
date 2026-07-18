@@ -36,6 +36,22 @@ export interface MarketCoin {
   athUsd: number | null;
   /** Percent below the all-time high (negative). */
   athChangePct: number | null;
+  /** Coinbase execution metadata when this row came from its product feed. */
+  productId?: string;
+  baseIncrement?: string;
+  quoteIncrement?: string;
+  priceIncrement?: string;
+  baseMinSize?: string;
+  baseMaxSize?: string;
+  quoteMinSize?: string;
+  quoteMaxSize?: string;
+  productType?: string;
+  productStatus?: string;
+  tradingDisabled?: boolean;
+  cancelOnly?: boolean;
+  limitOnly?: boolean;
+  postOnly?: boolean;
+  viewOnly?: boolean;
 }
 
 /** A trending coin from CoinGecko's search-trending board. */
@@ -118,7 +134,17 @@ interface BrokerageProduct {
   is_disabled?: boolean;
   trading_disabled?: boolean;
   view_only?: boolean;
+  cancel_only?: boolean;
+  limit_only?: boolean;
+  post_only?: boolean;
   product_type?: string;
+  base_increment?: string;
+  quote_increment?: string;
+  price_increment?: string;
+  base_min_size?: string;
+  base_max_size?: string;
+  quote_min_size?: string;
+  quote_max_size?: string;
 }
 interface BrokerageResponse {
   products?: BrokerageProduct[];
@@ -178,6 +204,21 @@ export async function fetchCoinbaseMarkets(http: HttpClient, limit = 250): Promi
       circulatingSupply: null,
       athUsd: null,
       athChangePct: null,
+      productId: pid,
+      productType: p.product_type ?? 'SPOT',
+      productStatus: p.status,
+      tradingDisabled: false,
+      cancelOnly: p.cancel_only ?? false,
+      limitOnly: p.limit_only ?? false,
+      postOnly: p.post_only ?? false,
+      viewOnly: false,
+      ...(typeof p.base_increment === 'string' ? { baseIncrement: p.base_increment } : {}),
+      ...(typeof p.quote_increment === 'string' ? { quoteIncrement: p.quote_increment } : {}),
+      ...(typeof p.price_increment === 'string' ? { priceIncrement: p.price_increment } : {}),
+      ...(typeof p.base_min_size === 'string' ? { baseMinSize: p.base_min_size } : {}),
+      ...(typeof p.base_max_size === 'string' ? { baseMaxSize: p.base_max_size } : {}),
+      ...(typeof p.quote_min_size === 'string' ? { quoteMinSize: p.quote_min_size } : {}),
+      ...(typeof p.quote_max_size === 'string' ? { quoteMaxSize: p.quote_max_size } : {}),
     });
   }
   return rows;
@@ -191,13 +232,16 @@ export async function fetchCoinbaseMarkets(http: HttpClient, limit = 250): Promi
  * none, fall to the tail ordered by 24h volume). Returns the top `topN`.
  */
 export function mergeMarkets(cb: MarketCoin[], cg: MarketCoin[], topN = 100): MarketCoin[] {
-  const cgBySymbol = new Map<string, MarketCoin>();
+  const candidatesBySymbol = new Map<string, MarketCoin[]>();
   for (const c of cg) {
-    // cg is market-cap-desc, so the first row for a symbol is the dominant coin.
-    if (!cgBySymbol.has(c.symbol)) cgBySymbol.set(c.symbol, c);
+    const candidates = candidatesBySymbol.get(c.symbol) ?? [];
+    candidates.push(c);
+    candidatesBySymbol.set(c.symbol, candidates);
   }
   const merged = cb.map((row): MarketCoin => {
-    const m = cgBySymbol.get(row.symbol);
+    // A symbol is only a label. Never auto-link an ambiguous provider identity.
+    const candidates = candidatesBySymbol.get(row.symbol) ?? [];
+    const m = candidates.length === 1 ? candidates[0] : undefined;
     return {
       id: m?.id ?? row.id,
       symbol: row.symbol,
@@ -212,6 +256,23 @@ export function mergeMarkets(cb: MarketCoin[], cg: MarketCoin[], topN = 100): Ma
       circulatingSupply: m?.circulatingSupply ?? null,
       athUsd: m?.athUsd ?? null,
       athChangePct: m?.athChangePct ?? null,
+      ...(row.productId ? { productId: row.productId } : {}),
+      ...(row.baseIncrement ? { baseIncrement: row.baseIncrement } : {}),
+      ...(row.quoteIncrement ? { quoteIncrement: row.quoteIncrement } : {}),
+      ...(row.priceIncrement ? { priceIncrement: row.priceIncrement } : {}),
+      ...(row.baseMinSize ? { baseMinSize: row.baseMinSize } : {}),
+      ...(row.baseMaxSize ? { baseMaxSize: row.baseMaxSize } : {}),
+      ...(row.quoteMinSize ? { quoteMinSize: row.quoteMinSize } : {}),
+      ...(row.quoteMaxSize ? { quoteMaxSize: row.quoteMaxSize } : {}),
+      ...(row.productType ? { productType: row.productType } : {}),
+      ...(row.productStatus ? { productStatus: row.productStatus } : {}),
+      ...(row.tradingDisabled !== undefined
+        ? { tradingDisabled: row.tradingDisabled }
+        : {}),
+      ...(row.cancelOnly !== undefined ? { cancelOnly: row.cancelOnly } : {}),
+      ...(row.limitOnly !== undefined ? { limitOnly: row.limitOnly } : {}),
+      ...(row.postOnly !== undefined ? { postOnly: row.postOnly } : {}),
+      ...(row.viewOnly !== undefined ? { viewOnly: row.viewOnly } : {}),
     };
   });
   merged.sort((a, b) => {

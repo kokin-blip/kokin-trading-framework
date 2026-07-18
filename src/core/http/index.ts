@@ -22,17 +22,17 @@ export function createFullHttpClient(options: FullHttpClientOptions = {}): HttpC
   if (!rateLimiter) return base;
 
   return {
-    async getJson<T>(url: string) {
+    async getJson<T>(url: string, init?: RequestInit) {
       await rateLimiter.acquire();
-      return base.getJson<T>(url);
+      return base.getJson<T>(url, init);
     },
     async postJson<T>(url: string, body: unknown, init?: RequestInit) {
       await rateLimiter.acquire();
       return base.postJson!<T>(url, body, init);
     },
-    async getText(url: string) {
+    async getText(url: string, init?: RequestInit) {
       await rateLimiter.acquire();
-      return base.getText!(url);
+      return base.getText!(url, init);
     },
   };
 }

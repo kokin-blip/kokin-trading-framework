@@ -120,6 +120,9 @@ const CANDLES_PER_PAGE = 300;
 export interface DailyClose {
   /** Candle open time, seconds since epoch (UTC midnight). */
   timeS: number;
+  open: number;
+  high: number;
+  low: number;
   close: number;
   /** Daily traded volume (base units); present when Coinbase reported it. */
   volume?: number;
@@ -146,7 +149,10 @@ export async function fetchCoinbaseDailyHistory(
     (opts.sinceTimeS ?? 0) + DAY_S,
   );
 
-  const byTime = new Map<number, { close: number; volume?: number }>();
+  const byTime = new Map<
+    number,
+    { open: number; high: number; low: number; close: number; volume?: number }
+  >();
   let end = nowS;
   while (end > floorS) {
     const start = Math.max(floorS, end - CANDLES_PER_PAGE * DAY_S);
@@ -154,18 +160,73 @@ export async function fetchCoinbaseDailyHistory(
     const res = await http.getJson<Candle[]>(
       `https://${COINBASE_HOST}/products/${product}/candles?granularity=${DAY_S}&start=${iso(start)}&end=${iso(end)}`,
     );
-    if (!res.ok || !Array.isArray(res.data)) break;
+    if (!res.ok) {
+      throw new Error(
+        `Coinbase daily history request failed (${res.status || res.reason}); cached history was left unchanged.`,
+      );
+    }
+    if (!Array.isArray(res.data)) {
+      throw new Error('Coinbase daily history response was invalid; cached history was left unchanged.');
+    }
     let added = 0;
+    let invalidRows = 0;
     for (const c of res.data) {
-      if (!Array.isArray(c) || c.length < 6) continue;
-      const [timeS, , , , close, volume] = c;
-      if (!Number.isFinite(timeS) || !Number.isFinite(close) || close <= 0) continue;
-      if (timeS < floorS || byTime.has(timeS)) continue;
+      if (!Array.isArray(c) || c.length < 6) {
+        invalidRows += 1;
+        continue;
+      }
+      const [timeS, low, high, open, close, volume] = c;
+      if (
+        !Number.isFinite(timeS) ||
+        !Number.isFinite(open) ||
+        !Number.isFinite(high) ||
+        !Number.isFinite(low) ||
+        !Number.isFinite(close) ||
+        open <= 0 ||
+        high <= 0 ||
+        low <= 0 ||
+        close <= 0 ||
+        high < low ||
+        open < low ||
+        open > high ||
+        close < low ||
+        close > high ||
+        timeS > nowS ||
+        !Number.isFinite(volume) ||
+        volume < 0
+      ) {
+        invalidRows += 1;
+        continue;
+      }
+      if (timeS < floorS) continue;
+      const duplicate = byTime.get(timeS);
+      if (duplicate) {
+        if (
+          duplicate.open !== open ||
+          duplicate.high !== high ||
+          duplicate.low !== low ||
+          duplicate.close !== close ||
+          duplicate.volume !== volume
+        ) {
+          throw new Error(
+            'Coinbase daily history returned conflicting duplicate candles; cached history was left unchanged.',
+          );
+        }
+        continue;
+      }
       byTime.set(timeS, {
+        open,
+        high,
+        low,
         close,
-        ...(Number.isFinite(volume) && volume >= 0 ? { volume } : {}),
+        volume,
       });
       added += 1;
+    }
+    if (invalidRows > 0) {
+      throw new Error(
+        `Coinbase daily history response contained ${invalidRows} malformed candle row${invalidRows === 1 ? '' : 's'}; cached history was left unchanged.`,
+      );
     }
     if (added === 0) break; // reached pre-listing history (or a dead window)
     end = start;

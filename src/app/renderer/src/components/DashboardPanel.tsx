@@ -11,6 +11,9 @@ import type {
   Allocation,
   BotView,
   NewsView,
+  MultiWalletDashboardView,
+  MultiWalletRefreshResult,
+  WalletDashboardSummary,
 } from '../../../ipc-types';
 
 // ── Customizable layout ────────────────────────────────────────────────────
@@ -195,6 +198,218 @@ function fmtUsd(n: number | null, dp = 2): string {
   const abs = Math.abs(n);
   const s = abs >= 1 ? abs.toLocaleString('en-US', { maximumFractionDigits: dp }) : abs.toFixed(6);
   return `${n < 0 ? '−' : ''}$${s}`;
+}
+
+function freshnessLabel(wallet: WalletDashboardSummary): string {
+  if (wallet.freshness.state === 'error') return 'Data error';
+  if (wallet.freshness.state === 'never') {
+    return wallet.coinbase.connected ? 'Never synchronized' : 'Coinbase disconnected';
+  }
+  const age = wallet.freshness.ageMs ?? 0;
+  if (age < 60_000) return 'Synced just now';
+  if (age < 3_600_000) return `Synced ${Math.max(1, Math.floor(age / 60_000))}m ago`;
+  if (age < 86_400_000) return `Synced ${Math.floor(age / 3_600_000)}h ago`;
+  return `Synced ${Math.floor(age / 86_400_000)}d ago`;
+}
+
+function FamilyOverview({
+  view,
+  refreshing,
+  refreshResult,
+  onRefresh,
+  onWalletSwitch,
+}: {
+  view: MultiWalletDashboardView;
+  refreshing: boolean;
+  refreshResult: MultiWalletRefreshResult | null;
+  onRefresh: () => void;
+  onWalletSwitch: (id: string) => void;
+}) {
+  const failures = refreshResult?.results.filter((result) => result.status === 'failed') ?? [];
+  const refreshed = refreshResult?.results.filter((result) => result.status === 'refreshed') ?? [];
+  return (
+    <section className="glass-card" style={{ padding: '1rem 1.1rem' }}>
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '0.8rem',
+          flexWrap: 'wrap',
+        }}
+      >
+        <div>
+          <p className="eyebrow" style={{ margin: 0 }}>
+            Family overview
+          </p>
+          <p style={{ margin: '0.25rem 0 0', fontSize: '0.68rem', color: 'var(--text-dim)' }}>
+            Cached account data loads quietly. Coinbase refreshes only when you ask.
+          </p>
+        </div>
+        <button className="btn-ghost" disabled={refreshing} onClick={onRefresh}>
+          {refreshing ? 'Refreshing wallets…' : 'Refresh all Coinbase wallets'}
+        </button>
+      </div>
+
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
+          gap: '0.65rem',
+          marginTop: '0.85rem',
+        }}
+      >
+        <div style={{ padding: '0.75rem', border: '1px solid var(--border)', borderRadius: '0.65rem' }}>
+          <span style={{ fontSize: '0.62rem', color: 'var(--text-dim)' }}>TRACKED VALUE</span>
+          <div style={{ fontSize: '1.35rem', fontWeight: 720, marginTop: '0.15rem' }}>
+            {fmtUsd(view.trackedTotalUsd)}
+          </div>
+          <span style={{ fontSize: '0.62rem', color: 'var(--text-muted)' }}>
+            Real/cached holdings only
+          </span>
+        </div>
+        <div style={{ padding: '0.75rem', border: '1px solid var(--border)', borderRadius: '0.65rem' }}>
+          <span style={{ fontSize: '0.62rem', color: 'var(--text-dim)' }}>PAPER VALUE</span>
+          <div style={{ fontSize: '1.35rem', fontWeight: 720, marginTop: '0.15rem' }}>
+            {fmtUsd(view.paperTotalUsd)}
+          </div>
+          <span style={{ fontSize: '0.62rem', color: 'var(--text-muted)' }}>
+            Simulation balances only
+          </span>
+        </div>
+      </div>
+
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(235px, 1fr))',
+          gap: '0.65rem',
+          marginTop: '0.65rem',
+        }}
+      >
+        {view.wallets.map((wallet) => (
+          <button
+            key={wallet.id}
+            onClick={() => onWalletSwitch(wallet.id)}
+            style={{
+              textAlign: 'left',
+              padding: '0.75rem',
+              border: `1px solid ${wallet.isActive ? wallet.color : 'var(--border)'}`,
+              borderRadius: '0.65rem',
+              background: wallet.isActive ? 'var(--accent-soft)' : 'var(--surface-2)',
+              color: 'var(--text)',
+              cursor: 'pointer',
+              fontFamily: 'inherit',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+              <span
+                aria-hidden
+                style={{
+                  width: 8,
+                  height: 8,
+                  borderRadius: '50%',
+                  background: wallet.color,
+                  flexShrink: 0,
+                }}
+              />
+              <strong style={{ fontSize: '0.78rem' }}>{wallet.name}</strong>
+              <span
+                style={{
+                  marginLeft: 'auto',
+                  fontSize: '0.58rem',
+                  color:
+                    wallet.coinbase.state === 'verified'
+                      ? 'var(--accent)'
+                      : wallet.coinbase.state === 'attention'
+                        ? '#fbbf24'
+                        : 'var(--text-dim)',
+                }}
+              >
+                {wallet.coinbase.state === 'verified'
+                  ? 'Verified'
+                  : wallet.coinbase.state === 'attention'
+                    ? 'Needs attention'
+                    : 'Disconnected'}
+              </span>
+            </div>
+            <div style={{ display: 'flex', gap: '1rem', marginTop: '0.6rem' }}>
+              <div>
+                <span style={{ display: 'block', fontSize: '0.56rem', color: 'var(--text-dim)' }}>
+                  TRACKED
+                </span>
+                <strong style={{ fontSize: '0.82rem' }}>{fmtUsd(wallet.trackedValueUsd)}</strong>
+              </div>
+              <div>
+                <span style={{ display: 'block', fontSize: '0.56rem', color: 'var(--text-dim)' }}>
+                  PAPER
+                </span>
+                <strong style={{ fontSize: '0.82rem' }}>{fmtUsd(wallet.paperValueUsd)}</strong>
+                {wallet.paperCashUsd > 0 && (
+                  <span
+                    style={{ display: 'block', fontSize: '0.54rem', color: 'var(--text-dim)' }}
+                  >
+                    {fmtUsd(wallet.paperCashUsd)} cash
+                  </span>
+                )}
+              </div>
+              <div>
+                <span style={{ display: 'block', fontSize: '0.56rem', color: 'var(--text-dim)' }}>
+                  BOT
+                </span>
+                <strong style={{ fontSize: '0.72rem' }}>
+                  {wallet.bot.killed ? 'Stopped' : wallet.bot.armed ? 'Armed' : 'Off'}
+                </strong>
+              </div>
+            </div>
+            <div
+              style={{
+                marginTop: '0.55rem',
+                fontSize: '0.6rem',
+                color: wallet.freshness.state === 'fresh' ? 'var(--text-muted)' : '#fbbf24',
+              }}
+            >
+              {wallet.error ?? freshnessLabel(wallet)}
+              {wallet.unpriced > 0 ? ` · ${wallet.unpriced} unpriced` : ''}
+              {` · risk ${wallet.riskState}`}
+            </div>
+            {(wallet.safetyStop?.active || wallet.warnings.length > 0) && (
+              <div
+                style={{
+                  marginTop: '0.45rem',
+                  padding: '0.4rem 0.45rem',
+                  borderRadius: '0.4rem',
+                  background: 'rgba(251, 191, 36, 0.08)',
+                  color: '#fbbf24',
+                  fontSize: '0.58rem',
+                  lineHeight: 1.4,
+                }}
+              >
+                {wallet.safetyStop?.active
+                  ? `Stopped: ${wallet.safetyStop.reason}`
+                  : wallet.warnings.join(' · ')}
+              </div>
+            )}
+          </button>
+        ))}
+      </div>
+
+      {refreshResult && (
+        <p
+          style={{
+            margin: '0.7rem 0 0',
+            fontSize: '0.66rem',
+            color: failures.length > 0 ? '#fbbf24' : 'var(--accent)',
+          }}
+        >
+          {refreshed.length} refreshed
+          {failures.length > 0
+            ? ` · ${failures.map((failure) => `${failure.walletName}: ${failure.error}`).join(' · ')}`
+            : ' · all connected wallets completed'}
+        </p>
+      )}
+    </section>
+  );
 }
 
 function signed(n: number | null): string {
@@ -490,9 +705,11 @@ function Regime({ signals }: { signals: LongTermSignal[] | null }) {
 export function DashboardPanel({
   onGoToPortfolio,
   onGoToBot,
+  onWalletSwitch,
 }: {
   onGoToPortfolio: () => void;
   onGoToBot?: () => void;
+  onWalletSwitch: (id: string) => void;
 }) {
   const [p, setP] = useState<PortfolioView | null>(null);
   const [movers, setMovers] = useState<DashboardMover[] | null>(null);
@@ -500,6 +717,9 @@ export function DashboardPanel({
   const [alloc, setAlloc] = useState<Allocation | null>(null);
   const [layout, setLayout] = useState<WidgetId[]>(loadLayout);
   const [editing, setEditing] = useState(false);
+  const [family, setFamily] = useState<MultiWalletDashboardView | null>(null);
+  const [refreshingFamily, setRefreshingFamily] = useState(false);
+  const [refreshResult, setRefreshResult] = useState<MultiWalletRefreshResult | null>(null);
 
   const applyLayout = (next: WidgetId[]) => {
     setLayout(next);
@@ -530,20 +750,36 @@ export function DashboardPanel({
       void window.kokincrypto.getAllocationView().then((a) => {
         if (alive) setAlloc(a.allocation);
       });
+      void window.kokincrypto.getMultiWalletDashboard().then((view) => {
+        if (alive) setFamily(view);
+      });
     };
     load();
     // Regime reuses the (cached, heavier) long-term engine — load once, lazily.
     void window.kokincrypto.getLongTermSignals().then((s) => {
       if (alive) setRegime(s);
     });
+    window.addEventListener('kokincrypto:wallet-profiles-changed', load);
     const t = setInterval(load, 30_000);
     return () => {
       alive = false;
       clearInterval(t);
+      window.removeEventListener('kokincrypto:wallet-profiles-changed', load);
     };
   }, []);
 
   const empty = p !== null && p.holdings.length === 0;
+  const refreshFamily = () => {
+    setRefreshingFamily(true);
+    setRefreshResult(null);
+    void window.kokincrypto
+      .refreshAllCoinbaseWallets()
+      .then((result) => {
+        setRefreshResult(result);
+        setFamily(result.dashboard);
+      })
+      .finally(() => setRefreshingFamily(false));
+  };
 
   return (
     <motion.div
@@ -585,6 +821,16 @@ export function DashboardPanel({
           {editing ? 'Done' : 'Customize'}
         </button>
       </div>
+
+      {family && family.wallets.length > 1 && (
+        <FamilyOverview
+          view={family}
+          refreshing={refreshingFamily}
+          refreshResult={refreshResult}
+          onRefresh={refreshFamily}
+          onWalletSwitch={onWalletSwitch}
+        />
+      )}
 
       {editing && hidden.length > 0 && (
         <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', alignItems: 'center' }}>
