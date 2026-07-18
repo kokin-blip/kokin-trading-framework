@@ -16,8 +16,8 @@ describe('packaged Electron hardening', () => {
   it('gates renderer overrides and remote debugging out of packaged builds', () => {
     const main = readFileSync('src/app/main/index.ts', 'utf8');
     expect(main).toContain("if (!app.isPackaged && process.env['ELECTRON_RENDERER_URL'])");
-    expect(main).toContain(
-      "!app.isPackaged &&\n  BUILD_CHANNEL === 'lab' &&\n  process.env['KOKINCRYPTO_ENABLE_CDP_SMOKE'] === '1'",
+    expect(main).toMatch(
+      /!app\.isPackaged\s*&&\s*BUILD_CHANNEL === 'lab'\s*&&\s*process\.env\['KOKINCRYPTO_ENABLE_CDP_SMOKE'\] === '1'/,
     );
   });
 });
